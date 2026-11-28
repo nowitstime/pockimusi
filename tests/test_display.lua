@@ -148,7 +148,9 @@ return {
         H.eq(Chrome.mockOpt.FRAME, "CORNERS", "Ctrl steps back")
         H.falsy(require("src.modes").current == "REC_LATCH", "no recording")
         love.keypressed("kp3")
-        H.eq(Chrome.mockOpt.BEND, "TICKS", "keypad works too, and wraps round")
+        H.eq(Chrome.mockOpt.BEND, "LINE", "keypad works too")
+        love.keypressed("3")
+        H.eq(Chrome.mockOpt.BEND, "TICKS", "and wraps round")
         H.truthy(H.files["display.txt"]:find("recent=FONTS,FRAME,BEND"), "written to display.txt")
 
         H.keepFiles = true

@@ -54,7 +54,7 @@ local Menu = {
         { id = "OPT", key = "LANES",    label = "DECK: LANES",    hint = "EVEN LANES, OR THE SELECTED ONE OPENS UP A LITTLE OR A LOT (TEST)" },
         { id = "OPT", key = "ROWS",     label = "DECK: ROWS",     hint = "HITS ON THE CENTRE LINE OR ON THEIR BUTTON'S ROW (TEST)" },
         { id = "OPT", key = "INK",      label = "DECK: NOTES",    hint = "DOTS OR STARS; RIBBONS, COMETS OR THREADS (TEST)" },
-        { id = "OPT", key = "BEND",     label = "DECK: BENDS",    hint = "TICKS, CARETS OR DOTS ON HELD NOTES (TEST)" },
+        { id = "OPT", key = "BEND",     label = "DECK: BENDS",    hint = "TICKS, CARETS OR DOTS THAT LIGHT AS THE BEND PLAYS, OR THE LINE MOVES (TEST)" },
         { id = "OPT", key = "HEADER",   label = "DECK: HEADER",   hint = "FULL, TIDY, METER IN THE DIVIDER, OR SLIM (TEST)" },
         { id = "OPT", key = "FRAME",    label = "DECK: FRAME",    hint = "CORNER GLINTS, BRACKETS, RULE, CUT CORNERS (TEST)" },
         { id = "OPT", key = "RIM",      label = "DECK: SCALE",    hint = "ONE FRAME WITH THE CHORDS, A GRADUATED EDGE (TEST)" },

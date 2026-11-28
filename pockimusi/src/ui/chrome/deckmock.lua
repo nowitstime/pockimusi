@@ -8,7 +8,8 @@
 --   INK      CLASSIC | STARS | STAR-RIBBON | STAR-THREAD
 --                               hits as dots or stars; held notes as ribbons,
 --                               comets, ribbons with a star head, or a thread
---   BEND     TICKS | CARET | DOT how a bend shows on a ribbon or thread
+--   BEND     TICKS | CARET | DOT | LINE   how a bend shows: a mark that lights
+--                               while the bend plays, or the line itself moves
 --   HEADER   FULL | TIDY | DIVIDER | SLIM
 --                               TIDY drops the empty mute box; DIVIDER also
 --                               moves the level meter into the header divider
@@ -202,30 +203,127 @@ function Chrome:drawThread(x, w, x0, x1, cy, col, lit, open, s)
     self:drawStarGlint(x, cy, 3.6 * s, lit and C.TEXT or col, 1.0)
 end
 
--- The bend marks on a ribbon or thread: TICKS (as before), CARET or DOT
-function Chrome:drawBendMarks(ev, x, x1, laneW, ey, col, lit, s, loopTicks, style)
+-- The bend marks on a ribbon or thread: TICKS (as before), CARET or DOT.
+-- Each mark stays dim until the playhead reaches its bend, then lights for
+-- as long as that bend lasts (to the next bend or the note's end).
+-- `age`: ticks into the note right now, or nil when it isn't playing.
+function Chrome:drawBendMarks(ev, x, x1, laneW, ey, col, s, loopTicks, style, age, len)
+    local C = Config.COLORS
     local prevSemis = ev.semis or 0
-    for _, kf in ipairs(ev.bend) do
+    local bend = ev.bend
+    for k, kf in ipairs(bend) do
         if kf.semis then
             local bx = x + kf.dt / loopTicks * laneW
             if bx > x1 then bx = bx - laneW end
             local up = kf.semis >= prevSemis
             prevSemis = kf.semis
             local d = up and -1 or 1
-            self:setColor(lit and Config.COLORS.TEXT or col)
+            local nextDt = (bend[k + 1] and bend[k + 1].dt) or len
+            local on = age and age >= kf.dt and age < nextDt
+            local my = ey + d * 4 * s                    -- where the mark sits
+            if on then
+                self:setColor(col, 0.35)
+                love.graphics.circle("fill", bx, my, 3.6 * s)
+                self:setColor(C.TEXT)
+            else
+                self:setColor(col, 0.6)
+            end
             if style == "CARET" then
                 local y0 = ey + d * 3 * s
-                love.graphics.setLineWidth(1.2)
+                love.graphics.setLineWidth(on and 1.6 or 1.2)
                 love.graphics.line(bx - 2.2 * s, y0, bx, y0 + d * 2.4 * s, bx + 2.2 * s, y0)
                 love.graphics.setLineWidth(1)
             elseif style == "DOT" then
-                love.graphics.circle("fill", bx, ey + d * 4.2 * s, 1.2 * s)
+                love.graphics.circle("fill", bx, ey + d * 4.2 * s, (on and 1.5 or 1.2) * s)
             else
                 love.graphics.setLineWidth(1.5)
                 love.graphics.line(bx, ey + d, bx, ey + d * (1 + 4 * s))
                 love.graphics.setLineWidth(1)
             end
         end
+    end
+end
+
+-- LINE: the ribbon itself moves with the pitch, one line that steps up or
+-- down at each bend (a short slope for the glide). `thread` draws it thin.
+-- The part playing now is lit; the rest of a sounding note stays as it is.
+function Chrome:drawBentRibbon(ev, x, w, x0, x1, cy, col, lit, open, s, loopTicks, laneW, thread, age)
+    local C = Config.COLORS
+    local base = ev.semis or 0
+    local function off(semis) return -math_max(-4 * s, math_min(4 * s, (semis - base) * 1.3 * s)) end
+    local ramp = 3 * s
+    local pts = { { x, 0 } }
+    local cur = 0
+    for _, kf in ipairs(ev.bend) do
+        if kf.semis then
+            local bx = x + kf.dt / loopTicks * laneW
+            if bx < x + w then
+                local nv = off(kf.semis)
+                pts[#pts + 1] = { bx, cur }
+                pts[#pts + 1] = { math_min(bx + ramp, x + w), nv }
+                cur = nv
+            end
+        end
+    end
+    pts[#pts + 1] = { x + w, cur }
+    -- split where it runs past the lane end, the rest wrapping to the start
+    local runs, run = {}, {}
+    for i, p in ipairs(pts) do
+        if i > 1 then
+            local q = pts[i - 1]
+            if q[1] < x1 and p[1] > x1 then
+                local t = (x1 - q[1]) / (p[1] - q[1])
+                local yy = q[2] + (p[2] - q[2]) * t
+                run[#run + 1] = x1; run[#run + 1] = cy + yy
+                runs[#runs + 1] = run
+                run = { x0, cy + yy }
+            end
+        end
+        local px = (p[1] > x1) and (p[1] - laneW) or p[1]
+        run[#run + 1] = px; run[#run + 1] = cy + p[2]
+    end
+    runs[#runs + 1] = run
+    local bandW = (thread and 4 or 5) * s
+    local bandA = thread and (lit and 0.22 or 0.12) or (lit and 0.35 or 0.18)
+    local coreW = thread and 1.4 or 2
+    local coreA = thread and (lit and 1.0 or 0.8) or (lit and 1.0 or 0.75)
+    for _, r in ipairs(runs) do
+        if #r >= 4 then
+            self:setColor(col, bandA)
+            love.graphics.setLineWidth(bandW)
+            love.graphics.line(r)
+            self:setColor(col, coreA)
+            love.graphics.setLineWidth(coreW)
+            love.graphics.line(r)
+        end
+    end
+    love.graphics.setLineWidth(1)
+    -- the end
+    local ex = x + w
+    if ex > x1 then ex = x0 + (ex - x1) end
+    if open then
+        local pulse = 0.6 + 0.4 * math_sin(love.timer.getTime() * 10)
+        self:setColor(C.TEXT, pulse)
+        love.graphics.circle("fill", ex, cy + cur, 1.8 * s)
+    elseif thread then
+        self:setColor(col, lit and 1.0 or 0.8)
+        love.graphics.circle("fill", ex, cy + cur, 1.1 * s)
+    end
+    -- where it plays now: a bright dot riding the line
+    if age and age < w / laneW * loopTicks then
+        local ax = x + age / loopTicks * laneW
+        local ay = 0
+        for i = 2, #pts do
+            local q, p = pts[i - 1], pts[i]
+            if ax >= q[1] and ax <= p[1] then
+                ay = (p[1] > q[1]) and (q[2] + (p[2] - q[2]) * (ax - q[1]) / (p[1] - q[1])) or p[2]
+            end
+        end
+        if ax > x1 then ax = ax - laneW end
+        self:setColor(col, 0.35)
+        love.graphics.circle("fill", ax, cy + ay, 3.4 * s)
+        self:setColor(C.TEXT)
+        love.graphics.circle("fill", ax, cy + ay, 1.5 * s)
     end
 end
 
@@ -603,20 +701,33 @@ function Chrome:drawTapeDeckMock()
                     self:drawComet(x, w, lx, lx + laneW, ey, col, lit, ev.open, s)
                     if ev.bend then self:drawBendLine(ev, x, lx, lx + laneW, ey, col, lit, s, loopTicks, laneW) end
                 else
-                    if ink == "STAR-THREAD" then
+                    -- ticks into the note right now (for lighting bends), if it's playing
+                    local age
+                    if Looper.playing and not track.muted then
+                        local a = (Looper.tick - ev.tick) % loopTicks
+                        if a < len then age = a end
+                    end
+                    local bentLine = ev.bend and o.BEND == "LINE"
+                    if bentLine then
+                        self:drawBentRibbon(ev, x, w, lx, lx + laneW, ey, col, lit, ev.open, s, loopTicks, laneW,
+                            ink == "STAR-THREAD", age)
+                    elseif ink == "STAR-THREAD" then
                         self:drawThread(x, w, lx, lx + laneW, ey, col, lit, ev.open, s)
                     else
                         self:drawRibbon(x, w, lx, lx + laneW, ey, col, lit, ev.open, math_max(3, 5 * s))
-                        if ink == "STAR-RIBBON" then
-                            if lit then
-                                self:setColor(col, 0.3)
-                                love.graphics.circle("fill", x, ey, 3.8 * s)
-                            end
-                            self:drawStarGlint(x, ey, 3.8 * s, lit and C.TEXT or col, 1.0)
-                        end
                     end
-                    if ev.bend then
-                        self:drawBendMarks(ev, x, lx + laneW, laneW, ey, col, lit, s, loopTicks, o.BEND)
+                    if ink == "STAR-RIBBON" or (bentLine and ink == "STAR-THREAD") then
+                        if lit then
+                            self:setColor(col, 0.3)
+                            love.graphics.circle("fill", x, ey, 3.8 * s)
+                        end
+                        self:drawStarGlint(x, ey, (ink == "STAR-THREAD" and 3.6 or 3.8) * s, lit and C.TEXT or col, 1.0)
+                    elseif bentLine then
+                        self:setColor(lit and C.TEXT or col)
+                        love.graphics.circle("fill", x, ey, lit and 2.3 or 1.9)
+                    end
+                    if ev.bend and not bentLine then
+                        self:drawBendMarks(ev, x, lx + laneW, laneW, ey, col, s, loopTicks, o.BEND, age, len)
                     end
                 end
             else
