@@ -126,4 +126,36 @@ return {
         H.eq(require("src.ui.fonts").set, Fonts.SETS[2].name, "set restored")
         H.keepFiles = false
     end },
+
+    { "keys 1 / 2 / 3 step the last three display settings changed, with a toast", function()
+        boot(640, 480)
+        local Chrome = require("src.ui.chrome")
+        local Looper = require("src.looper")
+        H.eq(Chrome.recent[1], "INK", "before any change: the deck tests")
+        Chrome:cycleMockOpt("BEND", 1)               -- BEND: CARET
+        Chrome:cycleMockOpt("FRAME", 1)              -- FRAME: CORNERS
+        love.keypressed("f8")                        -- FONTS
+        H.eq(table.concat(Chrome.recent, ","), "FONTS,FRAME,BEND", "newest first, three kept")
+        love.keypressed("3")
+        H.eq(Chrome.mockOpt.BEND, "DOT", "3 steps the oldest: BEND")
+        H.truthy(Looper.toastText:find("DECK BENDS: DOT"), "toast says what changed")
+        love.keypressed("2")
+        H.eq(Chrome.mockOpt.FRAME, "BRACKETS", "2 steps FRAME")
+        H.eq(table.concat(Chrome.recent, ","), "FONTS,FRAME,BEND", "the keys keep the order")
+        H.keys["lctrl"] = true
+        love.keypressed("2")
+        H.keys["lctrl"] = nil
+        H.eq(Chrome.mockOpt.FRAME, "CORNERS", "Ctrl steps back")
+        H.falsy(require("src.modes").current == "REC_LATCH", "no recording")
+        love.keypressed("kp3")
+        H.eq(Chrome.mockOpt.BEND, "TICKS", "keypad works too, and wraps round")
+        H.truthy(H.files["display.txt"]:find("recent=FONTS,FRAME,BEND"), "written to display.txt")
+
+        H.keepFiles = true
+        boot(640, 480)
+        H.eq(table.concat(require("src.ui.chrome").recent, ","), "FONTS,FRAME,BEND", "order restored")
+        H.keepFiles = false
+        local C2 = require("src.ui.chrome")
+        for _, k in ipairs({ "BEND", "FRAME" }) do C2:setMockOpt(k, C2.MOCK_OPTS[k][1]) end
+    end },
 }
