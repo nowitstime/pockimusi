@@ -315,7 +315,7 @@ function Chrome:drawLaneStrip(lx, lw, opt)
     local wide = hdr >= 120
     love.graphics.print(wide and "C CHORDS" or "C", 28, ty)
     self:setColor(col)
-    love.graphics.print(Looper:getLaneBars() .. " BAR", wide and 80 or 38, ty)
+    love.graphics.print(Looper:getLaneBars() .. ((hdr >= 130 or not wide) and " BAR" or "B"), wide and (hdr >= 130 and 80 or 81) or 38, ty)
     local laneT, loopT = Looper:getLaneTicks(), Looper:getLoopTicks()
     local passes = math.max(1, math_floor(laneT / loopT))
     local pass = (Looper.pass % passes) + 1

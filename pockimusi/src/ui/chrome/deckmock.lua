@@ -2,15 +2,22 @@
 -- src/ui/chrome/deckmock.lua — Tape deck style tests (menu: TEST: TAPE DECK)
 -- (part of src/ui/chrome.lua: adds methods to the Chrome table)
 --
--- Seven switches, each one idea, so they can be mixed and compared on device:
---   LANES    EVEN | FOCUS        the selected lane opens up, the others thin out
+-- Switches, each one idea, so they can be mixed and compared on device:
+--   LANES    EVEN | SOFT | FOCUS  the selected lane opens up (a little / a lot)
 --   ROWS     CENTRE | BUTTON     hits on their button's row, like held notes
---   INK      CLASSIC | STARS     dots and ribbons, or stars and comets
---   HEADER   FULL | SLIM         slim headers give the lanes more width
+--   INK      CLASSIC | STARS | STAR-RIBBON | STAR-THREAD
+--                               hits as dots or stars; held notes as ribbons,
+--                               comets, ribbons with a star head, or a thread
+--   BEND     TICKS | CARET | DOT how a bend shows on a ribbon or thread
+--   HEADER   FULL | TIDY | DIVIDER | SLIM
+--                               TIDY drops the empty mute box; DIVIDER also
+--                               moves the level meter into the header divider
+--   FRAME    OFF | CORNERS | BRACKETS | RULE | CHAMFER | FULL   frame ornament
 --   RIM      OFF | SCALE         one frame with the chords, a graduated edge,
 --                               chord changes guided down through the lanes
 --   PLAYHEAD BAR | MERIDIAN      the bright bar, or a thin line with a sun
---   LIFE     OFF | ON            notes flare as they play, a record edge
+--   LIFE     OFF | ON | RING | GLOW   notes come alive as they play (a flare,
+--                               a ring, a glow), a record edge
 -- With every switch at its first value the original drawTapeDeck runs.
 -- ============================================================================
 
@@ -30,7 +37,7 @@ local math_pi    = math.pi
 return function(Chrome)
 
 local DEFAULTS = { LANES = "EVEN", ROWS = "CENTRE", INK = "CLASSIC", HEADER = "FULL",
-                   RIM = "OFF", PLAYHEAD = "BAR", LIFE = "OFF" }
+                   RIM = "OFF", PLAYHEAD = "BAR", LIFE = "OFF", BEND = "TICKS", FRAME = "OFF" }
 
 function Chrome:deckMockOn()
     local o = self.mockOpt
@@ -45,24 +52,31 @@ end
 function Chrome:deckGeom()
     local o = self.mockOpt
     local g = {}
-    g.slim  = (o.HEADER == "SLIM")
+    local hd = o.HEADER
+    g.slim  = (hd == "SLIM")
+    g.tidy  = (hd == "TIDY" or hd == "DIVIDER")
+    g.divMeter = (hd == "DIVIDER")
     g.rim   = (o.RIM == "SCALE")
-    g.div   = g.slim and 84 or 136
-    g.lx    = g.slim and 94 or 148
-    g.lw    = (g.slim and 620 or 604) - g.lx
+    g.div   = g.slim and 84 or (g.tidy and 124 or 136)
+    g.lx    = g.slim and 94 or (g.tidy and 134 or 148)
+    g.lw    = ((g.slim or g.divMeter) and 620 or 604) - g.lx
     g.top, g.bot = 381, 469
     local a = Looper.activeTrack
-    local focus = (o.LANES == "FOCUS") and a >= 1 and a <= 4 and a or nil
+    local mode = (o.LANES == "FOCUS" or o.LANES == "SOFT") and a >= 1 and a <= 4 and o.LANES or nil
+    local focus = mode and a or nil
     g.focus = focus
+    -- open / closed lane: height, how far apart the button rows sit, mark size
+    local OPEN  = (mode == "SOFT") and { 28, 1.4, 1.1 } or { 40, 2, 1.25 }
+    local SHUT  = (mode == "SOFT") and { 20, 0.9, 0.95 } or { 16, 0.5, 0.7 }
     local y = g.top
     g.lanes = {}
     for i = 1, 4 do
-        local h = focus and ((i == focus) and 40 or 16) or 22
+        local spec = focus and ((i == focus) and OPEN or SHUT) or { 22, 1, 1 }
+        local h = spec[1]
         g.lanes[i] = {
             y = y, h = h, cy = y + h * 0.5,
-            -- how far apart the button rows sit, and how big the marks are
-            spread = focus and ((i == focus) and 2 or 0.5) or 1,
-            size   = focus and ((i == focus) and 1.25 or 0.7) or 1,
+            spread = spec[2],
+            size   = spec[3],
         }
         y = y + h
     end
@@ -156,6 +170,126 @@ function Chrome:drawBendLine(ev, x, x0, x1, cy, col, lit, s, loopTicks, laneW)
     end
 end
 
+-- A held note as a thin thread with a soft halo, a star at its start
+function Chrome:drawThread(x, w, x0, x1, cy, col, lit, open, s)
+    local C = Config.COLORS
+    w = math_max(w, 3)
+    local segs = { { x, math_min(w, x1 - x) } }
+    if x + w > x1 then segs[#segs + 1] = { x0, x + w - x1 } end
+    for _, sg in ipairs(segs) do
+        local sx, sw = sg[1], math_max(sg[2], 1)
+        self:setColor(col, lit and 0.22 or 0.12)
+        love.graphics.rectangle("fill", sx, cy - 2 * s, sw, 4 * s, 2, 2)
+        self:setColor(col, lit and 1.0 or 0.8)
+        love.graphics.setLineWidth(1.4)
+        love.graphics.line(sx, cy, sx + sw, cy)
+        love.graphics.setLineWidth(1)
+    end
+    local ex = x + w
+    if ex > x1 then ex = x0 + (ex - x1) end
+    if open then
+        local pulse = 0.6 + 0.4 * math_sin(love.timer.getTime() * 10)
+        self:setColor(C.TEXT, pulse)
+        love.graphics.circle("fill", ex, cy, 1.6 * s)
+    else
+        self:setColor(col, lit and 1.0 or 0.8)
+        love.graphics.circle("fill", ex, cy, 1.1 * s)
+    end
+    if lit then
+        self:setColor(col, 0.3)
+        love.graphics.circle("fill", x, cy, 3.6 * s)
+    end
+    self:drawStarGlint(x, cy, 3.6 * s, lit and C.TEXT or col, 1.0)
+end
+
+-- The bend marks on a ribbon or thread: TICKS (as before), CARET or DOT
+function Chrome:drawBendMarks(ev, x, x1, laneW, ey, col, lit, s, loopTicks, style)
+    local prevSemis = ev.semis or 0
+    for _, kf in ipairs(ev.bend) do
+        if kf.semis then
+            local bx = x + kf.dt / loopTicks * laneW
+            if bx > x1 then bx = bx - laneW end
+            local up = kf.semis >= prevSemis
+            prevSemis = kf.semis
+            local d = up and -1 or 1
+            self:setColor(lit and Config.COLORS.TEXT or col)
+            if style == "CARET" then
+                local y0 = ey + d * 3 * s
+                love.graphics.setLineWidth(1.2)
+                love.graphics.line(bx - 2.2 * s, y0, bx, y0 + d * 2.4 * s, bx + 2.2 * s, y0)
+                love.graphics.setLineWidth(1)
+            elseif style == "DOT" then
+                love.graphics.circle("fill", bx, ey + d * 4.2 * s, 1.2 * s)
+            else
+                love.graphics.setLineWidth(1.5)
+                love.graphics.line(bx, ey + d, bx, ey + d * (1 + 4 * s))
+                love.graphics.setLineWidth(1)
+            end
+        end
+    end
+end
+
+-- Frame ornament for the deck (x, y, w, h: the frame). `col` the ornament tone.
+local function chamferPts(x, y, w, h, c)
+    return { x + c, y, x + w - c, y, x + w, y + c, x + w, y + h - c, x + w - c, y + h, x + c, y + h, x, y + h - c, x, y + c }
+end
+
+function Chrome:drawDeckFrame(x, y, w, h, style, col)
+    local C = Config.COLORS
+    local lg = love.graphics
+    local chamfer = (style == "CHAMFER" or style == "FULL")
+    if chamfer then
+        self:setColor(C.PANEL)
+        lg.polygon("fill", chamferPts(x, y, w, h, 7))
+        self:setColor(C.GRID)
+        lg.polygon("line", chamferPts(x + 0.5, y + 0.5, w - 1, h - 1, 7))
+    else
+        self:drawFrame(x, y, w, h, C.GRID, 1)
+    end
+    if style == "CORNERS" or style == "FULL" then
+        -- a glint on each corner, its arms running a little way along the edges
+        local pts = { { x + 4, y + 4, 1, 1 }, { x + w - 4, y + 4, -1, 1 }, { x + 4, y + h - 4, 1, -1 }, { x + w - 4, y + h - 4, -1, -1 } }
+        for _, p in ipairs(pts) do
+            local cx, cy, sx, sy = p[1], p[2], p[3], p[4]
+            self:setColor(col, 0.55)
+            lg.line(cx + sx * 6, cy - sy * 3.5, cx + sx * 22, cy - sy * 3.5)
+            lg.line(cx - sx * 3.5, cy + sy * 6, cx - sx * 3.5, cy + sy * 16)
+            self:drawStarGlint(cx - sx * 3.5, cy - sy * 3.5, 4.5, col, 0.85)
+        end
+    end
+    if style == "BRACKETS" then
+        local k = 12
+        self:setColor(col, 0.75)
+        lg.setLineWidth(1.5)
+        lg.line(x + 2, y + k, x + 2, y + 2, x + k, y + 2)
+        lg.line(x + w - k, y + 2, x + w - 2, y + 2, x + w - 2, y + k)
+        lg.line(x + 2, y + h - k, x + 2, y + h - 2, x + k, y + h - 2)
+        lg.line(x + w - k, y + h - 2, x + w - 2, y + h - 2, x + w - 2, y + h - k)
+        lg.setLineWidth(1)
+        for _, p in ipairs({ { x + 2, y + 2 }, { x + w - 2, y + 2 }, { x + 2, y + h - 2 }, { x + w - 2, y + h - 2 } }) do
+            self:drawDiamond(p[1], p[2], 2, col)
+        end
+    end
+    if style == "RULE" or style == "FULL" then
+        -- a winged diamond in the middle of the top and bottom edges
+        for _, my in ipairs({ y, y + h }) do
+            local mx = x + w * 0.5
+            self:setColor(C.PANEL)
+            lg.rectangle("fill", mx - 26, my - 1, 52, 2)
+            self:setColor(col, 0.7)
+            lg.line(mx - 24, my, mx - 7, my); lg.line(mx + 7, my, mx + 24, my)
+            self:drawDiamond(mx - 26, my, 1.5, col)
+            self:drawDiamond(mx + 26, my, 1.5, col)
+            self:drawDiamond(mx, my, 3.2, C.PANEL, col)
+            self:drawDiamond(mx, my, 1.4, col)
+        end
+        if style == "RULE" then
+            self:setColor(col, 0.22)
+            lg.rectangle("line", x + 3, y + 3, w - 6, h - 6, 4, 4)
+        end
+    end
+end
+
 -- A hit as a star: size from velocity; chance hits hollow
 function Chrome:drawHitStar(x, y, vel, col, s, chance, muted)
     local C = Config.COLORS
@@ -203,9 +337,10 @@ end
 -- ----------------------------------------------------------------------------
 
 -- The selected header: a pill with an accent stripe, like the top bar's track
-function Chrome:deckSelPill(x, y, w, h, col)
+function Chrome:deckSelPill(x, y, w, h, col, plain)
     self:setColor(Config.shade(col, 0.24))
     love.graphics.rectangle("fill", x, y, w, h, 3, 3)
+    if plain then return end
     self:setColor(col)
     love.graphics.rectangle("fill", x, y + 2, 2, h - 4, 1, 1)
 end
@@ -214,7 +349,7 @@ function Chrome:deckHeaderFull(t, L, g, isSel, col, track, grid)
     local C = Config.COLORS
     local ry, h, cy = L.y + 1, L.h - 2, L.cy
     if isSel then
-        self:deckSelPill(12, ry, 120, h, col)
+        self:deckSelPill(12, ry, 120, h, col, true)
         self:drawStarGlint(19, cy, 4.5, col, 1.0)
     else
         self:drawDiamond(19, cy, 2.0, track.muted and C.DIM or col)
@@ -234,6 +369,32 @@ function Chrome:deckHeaderFull(t, L, g, isSel, col, track, grid)
     else
         self:drawTag(tx, ty, 16, ts, "", C.GRID, C.PANEL_HI, col, self.fontTiny)
         self:drawDiamond(121, cy, 2.4, col)
+    end
+end
+
+-- Tidy: number, name and grid as before, without the box on the right that
+-- only repeated the diamond. Muted: the name dims and a red M tag shows.
+function Chrome:deckHeaderTidy(t, L, g, isSel, col, track, grid)
+    local C = Config.COLORS
+    local cy = L.cy
+    if isSel then
+        self:deckSelPill(12, L.y + 1, g.div - 16, L.h - 2, col)
+        self:drawStarGlint(20, cy, 4.5, col, 1.0)
+    else
+        self:drawDiamond(20, cy, 2.0, track.muted and C.DIM or col)
+    end
+    local fs = (L.h >= 20) and self.fontSmall or self.fontTiny
+    love.graphics.setFont(fs)
+    self:setColor(track.muted and C.DIM or (isSel and C.TEXT or C.MUTED))
+    love.graphics.print(string.format("%d %s", t, track.shortName or "TRK"), 29, math_floor(cy - self:lineHeight(fs) * 0.5))
+    love.graphics.setFont(self.fontTiny)
+    local gy = math_floor(cy - self:lineHeight(self.fontTiny) * 0.5)
+    if track.muted then
+        local ts = math_min(14, L.h - 4)
+        self:drawTag(g.div - 19, math_floor(cy - ts * 0.5), 14, ts, "M", C.RED, C.RED, C.BG, self.fontTiny)
+    else
+        self:setColor((grid.id ~= "FREE") and col or C.DIM)
+        love.graphics.print(grid.label, g.div - 6 - self.fontTiny:getWidth(grid.label), gy)
     end
 end
 
@@ -292,8 +453,10 @@ function Chrome:drawTapeDeckMock()
     local o = self.mockOpt
     local g = self:deckGeom()
     local lx, lw = g.lx, g.lw
-    local stars = (o.INK == "STARS")
-    local life = (o.LIFE == "ON")
+    local ink = o.INK or "CLASSIC"
+    local stars = (ink ~= "CLASSIC")          -- hits as stars
+    local life = (o.LIFE or "OFF") ~= "OFF"
+    local activeCol = self:trackColor(Looper.activeTrack)
     local meridian = (o.PLAYHEAD == "MERIDIAN")
     local totalSixteenths = Looper:getTotalSixteenths()
     local loopTicks = Looper:getLoopTicks()
@@ -310,22 +473,22 @@ function Chrome:drawTapeDeckMock()
         love.graphics.line(12, 374.5, 628, 374.5)
     else
         self:drawLaneStrip(lx, lw, { hdr = g.div })
-        self:drawFrame(8, 376, 624, 98, C.GRID, 1)
+        self:drawDeckFrame(8, 376, 624, 98, o.FRAME or "OFF", Config.shade(activeCol, 0.8))
     end
     self:setColor(C.GRID)
     love.graphics.line(g.div, g.top, g.div, g.bot)
 
-    -- Bar shading and the grid, kept quiet: the notes come first
+    -- Bar shading and the grid, as before
     local bars = math_max(1, math_floor(totalSixteenths / 16))
     local barW = lw / bars
     for b = 2, bars, 2 do
-        self:setColor(C.TEXT, 0.03)
+        self:setColor(C.TEXT, 0.035)
         love.graphics.rectangle("fill", lx + (b - 1) * barW, g.top, barW, g.bot - g.top)
     end
     for s = 0, totalSixteenths, 4 do
         local sx = lx + (s / totalSixteenths) * lw
         local isBar = (s % 16 == 0)
-        self:setColor(isBar and C.DIM or C.GRID, isBar and 0.7 or 0.35)
+        self:setColor(isBar and C.DIM or C.GRID, isBar and 0.9 or 0.55)
         love.graphics.line(sx, g.top + 2, sx, g.bot - 2)
         if isBar and not g.rim then
             self:drawDiamond(sx, g.top, 2.0, C.MUTED)
@@ -394,6 +557,8 @@ function Chrome:drawTapeDeckMock()
         -- Header
         if g.slim then
             self:deckHeaderSlim(t, L, g, isSel, tColor, track, grid, peak)
+        elseif g.tidy then
+            self:deckHeaderTidy(t, L, g, isSel, tColor, track, grid)
         else
             self:deckHeaderFull(t, L, g, isSel, tColor, track, grid)
         end
@@ -434,27 +599,24 @@ function Chrome:drawTapeDeckMock()
             if len > 0 or ev.open then
                 lit = track.sounding[ev] or ev.open
                 local w = len / loopTicks * laneW
-                if stars then
+                if ink == "STARS" then
                     self:drawComet(x, w, lx, lx + laneW, ey, col, lit, ev.open, s)
                     if ev.bend then self:drawBendLine(ev, x, lx, lx + laneW, ey, col, lit, s, loopTicks, laneW) end
                 else
-                    self:drawRibbon(x, w, lx, lx + laneW, ey, col, lit, ev.open, math_max(3, 5 * s))
-                    if ev.bend then
-                        local prevSemis = ev.semis or 0
-                        for _, kf in ipairs(ev.bend) do
-                            if kf.semis then
-                                local bx = x + kf.dt / loopTicks * laneW
-                                if bx > lx + laneW then bx = bx - laneW end
-                                local up = kf.semis >= prevSemis
-                                prevSemis = kf.semis
-                                self:setColor(lit and C.TEXT or col)
-                                love.graphics.setLineWidth(1.5)
-                                local d = 4 * s
-                                if up then love.graphics.line(bx, ey - 1, bx, ey - 1 - d)
-                                else love.graphics.line(bx, ey + 1, bx, ey + 1 + d) end
-                                love.graphics.setLineWidth(1)
+                    if ink == "STAR-THREAD" then
+                        self:drawThread(x, w, lx, lx + laneW, ey, col, lit, ev.open, s)
+                    else
+                        self:drawRibbon(x, w, lx, lx + laneW, ey, col, lit, ev.open, math_max(3, 5 * s))
+                        if ink == "STAR-RIBBON" then
+                            if lit then
+                                self:setColor(col, 0.3)
+                                love.graphics.circle("fill", x, ey, 3.8 * s)
                             end
+                            self:drawStarGlint(x, ey, 3.8 * s, lit and C.TEXT or col, 1.0)
                         end
+                    end
+                    if ev.bend then
+                        self:drawBendMarks(ev, x, lx + laneW, laneW, ey, col, lit, s, loopTicks, o.BEND)
                     end
                 end
             else
@@ -465,21 +627,51 @@ function Chrome:drawTapeDeckMock()
                     self:drawHitClassic(x, ey, vel, col, s, ev.chance, track.muted)
                 end
             end
-            -- LIFE: a flare as the playhead passes
+            -- LIFE: the note comes alive as the playhead passes
             if life and Looper.playing and not track.muted and not ev.open then
                 local age = (Looper.tick - ev.tick) % loopTicks
-                local span = Looper.PPQN * 0.5
+                local span = Looper.PPQN * ((o.LIFE == "RING") and 0.75 or 0.5)
                 if age < span then
                     local f = 1 - age / span
-                    self:setColor(col, 0.22 * f)
-                    love.graphics.circle("fill", x, ey, (3 + 3 * f) * s)
-                    self:drawStarGlint(x, ey, (4 + 4 * f) * s, C.TEXT, 0.8 * f)
+                    if o.LIFE == "RING" then
+                        -- a ring that spreads out and fades
+                        self:setColor(col, 0.9 * f)
+                        love.graphics.setLineWidth(1.2)
+                        love.graphics.circle("line", x, ey, (3 + 9 * (1 - f)) * s)
+                        love.graphics.setLineWidth(1)
+                        self:setColor(C.TEXT, 0.9 * f)
+                        love.graphics.circle("fill", x, ey, 1.6 * s)
+                    elseif o.LIFE == "GLOW" then
+                        -- the lane glows under the note, the note brightens
+                        self:setColor(col, 0.16 * f)
+                        love.graphics.rectangle("fill", x - 7, L.y + 1, 14, L.h - 2, 3, 3)
+                        self:setColor(col, 0.3 * f)
+                        love.graphics.rectangle("fill", x - 3, L.y + 1, 6, L.h - 2, 2, 2)
+                        self:setColor(C.TEXT, 0.95 * f)
+                        love.graphics.circle("fill", x, ey, 1.8 * s)
+                    else
+                        self:setColor(col, 0.22 * f)
+                        love.graphics.circle("fill", x, ey, (3 + 3 * f) * s)
+                        self:drawStarGlint(x, ey, (4 + 4 * f) * s, C.TEXT, 0.8 * f)
+                    end
                 end
             end
         end
 
-        -- Full header: the level meter on the far right, as before
-        if not g.slim then
+        -- DIVIDER: the level meter in the header divider
+        if g.divMeter then
+            local top, bot = L.y + 2, L.y + L.h - 2
+            local mh = math_floor((bot - top) * peak)
+            if mh > 0 then
+                self:setColor(col)
+                love.graphics.setLineWidth(2)
+                love.graphics.line(g.div, bot - mh, g.div, bot)
+                love.graphics.setLineWidth(1)
+                self:drawDiamond(g.div, bot - mh, 2.0, col)
+            end
+        end
+        -- Otherwise the level meter on the far right, as before
+        if not g.slim and not g.divMeter then
             local top, bot = L.y + 3, L.y + L.h - 3
             self:setColor(C.GRID)
             love.graphics.setLineWidth(2)

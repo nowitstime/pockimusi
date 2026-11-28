@@ -377,12 +377,13 @@ return {
             }
         end
         L.tracks[2].muted = true
-        local keys = { "LANES", "ROWS", "INK", "HEADER", "RIM", "PLAYHEAD", "LIFE" }
-        for mask = 0, 127 do
+        local keys = { "LANES", "ROWS", "INK", "BEND", "HEADER", "FRAME", "RIM", "PLAYHEAD", "LIFE" }
+        for n = 0, 199 do
             for i, k in ipairs(keys) do
-                C2:setMockOpt(k, C2.MOCK_OPTS[k][(math.floor(mask / 2 ^ (i - 1)) % 2) + 1])
+                local list = C2.MOCK_OPTS[k]
+                C2:setMockOpt(k, list[((n * (i + 2) + i) % #list) + 1])
             end
-            L.activeTrack = (mask % 5) + 1
+            L.activeTrack = (n % 5) + 1
             love.draw()
         end
         H.truthy(C2:deckMockOn(), "a test deck is on")
