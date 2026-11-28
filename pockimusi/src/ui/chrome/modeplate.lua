@@ -46,10 +46,21 @@ Chrome.MOCK_OPTS = {
     TICKS    = { "OFF", "LOOP" },
     MOTION   = { "OFF", "ON" },
     BOOT     = { "OFF", "ON" },
+    -- tape deck tests (src/ui/chrome/deckmock.lua)
+    LANES    = { "EVEN", "FOCUS" },
+    ROWS     = { "CENTRE", "BUTTON" },
+    INK      = { "CLASSIC", "STARS" },
+    HEADER   = { "FULL", "SLIM" },
+    RIM      = { "OFF", "SCALE" },
+    PLAYHEAD = { "BAR", "MERIDIAN" },
+    LIFE     = { "OFF", "ON" },
 }
-Chrome.MOCK_OPT_ORDER = { "DPAD", "LABELS", "EMBLEM", "ORNAMENT", "TICKS", "MOTION", "BOOT" }
+Chrome.MOCK_OPT_ORDER = { "DPAD", "LABELS", "EMBLEM", "ORNAMENT", "TICKS", "MOTION", "BOOT",
+                          "LANES", "ROWS", "INK", "HEADER", "RIM", "PLAYHEAD", "LIFE" }
 Chrome.mockOpt = { DPAD = "STAR", LABELS = "REVEAL", EMBLEM = "CLEAN",
-                   ORNAMENT = "OFF", TICKS = "OFF", MOTION = "OFF", BOOT = "OFF" }
+                   ORNAMENT = "OFF", TICKS = "OFF", MOTION = "OFF", BOOT = "OFF",
+                   LANES = "EVEN", ROWS = "CENTRE", INK = "CLASSIC", HEADER = "FULL",
+                   RIM = "OFF", PLAYHEAD = "BAR", LIFE = "OFF" }
 Chrome.MOCK_WING_QUIET = { 0.54, 0.58, 0.66, 1.0 }
 
 -- True when the current page draws a chamfered outer stage frame

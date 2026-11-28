@@ -115,6 +115,7 @@ for _, part in ipairs({
     "transport",
     "footer",
     "tapedeck",
+    "deckmock",
     "bass",
     "panels",
     "strum",

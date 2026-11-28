@@ -51,6 +51,13 @@ local Menu = {
         { id = "OPT", key = "TICKS",    label = "LOOP TICKS", hint = "A TOP EDGE THAT LIGHTS UP WITH THE LOOP (TEST)" },
         { id = "OPT", key = "MOTION",   label = "MOTION", hint = "TRANSITIONS, RIPPLES, BEAT PULSE (TEST)" },
         { id = "OPT", key = "BOOT",     label = "BOOT SCREEN", hint = "B TO PREVIEW, LEFT / RIGHT ON OR OFF (TEST)" },
+        { id = "OPT", key = "LANES",    label = "DECK: LANES",    hint = "EVEN LANES, OR THE SELECTED ONE OPENS UP (TEST)" },
+        { id = "OPT", key = "ROWS",     label = "DECK: ROWS",     hint = "HITS ON THE CENTRE LINE OR ON THEIR BUTTON'S ROW (TEST)" },
+        { id = "OPT", key = "INK",      label = "DECK: NOTES",    hint = "DOTS AND RIBBONS, OR STARS AND COMETS (TEST)" },
+        { id = "OPT", key = "HEADER",   label = "DECK: HEADER",   hint = "FULL TRACK HEADERS OR SLIM ONES, LONGER LANES (TEST)" },
+        { id = "OPT", key = "RIM",      label = "DECK: SCALE",    hint = "ONE FRAME WITH THE CHORDS, A GRADUATED EDGE (TEST)" },
+        { id = "OPT", key = "PLAYHEAD", label = "DECK: PLAYHEAD", hint = "THE BRIGHT BAR OR A THIN MERIDIAN WITH A SUN (TEST)" },
+        { id = "OPT", key = "LIFE",     label = "DECK: LIFE",     hint = "NOTES FLARE AS THEY PLAY, RECORD EDGE (TEST)" },
     },
 
     open = false,

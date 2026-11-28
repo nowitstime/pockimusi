@@ -30,10 +30,10 @@ return function(Chrome)
 -- A held note on a tape-deck lane: from x, w pixels long, wrapping from the
 -- lane end (x1) back to its start (x0). `lit` = sounding now, `open` = still
 -- being held while recording.
-function Chrome:drawRibbon(x, w, x0, x1, cy, col, lit, open)
+function Chrome:drawRibbon(x, w, x0, x1, cy, col, lit, open, h)
     local C = Config.COLORS
     w = math_max(w, 3)
-    local h = 5            -- ribbon height (one sub-row of the lane per button)
+    h = h or 5             -- ribbon height (one sub-row of the lane per button)
     local segs = { { x, math.min(w, x1 - x) } }
     if x + w > x1 then
         table.insert(segs, { x0, x + w - x1 })
@@ -75,6 +75,7 @@ function Chrome:eventRow(def, ev)
 end
 
 function Chrome:drawTapeDeck()
+    if self:deckMockOn() then return self:drawTapeDeckMock() end
     local C = Config.COLORS
     local activeCol = self:trackColor(Looper.activeTrack)
     local lx = 148
@@ -277,9 +278,12 @@ end
 -- own playhead; a frame marks the part under this loop pass when the lane
 -- is longer than the loop; only the chord playing now is lit.
 -- ============================================================================
-function Chrome:drawLaneStrip(lx, lw)
+-- opt (deck style tests): hdr = x of the header divider, merged = inside the deck's frame
+function Chrome:drawLaneStrip(lx, lw, opt)
     local Song = package.loaded["src.song"]
     if Song and Song:isOn() then return self:drawSongStrip(lx, lw) end
+    local hdr = opt and opt.hdr or 136
+    local merged = opt and opt.merged
     local lane = Looper:getLane()
     if not lane then return end
     local C = Config.COLORS
@@ -289,15 +293,17 @@ function Chrome:drawLaneStrip(lx, lw)
     local y, h = 359, 14
     local cy = y + h * 0.5
 
-    self:setColor(C.BG)
-    love.graphics.rectangle("fill", 8, y, 624, h, 4, 4)
-    self:setColor(isSel and Config.shade(col, 0.85) or C.GRID)
-    love.graphics.rectangle("line", 8, y, 624, h, 4, 4)
+    if not merged then
+        self:setColor(C.BG)
+        love.graphics.rectangle("fill", 8, y, 624, h, 4, 4)
+        self:setColor(isSel and Config.shade(col, 0.85) or C.GRID)
+        love.graphics.rectangle("line", 8, y, 624, h, 4, 4)
+    end
 
     -- Header: C CHORDS, the lane's length, and which pass
     if isSel then
         self:setColor(Config.shade(col, 0.24))
-        love.graphics.rectangle("fill", 11, y + 2, 122, h - 4, 3, 3)
+        love.graphics.rectangle("fill", 11, y + 2, hdr - 14, h - 4, 3, 3)
         self:drawStarGlint(19, cy, 4.0, col, 1.0)
     else
         self:drawDiamond(19, cy, 2.0, col)
@@ -306,25 +312,26 @@ function Chrome:drawLaneStrip(lx, lw)
     local fh = self:lineHeight(self.fontTiny)
     local ty = math_floor(cy - fh * 0.5)
     self:setColor(isSel and C.TEXT or Config.shade(col, 0.8))
-    love.graphics.print("C CHORDS", 28, ty)
+    local wide = hdr >= 120
+    love.graphics.print(wide and "C CHORDS" or "C", 28, ty)
     self:setColor(col)
-    love.graphics.print(Looper:getLaneBars() .. " BAR", 80, ty)
+    love.graphics.print(Looper:getLaneBars() .. " BAR", wide and 80 or 38, ty)
     local laneT, loopT = Looper:getLaneTicks(), Looper:getLoopTicks()
     local passes = math.max(1, math_floor(laneT / loopT))
     local pass = (Looper.pass % passes) + 1
     if passes > 4 then
         local txt = pass .. "/" .. passes
         self:setColor(col)
-        love.graphics.print(txt, 131 - self.fontTiny:getWidth(txt), ty)
+        love.graphics.print(txt, hdr - 5 - self.fontTiny:getWidth(txt), ty)
     elseif passes > 1 then
         for i = 1, passes do
-            local px = 131 - (passes - i) * 6 - 4
+            local px = hdr - 5 - (passes - i) * 6 - 4
             self:setColor(i == pass and col or C.DIM)
             love.graphics.rectangle("fill", px, cy - 2, 4, 4, 1, 1)
         end
     end
     self:setColor(C.GRID)
-    love.graphics.line(136, y + 3, 136, y + h - 3)
+    love.graphics.line(hdr, y + 3, hdr, y + h - 3)
 
     -- The chords
     local spans = def:spans(lane.state, lane)
