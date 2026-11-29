@@ -8,7 +8,7 @@ Part of [ROADMAP.md](../ROADMAP.md). Implements [FUTURE_PLANS.md](../FUTURE_PLAN
 
 **Rule for every step:** one step = one or a few commits, app playable, all tests green. 📱 = check on the RG35XX Plus.
 
-**Test benches:** the user's everyday benches are a **Windows desktop** and an **Android laptop** running the plain `.love` in **LÖVE for Android**; the RG35XX Plus is the target handheld and the CPU floor. Every native step has to work on all three from the plain `.love` (the rolling "Latest build" only rebuilds `Pockimusi.love`), not just in the per-platform release zips.
+**Test benches:** the user's everyday benches are, in order, a **Windows desktop** (the main one) and an **Android laptop** (Snapdragon, `arm64`) running the plain `.love` in **LÖVE for Android**; the RG35XX Plus is the target handheld and the CPU floor. Every native step has to work on all three from the plain `.love` (the rolling "Latest build" only rebuilds `Pockimusi.love`), not just in the per-platform release zips.
 
 **Status:** N0 complete ✅ (591 tests green); N1–N7 not started.
 
@@ -268,7 +268,7 @@ Retire the #1 risk (real-time audio stability, latency, and cross-compilation on
 - [ ] Create `native/build.zig` supporting:
   - `zig build test` — compiles and runs `native/tests/test_dsp.c` (NaN/Inf checks, clipping ceiling, voice stealing, exact sample-offset impulse test)
   - `zig build bench` — compiles `native/tests/bench_dsp.c` (worst-case 24 voices + 4× SVF + delay + reverb + limiter CPU timing)
-  - `zig build libs` — cross-compiles `libpockidsp.so` (`x86_64-linux-gnu.2.31`, `aarch64-linux-gnu.2.31`), `pockidsp.dll` (`x86_64-windows-gnu`), `libpockidsp.dylib` (`x86_64-macos` + `aarch64-macos`), an **Android** `libpockidsp.so` (`aarch64`, plus `x86_64` if the laptop needs it: check `jit.arch` on it) linked with `-nostdlib -fPIC` and no libc dependency so it loads under bionic (the core must then supply its own `memcpy`/`memset`, which compilers emit for struct copies), and `pockidsp.wasm` (`wasm32-freestanding`)
+  - `zig build libs` — cross-compiles `libpockidsp.so` (`x86_64-linux-gnu.2.31`, `aarch64-linux-gnu.2.31`), `pockidsp.dll` (`x86_64-windows-gnu`), `libpockidsp.dylib` (`x86_64-macos` + `aarch64-macos`), an **Android** `libpockidsp.so` (`aarch64`; the laptop bench is a Snapdragon, so no `x86_64` Android build is needed) linked with `-nostdlib -fPIC` and no libc dependency so it loads under bionic (the core must then supply its own `memcpy`/`memset`, which compilers emit for struct copies), and `pockidsp.wasm` (`wasm32-freestanding`)
   - `zig build love` — packs the built libraries into `Pockimusi.love` under `libs/<os>-<arch>/` (`build.py` gains a flag for it)
 - [ ] Build `pockimusi/src/synth/backend_native.lua`: pick `libs/<os>-<arch>/` from `love.system.getOS()` + `jit.arch`, copy it from the `.love` to the save directory when changed, `ffi.load` by full path. PortMaster's port `libs/` dir and the executable dir stay as fallbacks. Any failure falls back cleanly to `backend_love.lua` and logs why.
 - [ ] **CI from N1, not N7:** install Zig in `ci.yml` (C tests) and in the rolling "Latest build" job so every merge's `Pockimusi.love` carries the libraries. That's how the Windows and Android benches get v2 builds.
