@@ -46,10 +46,24 @@ Chrome.MOCK_OPTS = {
     TICKS    = { "OFF", "LOOP" },
     MOTION   = { "OFF", "ON" },
     BOOT     = { "OFF", "ON" },
+    -- tape deck tests (src/ui/chrome/deckmock.lua)
+    LANES    = { "EVEN", "SOFT", "FOCUS" },
+    ROWS     = { "CENTRE", "BUTTON" },
+    INK      = { "CLASSIC", "STARS", "STAR-RIBBON", "STAR-THREAD" },
+    BEND     = { "TICKS", "CARET", "DOT", "LINE" },
+    HEADER   = { "FULL", "TIDY", "DIVIDER", "SLIM" },
+    FRAME    = { "OFF", "CORNERS", "BRACKETS", "RULE", "CHAMFER", "FULL" },
+    RIM      = { "OFF", "SCALE" },
+    PLAYHEAD = { "BAR", "MERIDIAN" },
+    LIFE     = { "OFF", "ON", "RING", "GLOW" },
 }
-Chrome.MOCK_OPT_ORDER = { "DPAD", "LABELS", "EMBLEM", "ORNAMENT", "TICKS", "MOTION", "BOOT" }
+Chrome.MOCK_OPT_ORDER = { "DPAD", "LABELS", "EMBLEM", "ORNAMENT", "TICKS", "MOTION", "BOOT",
+                          "LANES", "ROWS", "INK", "BEND", "HEADER", "FRAME", "RIM", "PLAYHEAD", "LIFE" }
 Chrome.mockOpt = { DPAD = "STAR", LABELS = "REVEAL", EMBLEM = "CLEAN",
-                   ORNAMENT = "OFF", TICKS = "OFF", MOTION = "OFF", BOOT = "OFF" }
+                   ORNAMENT = "OFF", TICKS = "OFF", MOTION = "OFF", BOOT = "OFF",
+                   LANES = "EVEN", ROWS = "CENTRE", INK = "CLASSIC", HEADER = "FULL",
+                   RIM = "OFF", PLAYHEAD = "BAR", LIFE = "OFF",
+                   BEND = "TICKS", FRAME = "OFF" }
 Chrome.MOCK_WING_QUIET = { 0.54, 0.58, 0.66, 1.0 }
 
 -- True when the current page draws a chamfered outer stage frame
@@ -75,8 +89,68 @@ function Chrome:cycleMockOpt(key, dir)
         if v == self.mockOpt[key] then idx = i end
     end
     self:setMockOpt(key, list[((idx - 1 + dir) % #list) + 1])
+    self:noteRecent(key)
     Display:save()
     return key .. ": " .. self.mockOpt[key]
+end
+
+-- ----------------------------------------------------------------------------
+-- Desktop keys 1 / 2 / 3: step the last three display settings changed
+-- (menu test switches, FONTS, LOOK), newest on 1. Ctrl or Alt steps back. Stepping
+-- with these keys keeps the order, so 1 stays on the same setting.
+-- ----------------------------------------------------------------------------
+Chrome.RECENT_MAX = 3
+Chrome.recent = { "INK", "HEADER", "FRAME" }   -- until something is changed
+
+function Chrome:noteRecent(key)
+    if self.keepRecent then return end
+    for i = #self.recent, 1, -1 do
+        if self.recent[i] == key then table.remove(self.recent, i) end
+    end
+    table.insert(self.recent, 1, key)
+    while #self.recent > self.RECENT_MAX do table.remove(self.recent) end
+end
+
+function Chrome:setRecent(keys)
+    local out = {}
+    for _, k in ipairs(keys) do
+        if (self.MOCK_OPTS[k] or k == "FONTS" or k == "LOOK") and #out < self.RECENT_MAX then out[#out + 1] = k end
+    end
+    if #out > 0 then self.recent = out end
+end
+
+-- The setting's name as the menu shows it, without the colon
+local function recentName(key)
+    if key == "FONTS" or key == "LOOK" then return key end
+    for _, item in ipairs(require("src.menu").ITEMS) do
+        if item.key == key then return (item.label:gsub(":%s*", " ")) end
+    end
+    return key
+end
+
+-- Step the n-th most recent setting; returns a toast label, or nil
+function Chrome:cycleRecent(n, dir)
+    local key = self.recent[n]
+    if not key then return nil end
+    self.keepRecent = true
+    local value, pos, count
+    if key == "FONTS" then
+        self:cycleFonts(dir)
+        local Fonts = require("src.ui.fonts")
+        value, count = Fonts.set, #Fonts.SETS
+        for i, s in ipairs(Fonts.SETS) do if s.name == value then pos = i end end
+    elseif key == "LOOK" then
+        self:cycleLook(dir)
+        value, count = self.look, #self.LOOKS
+        for i, l in ipairs(self.LOOKS) do if l.name == value then pos = i end end
+    else
+        self:cycleMockOpt(key, dir)
+        local list = self.MOCK_OPTS[key]
+        value, count = self.mockOpt[key], #list
+        for i, v in ipairs(list) do if v == value then pos = i end end
+    end
+    self.keepRecent = false
+    return string.format("[%d] %s: %s  %d/%d", n, recentName(key), value, pos or 1, count)
 end
 Chrome.look = "CLASSIC"
 local CLASSIC_COLORS = nil
@@ -118,6 +192,7 @@ function Chrome:cycleLook(dir)
     end
     local n = #self.LOOKS
     self:setLook(self.LOOKS[((idx - 1 + dir) % n) + 1].name)
+    self:noteRecent("LOOK")
     Display:save()
     return "LOOK: " .. self.look
 end
