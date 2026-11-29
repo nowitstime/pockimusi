@@ -2,15 +2,54 @@ name: Release
 
 on:
   push:
+    branches: [main]      # every merge to main: a fresh .love in "Latest build"
     tags:
-      - "v*"
+      - "v*"              # a version tag: a numbered release, every platform
   workflow_dispatch:
+
+# one build of main at a time; a newer merge replaces an older run in progress
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 
 permissions:
   contents: write
 
 jobs:
+  # Every merge to main: test, build Pockimusi.love, and replace the one
+  # rolling pre-release (tag latest-build) with it
+  latest-love:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LuaJIT
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y luajit
+
+      - name: Run Lua test suite
+        run: luajit tests/run.lua
+
+      - name: Build Pockimusi.love
+        run: python3 build.py
+
+      - name: Publish rolling "Latest build"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest-build --cleanup-tag --yes || true
+          gh release create latest-build \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "Latest build (main, ${GITHUB_SHA::7})" \
+            --notes "Pockimusi.love built from main at ${GITHUB_SHA} on $(date -u '+%Y-%m-%d %H:%M UTC'). Replaced on every merge to main. The numbered releases have every platform." \
+            pockimusi/Pockimusi.love
+
+  # A version tag (or a manual run): every platform
   build-and-release:
+    if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
       LOVE_VERSION: "11.5"
@@ -93,3 +132,4 @@ jobs:
             dist/Pockimusi-win64.zip
             dist/Pockimusi-linux-x86_64.AppImage
             dist/Pockimusi-macos.zip
+

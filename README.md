@@ -10,7 +10,7 @@ A gamepad-first 4-track groovebox, chord lane, and song arranger built in [LÖVE
 - **Zero-sample procedural synth** — all drum kits and sustained pitched patches are synthesized on the fly in LuaJIT.
 
 ## Downloads & Try in Browser
-- **Native Releases** (Windows `.exe`, Linux / Steam Deck `.AppImage`, macOS `.app`, PortMaster `.zip`, and universal `.love`): grab the latest build from [**GitHub Releases**](https://github.com/nowitstime/pockimusi/releases).
+- **Native Releases** (Windows `.exe`, Linux / Steam Deck `.AppImage`, macOS `.app`, PortMaster `.zip`, and universal `.love`): grab a numbered release from [**GitHub Releases**](https://github.com/nowitstime/pockimusi/releases), or the newest `Pockimusi.love` from `main` in [**Latest build**](https://github.com/nowitstime/pockimusi/releases/tag/latest-build) (rebuilt on every merge).
 - **Try in Browser**: [**Play on GitHub Pages**](https://nowitstime.github.io/pockimusi/) *(plug in a gamepad or use keyboard controls)*.
   > **Note on Browser Audio:** The web build runs on WebAudio, which does not support OpenAL EFX — so per-track effects (`TONE`, `HPF`, `RADIO`, `CHORUS`, `FLANGE`, `RING`, `ECHO`, `SPACE`, `PUNCH`) are disabled in the browser (only the non-EFX `DRIVE` gain fallback applies). Download a native release for the full audio engine.
 
