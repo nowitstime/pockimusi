@@ -37,6 +37,8 @@ local math_pi    = math.pi
 
 return function(Chrome)
 
+-- The original deck's values (not the defaults): with all of these the
+-- original drawTapeDeck runs
 local DEFAULTS = { LANES = "EVEN", ROWS = "CENTRE", INK = "CLASSIC", HEADER = "FULL",
                    RIM = "OFF", PLAYHEAD = "BAR", LIFE = "OFF", BEND = "TICKS", FRAME = "OFF" }
 
@@ -246,11 +248,14 @@ end
 
 -- LINE: the ribbon itself moves with the pitch, one line that steps up or
 -- down at each bend (a short slope for the glide). `thread` draws it thin.
--- The part playing now is lit; the rest of a sounding note stays as it is.
-function Chrome:drawBentRibbon(ev, x, w, x0, x1, cy, col, lit, open, s, loopTicks, laneW, thread, age)
+-- `spread` is the lane's row spacing factor: a bend never travels further
+-- than about three quarters of the way to the next row, so it stays readable
+-- in a shrunk lane and never lands on another button's row.
+function Chrome:drawBentRibbon(ev, x, w, x0, x1, cy, col, lit, open, s, loopTicks, laneW, thread, age, spread)
     local C = Config.COLORS
     local base = ev.semis or 0
-    local function off(semis) return -math_max(-4 * s, math_min(4 * s, (semis - base) * 1.3 * s)) end
+    local amp = math_max(1.5, 3 * (spread or 1))           -- rows sit 4 * spread apart
+    local function off(semis) return -math_max(-amp, math_min(amp, (semis - base) * amp * 0.45)) end
     local ramp = 3 * s
     local pts = { { x, 0 } }
     local cur = 0
@@ -710,7 +715,7 @@ function Chrome:drawTapeDeckMock()
                     local bentLine = ev.bend and o.BEND == "LINE"
                     if bentLine then
                         self:drawBentRibbon(ev, x, w, lx, lx + laneW, ey, col, lit, ev.open, s, loopTicks, laneW,
-                            ink == "STAR-THREAD", age)
+                            ink == "STAR-THREAD", age, L.spread)
                     elseif ink == "STAR-THREAD" then
                         self:drawThread(x, w, lx, lx + laneW, ey, col, lit, ev.open, s)
                     else

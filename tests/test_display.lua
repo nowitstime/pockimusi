@@ -132,6 +132,7 @@ return {
         local Chrome = require("src.ui.chrome")
         local Looper = require("src.looper")
         H.eq(Chrome.recent[1], "INK", "before any change: the deck tests")
+        Chrome:setMockOpt("BEND", "TICKS"); Chrome:setMockOpt("FRAME", "OFF")
         Chrome:cycleMockOpt("BEND", 1)               -- BEND: CARET
         Chrome:cycleMockOpt("FRAME", 1)              -- FRAME: CORNERS
         love.keypressed("f8")                        -- FONTS
@@ -158,6 +159,6 @@ return {
         H.eq(table.concat(require("src.ui.chrome").recent, ","), "FONTS,FRAME,BEND", "order restored")
         H.keepFiles = false
         local C2 = require("src.ui.chrome")
-        for _, k in ipairs({ "BEND", "FRAME" }) do C2:setMockOpt(k, C2.MOCK_OPTS[k][1]) end
+        C2:setMockOpt("BEND", "LINE"); C2:setMockOpt("FRAME", "CHAMFER")
     end },
 }

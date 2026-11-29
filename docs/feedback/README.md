@@ -112,6 +112,7 @@ Newest first. One line each; the details go in the screens' files.
 
 | # | Date | Focus | Screens | Headline |
 | :-- | :-- | :-- | :-- | :-- |
+| 4 | 2026-11-29 🖥️📱 | Tape deck revamp, display picks | Stage and tape deck | Star hits, star-headed ribbons, bends as a stepping line, button rows, LIFE; divider header and cut-corner frame need work. Picks are now the defaults; the boot screen fails on the RG35XX |
 | 3 | 2026-11-18 📱 | Chord Track | Chord Track | Likes stamp and names on the timeline; wants numerals in the middle, clearer buttons, a delete, single-chord colours (aug), random colours |
 | 2 | 2026-11-16 📱 | Lead / Arp first pass | Lead / Arp | Fun and easy; `B` + arps mix well; ×2 on both shoulders is the move. Wants `1/4` rate, gate row, MiniFreak-style chaos + double, per-button pattern sets; no latch. Worries: loop slop, everything sounds like boss music |
 | 1 | 2026-11-16 📱 | First look at the five new instruments | Hand Drums, Strum, Slide, Dial, Valves | Dial most fun; Hand Drums nice; Valves needs brass; Strum and Slide promising. All ten stay in as ordinary instruments |

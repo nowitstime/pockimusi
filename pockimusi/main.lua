@@ -27,19 +27,23 @@ local math_min = math.min
 -- ============================================================================
 
 function love.load()
+    local t0 = love.timer.getTime()
     love.window.setTitle("Pockimusi - 4-Track Handheld Groovebox")
     Migrate.run()              -- first boot under the new name: copy old PocketGroove saves
+    Chrome:init()
+    Display:init(Chrome)       -- remembered look (CRISP / PIXEL) and fullscreen
+    Chrome:showBootFrame()     -- the boot screen (if on) shows while the sounds are made
     Synth:init()
     Looper:init(Instruments)
     Looper:setNoteHandler(function(kind, ev, track)
         Instruments:handleLooperNote(kind, ev, track)
     end)
-    Chrome:init()
-    Display:init(Chrome)       -- remembered look (CRISP / PIXEL) and fullscreen
     Autosave:load()            -- the last session comes back
     Patterns.ensureSlot()      -- and always lives in a pattern slot
     Song:load()                -- the song (song mode)
     Synth:startPregen()        -- the other sounds, a little each frame
+    -- Boot cost, to the PortMaster log (log.txt) on the device
+    print(string.format("[Pockimusi] loaded in %.2fs", love.timer.getTime() - t0))
 end
 
 -- Save on the way out, and when the app goes to the background
