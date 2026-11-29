@@ -8,7 +8,9 @@ Part of [ROADMAP.md](../ROADMAP.md). Implements [FUTURE_PLANS.md](../FUTURE_PLAN
 
 **Rule for every step:** one step = one or a few commits, app playable, all tests green. 📱 = check on the RG35XX Plus.
 
-**Status:** N0 complete ✅ (590 tests green); N1–N7 not started.
+**Status:** N0 complete ✅ (591 tests green); N1–N7 not started.
+
+**Gate after N2:** N1–N2 are the decision point. If the N2 slice doesn't sound and feel clearly better than v1 on the RG35XX speaker, stop there: keep whatever stands on its own (the sample-accurate timing work, the latency numbers) and rethink before starting N3–N7.
 
 ---
 
@@ -16,14 +18,14 @@ Part of [ROADMAP.md](../ROADMAP.md). Implements [FUTURE_PLANS.md](../FUTURE_PLAN
 
 | Topic | Decision | Why |
 | :-- | :-- | :-- |
-| **Core language & toolchain** | **Portable C99**, cross-compiled with **`zig cc`** | LuaJIT `ffi.cdef` parses C headers natively; zero runtime baggage for Daisy Seed / Teensy 4.1 (§10); `zig cc` cross-compiles Linux `aarch64`/`x86_64`, Windows `x64`, macOS, and `wasm32-freestanding` from a single toolchain |
-| **Core boundary (Thin C)** | Lua keeps `Looper`, `Harmony`, `Song`, and all 13 instruments; C owns synthesis, audio-rate modulators (ADSR, glide, vibrato, wobble LFO, pump), FX, stereo mix, and limiter | Keeps workflow and instrument passes cheap to iterate in Lua ([FUTURE_PLANS.md](../FUTURE_PLANS.md) §1); zero duplicated sequencer logic; offline `.wav` export matches live play bit-for-bit |
+| **Core language & toolchain** | **Portable C99** (plus C11 `<stdatomic.h>` for the lock-free queue and telemetry: plain C99 has no thread-safe memory ordering, and the header is freestanding so it's fine on MCUs), cross-compiled with **`zig cc`** | LuaJIT `ffi.cdef` parses C headers natively; zero runtime baggage for Daisy Seed / Teensy 4.1 (§10); `zig cc` cross-compiles Linux `aarch64`/`x86_64`, Windows `x64`, macOS, and `wasm32-freestanding` from a single toolchain |
+| **Core boundary (Thin C)** | Lua keeps `Looper`, `Harmony`, `Song`, and all 13 instruments; C owns synthesis, audio-rate modulators (ADSR, glide, vibrato, wobble LFO, pump), FX, stereo mix, and limiter | Keeps workflow and instrument passes cheap to iterate in Lua ([FUTURE_PLANS.md](../FUTURE_PLANS.md) §1); zero duplicated sequencer logic; offline `.wav` export is deterministic (same session → same file, every run). It is not a bit-for-bit copy of what was heard live: live presses land at the next block start, export uses exact offsets |
 | **Pitched patches (34)** | **100% real-time synthesis** via 5 shared voice topologies + declarative C preset structs | Eliminates boot/pregen cost and static pitch-scaled loops; unlocks resonant filter envelopes, fixed-cent stereo unison, and universal `bright`/`move` modulation (including brass for `Valves` and all patches for `Wobble`) |
 | **Drum library (40)** | **Hybrid:** real-time synth voices for 24 electronic drums + built-in C **PCM one-shot player** for the 16 heavy acoustic break hits (pre-rendered once in C at startup into ~2 MB RAM) | Electronic drums get continuous velocity-to-filter/pitch variation; acoustic cymbals/rooms avoid 52-partial per-sample CPU spikes on H700/MCU; lays the exact foundation for Phase J user `.wav` sample loading |
 | **Audio output path (native)** | **Decide by RG35XX benchmark in N1:** compare `miniaudio.h` (direct OS RT callback) vs. LÖVE `QueueableSource` + `love.thread` | Core is pure `pocki_render()`; the I/O shim is ~150 LOC and swappable. Device testing settles latency, CFW compatibility (ALSA/Pulse/PipeWire), and dropout stability empirically |
 | **Web build (`love.js`)** | Compile the exact same C99 core to **`pockidsp.wasm`** (`wasm32-freestanding`) running in a Web Audio **`AudioWorklet`** (no `SharedArrayBuffer` / COOP-COEP headers required), bridged via [tools/web_theme.py](../../tools/web_theme.py) | Brings full Audio Engine v2 — all 10 FX, resonant filters, stereo, limiter — to GitHub Pages without forking `love.js` |
 | **v1 fallback** | Keep current v1 engine intact as `src/synth/backend_love.lua` behind a backend-agnostic `Synth` facade | Bare universal `Pockimusi.love` still boots anywhere without native libs; safe A/B comparison during development; zero breakage while N0–N6 land |
-| **Zero-alloc / MCU discipline** | Caller-owned fixed memory arena (`pocki_init(mem, bytes, sr)`), single-precision `float`, zero `malloc`/`free` after init, zero OS/libc/libm calls inside `native/src/` (self-contained `dsp_math.h`) | Zero audio-thread stalls; bit-identical math across `aarch64`, `x86_64`, `wasm32`, and Cortex-M7; ready for Daisy Seed / Teensy 4.1 (§10) |
+| **Zero-alloc / MCU discipline** | Caller-owned fixed memory arena (caller allocates `pocki_mem_size()` bytes and passes them to `pocki_init(eng, sample_rate, seed)`), single-precision `float`, zero `malloc`/`free` after init, zero OS/libc/libm calls inside `native/src/` (self-contained `dsp_math.h`) | Zero audio-thread stalls; matching math across `aarch64`, `x86_64`, `wasm32`, and Cortex-M7, provided the build uses `-ffp-contract=off` and never `-ffast-math` (otherwise the compiler fuses multiply-adds differently per chip); ready for Daisy Seed / Teensy 4.1 (§10) |
 | **Save & catalog compatibility** | Keep all 34 patch IDs, 40 drum IDs, 10 FX IDs, register octaves, `rings`/`sustains` flags, choke groups, and `session.txt` / `pattern_*.txt` schema | Existing songs and patterns load unchanged; match perceived RMS levels against v1 via [tools/render.py](../../tools/render.py) |
 | **Stereo & mix bus** | Full stereo pipeline (44.1 kHz, `float32` internal): stereo unison/pan/FX, audio-rate `PUMP` sidechain, subtle master bus saturation + lookahead soft/brickwall limiter, true RMS + peak meters | Solves mono center mud and OpenAL hard-clipping; maximizes punch on the RG35XX built-in speaker |
 
@@ -216,7 +218,7 @@ void pocki_read_telemetry(const PockiEngine *eng, PockiTelemetry *out);
 
 | Step | What | Size | Depends on | Key Risk Retired / Deliverable |
 | :-- | :-- | :-- | :-- | :-- |
-| **N0** | **Synth facade hardening & dual-backend seam** | S | — | Seals all 6 Lua abstraction leaks; unblocks parallel onboarding/instrument work; all ~597 tests stay green |
+| **N0** | **Synth facade hardening & dual-backend seam** | S | — | Seals all 6 Lua abstraction leaks; unblocks parallel onboarding/instrument work; all 591 tests stay green |
 | **N1** | **C99 core skeleton, `zig cc` build & RG35XX audio I/O spike 📱** | M | N0 | **Retires #1 risk:** proves latency, CPU headroom, and `miniaudio` vs. `QueueableSource` on the real H700 |
 | **N2** | **Sample-accurate clock bridge & 6-sound musical vertical slice 📱** | M–L | N1 | Proves sample-accurate groove at 240 BPM and validates the sonic leap on the RG35XX speaker early |
 | **N3** | **All 5 synthesis topologies, 34 pitched patches & 40 hybrid drums** | XL | N2 | Full sound-pool parity + resonant filter envelopes + A/B listening in `tools/render.py` |
@@ -249,7 +251,7 @@ Pure Lua refactor. Zero audible change. Prepares the exact boundary that `backen
 - [x] Move v1 LÖVE/OpenAL engine to `src/synth/backend_love.lua` (`voice.lua`, `synths_bank.lua`, `drums_bank.lua` intact underneath).
 - [x] Make `src/synth/init.lua` a thin facade delegating to `Synth.backend` via `Config.AUDIO_BACKEND = "auto" | "native" | "web" | "love"`.
 - [x] Add `tests/test_synth_contract.lua` (6 contract tests covering `Catalog`, pluggable backend dispatch, `syncState` diffing, all `Voice` facade methods, `chokeTrack`, and a static guard ensuring no instrument file touches v1 internals).
-- [x] Full test suite passes (**590 passed, 0 failed**) and `Pockimusi.love` rebuilt cleanly (`python3 build.py`).
+- [x] Full test suite passes (**591 passed, 0 failed**) and `Pockimusi.love` rebuilt cleanly (`python3 build.py`).
 
 ---
 
@@ -257,15 +259,18 @@ Pure Lua refactor. Zero audible change. Prepares the exact boundary that `backen
 
 Retire the #1 risk (real-time audio stability, latency, and cross-compilation on the Allwinner H700) before building the synth library.
 
-- [ ] Create `native/include/pockidsp.h`, `native/src/dsp_math.h` (fast `float` `sin`/`cos`, `exp2`, `tanh`, PolyBLEP, SVF, xorshift32 PRNG — zero `libm` dependency), `native/src/engine.c` (fixed memory arena, power-of-two SPSC ringbuffer, 32-voice allocator, basic PolyBLEP saw/sine voice, stereo mixer, soft limiter, telemetry struct).
+- [ ] **📱 v1 latency baseline first (can run any time, even before N1):** measure today's tap-to-sound latency on the RG35XX so "does it feel laggy?" gets a number and v2 has something to beat. Cheap method: record the device with a phone held close (audio only is enough). The physical button click and the speaker note both land in the recording, so the gap between the two spikes is the latency. Average ~10 presses of a short percussive sound (`hat_closed` on Drums). Note the CFW and whether headphones or speaker.
+- [ ] **Latency target for v2:** ≤ 20 ms tap-to-sound on the device (stretch ≤ 12 ms), with a render block of 128–256 frames (2.9–5.8 ms at 44.1 kHz). If v1 already beats this, record that and make sure v2 doesn't regress it.
+- [ ] Create `native/include/pockidsp.h`, `native/src/dsp_math.h` (fast `float` `sin`/`cos`, `exp2`, `tanh`, PolyBLEP, SVF, xorshift32 PRNG — zero `libm` dependency), `native/src/engine.c` (fixed memory arena, power-of-two SPSC ringbuffer, 32-voice allocator, basic PolyBLEP saw/sine voice, stereo mixer, soft limiter, telemetry struct). The SPSC head/tail indices use `<stdatomic.h>` acquire/release. The telemetry snapshot (including the 64-bit `sample_pos`) is published through a sequence counter so 32-bit targets (`wasm32`, Cortex-M7) never read a half-written value. All `pocki_cmd_*` calls, mix/master included, go through the queue: only the render thread touches engine state.
 - [ ] Create `native/build.zig` supporting:
   - `zig build test` — compiles and runs `native/tests/test_dsp.c` (NaN/Inf checks, clipping ceiling, voice stealing, exact sample-offset impulse test)
   - `zig build bench` — compiles `native/tests/bench_dsp.c` (worst-case 24 voices + 4× SVF + delay + reverb + limiter CPU timing)
   - `zig build libs` — cross-compiles `libpockidsp.so` (`x86_64-linux-gnu.2.31`, `aarch64-linux-gnu.2.31`), `pockidsp.dll` (`x86_64-windows-gnu`), `libpockidsp.dylib` (`x86_64-macos` + `aarch64-macos`), and `pockidsp.wasm` (`wasm32-freestanding`)
 - [ ] Build `pockimusi/src/synth/backend_native.lua` (LuaJIT `ffi.load` search order: port `libs/` dir → executable dir → system; clean fallback to `backend_love.lua` on failure).
 - [ ] **Output path A/B spike:** implement BOTH thin shims (~150 LOC each):
-  - **Shim A (`audio_thread.lua`):** `t.modules.thread = true` in `conf.lua`, dedicated LuaJIT audio thread calling `pocki_render` into pre-allocated `SoundData` chunks feeding `love.audio.newQueueableSource(44100, 16, 2, N)` with `collectgarbage("stop")` on the audio thread.
-  - **Shim B (`host_miniaudio.c`):** `miniaudio.h` opening the OS playback device directly from C on an RT callback thread (`t.modules.audio = false` when native backend is active).
+  - **Shim A (`audio_thread.lua`):** `t.modules.thread = true` in `conf.lua`, dedicated LuaJIT audio thread calling `pocki_render` into pre-allocated `SoundData` chunks feeding `love.audio.newQueueableSource(44100, 16, 2, N)` with `collectgarbage("stop")` on the audio thread. Each LÖVE thread has its own Lua state, so the main thread creates the engine and hands its address to the audio thread over a `love.thread` channel (as a number, cast back with `ffi.cast`).
+  - **Shim B (`host_miniaudio.c`):** `miniaudio.h` opening the OS playback device directly from C on an RT callback thread. LÖVE's OpenAL should not hold the device at the same time (some CFWs have no ALSA mixing, so the second opener fails). `conf.lua` runs before any backend code, so it has to decide `t.modules.audio` itself, e.g. by checking whether the native library file is present and `Config.AUDIO_BACKEND` allows it.
+- [ ] **On-device `AUDIO BENCH` screen:** a menu test switch (like the TEST: TAPE DECK options) that runs the worst-case benchmark inside the app and shows % of one core, underrun count and backend name on screen. No SSH or terminal needed on the device. Kept until N7, then folded into a diagnostics corner or removed.
 - [ ] **📱 RG35XX Plus benchmark & go/no-go gate:**
   - Run `bench_dsp` on the RG35XX Plus: worst-case load (24 voices + full FX) must stay **< 35% of one core** (< 350 ms to render 1.0 s of audio) even under default powersave/ondemand governor.
   - Playtest Shim A vs. Shim B for 10 minutes with full 60 fps UI drawing: measure round-trip tap-to-sound latency, headphone plug/unplug behavior, PortMaster suspend/resume, and confirm **0 xruns**.
@@ -291,6 +296,7 @@ Solve timing precision *and* prove the musical leap on the RG35XX speaker before
 
 **6-sound musical vertical slice (early speaker validation):**
 - [ ] Implement `voice_sub.c` (PolyBLEP osc + sub + unison + resonant SVF + amp/filter ADSR + pitch env), basic `tone` SVF + tempo-synced stereo `echo` + lookahead master limiter in C.
+- [ ] **`TEST: ENGINE v1 / v2` menu switch** (sets the backend through `Config.AUDIO_BACKEND`, saved like the other test looks) so the same session can be compared by ear on the device. Patches v2 doesn't have yet play through v1 or show as unavailable on v2, but they never crash. Stays until v2 is the signed-off default (N3).
 - [ ] Wire 6 representative sounds end-to-end: `bass_saw`, `bass_reese`, `lead_saw` (plus a prototype brass preset for `Valves`), `pad_warm`, `kick_909`, `snare_analog` / `hat_closed`.
 - [ ] **📱 RG35XX Plus speaker check:** jam on Drums + Bass + Pad + Wobble + Valves at 120 BPM and 174 BPM. Confirm that stereo width, resonant filters, master limiter, and sample-accurate timing genuinely eliminate the "boss music" flatness and jitter before investing in N3.
 
@@ -316,6 +322,7 @@ Scale the validated core to 100% sound-pool coverage with A/B verification again
   - Renders every patch, drum, and break through `libpockidsp` via Python `ctypes` / LuaJIT FFI.
   - Prints automated RMS loudness & peak comparison table (v1 vs. v2) so mix balance stays consistent on existing saves.
 - [ ] **Bonus readiness:** add the initial **Brass** patch wave (`brass_trumpet`, `brass_horns`, `brass_muted`, `brass_stab` from [MUSICAL_PARTS.md](../MUSICAL_PARTS.md) §7.3) cleanly as 4 `voice_sub` presets for `Valves`!
+- [ ] **📱 Ear sign-off per patch group before v2 becomes the default.** The RMS table only matches loudness, not character. For each group (Bass, Lead, Pad, Pluck, Odd, Drums, Breaks), A/B v1 vs v2 with the engine switch and either sign it off or note what's off. Aim in N3: the same character, cleaner. Deliberate redesigns of a sound belong to the instrument passes that follow, which the user wants to do on the finished engine. Until every group is signed off, `"auto"` keeps choosing v1 even when the native library is present (the test switch can still pick v2).
 - [ ] Tests: C suite renders all 34 patches and 40 drums asserting non-silent, finite (no NaN/Inf), peak ≤ 0.98, clean release to silence; Lua contract suite passes on `backend_native`.
 
 ---
