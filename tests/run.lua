@@ -16,6 +16,7 @@ local FILES = {
     "test_looper",
     "test_modes",
     "test_notes",
+    "test_synth_contract",
     "test_voices",
     "test_bass",
     "test_harmony",

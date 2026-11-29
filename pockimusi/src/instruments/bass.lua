@@ -291,7 +291,7 @@ function Bass:noteOn(ev, state, track, isPlayback)
         local voice = state.takeover
         if voice and voice:isSounding() then
             voice:resume()
-            voice.glideRate = self:getGlideRate(state)
+            if voice.setGlideRate then voice:setGlideRate(self:getGlideRate(state)) end
             voice:setPitch(semis)                     -- legato: glide, no new attack
         else
             voice = self:startVoice(ev, state, track)
@@ -319,7 +319,7 @@ function Bass:noteOn(ev, state, track, isPlayback)
             if not since or since <= 0.05 then
                 voice = prev.voice
                 voice:resume()
-                voice.glideRate = self:getGlideRate(state)
+                if voice.setGlideRate then voice:setGlideRate(self:getGlideRate(state)) end
                 voice:setPitch(semis)
                 for e, p in pairs(state.playing) do
                     if p == prev then state.playing[e] = nil end
@@ -351,7 +351,7 @@ end
 function Bass:bendTo(ev, fields, state, track)
     local voice = state.voices[ev]
     if voice and voice.setPitch then
-        voice.glideRate = self:getGlideRate(state)
+        if voice.setGlideRate then voice:setGlideRate(self:getGlideRate(state)) end
         voice:setPitch(fields.semis)
         self:showNote(state, fields.semis)
     end
@@ -386,11 +386,12 @@ function Bass:sampleTrace(state)
     local v = self:getDisplayVoice(state)
     local n = self.TRACE_SAMPLES
     state.traceHead = (state.traceHead % n) + 1
-    if v and v.envelope then
-        local level = v:envelope() * v.vel
-        state.trace[state.traceHead] = { semis = v.currentSemis, level = level, released = v.releasedAt ~= nil }
+    if v and v.getLevel then
+        local level = v:getLevel()
+        local pitch = v:getPitch()
+        state.trace[state.traceHead] = { semis = pitch, level = level, released = v:isReleased() }
         -- the oscilloscope follows the real voice
-        state.oscFreqRatio = 2.0 ^ (v.currentSemis / 12.0)
+        state.oscFreqRatio = 2.0 ^ (pitch / 12.0)
         state.oscAmp = math_max(0.08, math.min(1.0, level * 1.6))
     else
         state.trace[state.traceHead] = false
@@ -423,7 +424,7 @@ function Bass:updateVoices(dt, state, track)
             end
             if target and target ~= p.semis then
                 p.semis = target
-                v.glideRate = self:getGlideRate(state)
+                if v.setGlideRate then v:setGlideRate(self:getGlideRate(state)) end
                 v:setPitch(target)
                 self:showNote(state, target)
             end

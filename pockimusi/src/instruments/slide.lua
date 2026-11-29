@@ -361,8 +361,10 @@ end
 -- Y: the note falls an octave over its release; the track's pitch stays
 function Slide:startDive(state, voice)
     if not (voice and voice.setPitch and voice:isSounding()) then return end
-    state.dives[#state.dives + 1] = { voice = voice, from = voice.targetSemis, t = 0.0,
-                                      dur = math_max(0.05, voice.releaseTime or 0.3) }
+    local from = voice.getTargetPitch and voice:getTargetPitch() or voice.targetSemis
+    local rel = voice.getReleaseTime and voice:getReleaseTime() or voice.releaseTime
+    state.dives[#state.dives + 1] = { voice = voice, from = from, t = 0.0,
+                                      dur = math_max(0.05, rel or 0.3) }
 end
 
 function Slide:noteOff(ev, state, track, isPlayback)
@@ -410,7 +412,7 @@ function Slide:updateVoices(dt, state, track)
         if not d.voice:isSounding() or d.t > d.dur then
             table.remove(state.dives, i)
         else
-            d.voice.glideRate = self.GLIDE_RATE
+            if d.voice.setGlideRate then d.voice:setGlideRate(self.GLIDE_RATE) end
             d.voice:setPitch(d.from - 12.0 * (d.t / d.dur))
         end
     end
@@ -429,7 +431,7 @@ function Slide:updateVoices(dt, state, track)
             local target = self:pitchAt(ev, p.base or ev.semis or 0, p.elapsed)
             if target ~= p.semis then
                 p.semis = target
-                v.glideRate = self.GLIDE_RATE
+                if v.setGlideRate then v:setGlideRate(self.GLIDE_RATE) end
                 v:setPitch(target)
                 self:showNote(state, target)
             end

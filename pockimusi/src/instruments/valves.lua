@@ -228,8 +228,7 @@ function Valves:correct(state, b)
     end
     local voice = state.voices[b.ev]
     if voice and voice.setPitch then
-        voice:setPitch(semis)
-        voice.currentSemis = semis                  -- a jump, not a glide
+        voice:setPitch(semis, true)                 -- a jump, not a glide
     end
     self:showNote(state, semis)
 end
@@ -339,7 +338,7 @@ end
 function Valves:bendTo(ev, fields, state, track)
     local voice = state.voices[ev]
     if voice and voice.setPitch and fields.semis then
-        voice.glideRate = fields.glideRate or self.VALVE_GLIDE
+        if voice.setGlideRate then voice:setGlideRate(fields.glideRate or self.VALVE_GLIDE) end
         voice:setPitch(fields.semis)
         self:showNote(state, fields.semis)
     end
@@ -383,7 +382,7 @@ function Valves:updateVoices(dt, state, track)
             end
             if target and target ~= p.semis then
                 p.semis = target
-                v.glideRate = rate
+                if v.setGlideRate then v:setGlideRate(rate) end
                 v:setPitch(target)
                 self:showNote(state, target)
             end
@@ -408,7 +407,8 @@ function Valves:getReadout(state)
     local voice = self:getDisplayVoice(state)
     local semis
     if voice then
-        semis = math_floor(voice.currentSemis + 0.5)
+        local p = voice.getPitch and voice:getPitch() or voice.currentSemis or 0
+        semis = math_floor(p + 0.5)
     else
         semis = self:pitchFor(state, state.tone, state.steps, 0, self:chordNow(state), state.mode == "CHROMATIC")
     end

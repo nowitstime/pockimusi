@@ -107,8 +107,10 @@ end
 function Install.definePatch(Synth, id, def)
     def.id = id
     def.tune = def.tune or 0.0
-    def.rings = (def.overlap or not def.loop) and not def.silent or false
-    def.sustains = (def.loop ~= nil) and not def.overlap
+    def.hasLoop = (def.loop ~= nil) or (def.hasLoop == true)
+    def.hasBright = (def.bright ~= nil) or (def.hasBright == true)
+    def.rings = (def.overlap or not def.hasLoop) and not def.silent or false
+    def.sustains = def.hasLoop and not def.overlap
     def.built = (def.gen == nil)
     if not Synth.patches[id] then Synth.patchOrder[#Synth.patchOrder + 1] = id end
     Synth.patches[id] = def
@@ -270,12 +272,52 @@ function Install.noteOn(Synth, patchId, semis, vel, opts)
     return v
 end
 
--- Glide to a new pitch (semitones)
-function Voice:setPitch(semis)
+-- Glide (or jump, if `instant` is true) to a new pitch (semitones)
+function Voice:setPitch(semis, instant)
     self.targetSemis = semis
+    if instant then self.currentSemis = semis end
     if self.attack then
-        self.attack.hasGlide = true
         self.attack.targetSemis = semis + self.shift
+        if instant then
+            self.attack.currentSemis = semis + self.shift
+        else
+            self.attack.hasGlide = true
+        end
+    end
+end
+
+-- Set pitch glide speed (1/sec)
+function Voice:setGlideRate(rate)
+    if not rate then return end
+    self.glideRate = rate
+    if self.attack then self.attack.glideRate = rate end
+end
+
+-- Set brightness and/or movement (0..1). Pass `immediate = true` to jump
+-- without smoothing (e.g. Wobble).
+function Voice:setTone(bright, move, immediate)
+    if bright ~= nil then
+        local b = clamp(bright, 0.0, 1.0)
+        self.bright = b
+        if immediate then self.brightNow = b end
+    end
+    if move ~= nil then
+        self.move = clamp(move, 0.0, 1.0)
+    end
+end
+
+-- Per-voice brightness filter tone (0..1; 1 = open). On v1 uses OpenAL EFX.
+function Voice:setFilterTone(tone)
+    local S = self.synth
+    if not (S and S.fxSupported and S.applyFilter) then return end
+    local val = (tone and tone < 0.999) and tone or nil
+    if self.loopSrc then
+        S.sourceTone[self.loopSrc] = val
+        S:applyFilter(self.loopSrc, self.track)
+    end
+    if self.brightSrc then
+        S.sourceTone[self.brightSrc] = val
+        S:applyFilter(self.brightSrc, self.track)
     end
 end
 
@@ -286,6 +328,18 @@ function Voice:noteOff()
     self.releasedAt = self.age
     if self.attack then
         self.attack.maxLife = math_min(self.attack.maxLife, self.attack.elapsed + self.releaseTime)
+    end
+end
+
+-- Quickly damp a ringing or sustained voice over `releaseSec`
+function Voice:damp(releaseSec)
+    if not self.alive then return end
+    if releaseSec then
+        self.releaseTime = math_min(self.releaseTime or releaseSec, releaseSec)
+    end
+    self:noteOff()
+    if releaseSec and self.attack and self.attack.maxLife and self.attack.elapsed then
+        self.attack.maxLife = math_min(self.attack.maxLife, self.attack.elapsed + releaseSec)
     end
 end
 
@@ -313,6 +367,39 @@ end
 
 function Voice:isSounding()
     return self.alive
+end
+
+-- True if this voice sustains until noteOff (as opposed to a one-shot)
+function Voice:isSustaining()
+    return self.loopSrc ~= nil
+end
+
+function Voice:getPitch()
+    return self.currentSemis
+end
+
+function Voice:getTargetPitch()
+    return self.targetSemis
+end
+
+function Voice:getReleaseTime()
+    return self.releaseTime
+end
+
+function Voice:getLevel()
+    return self:envelope() * self.vel
+end
+
+function Voice:getBright()
+    return self.brightNow
+end
+
+function Voice:getMove()
+    return self.move
+end
+
+function Voice:isReleased()
+    return self.releasedAt ~= nil
 end
 
 -- A one-shot voice lasts as long as its one-shot

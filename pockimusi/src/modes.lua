@@ -58,10 +58,7 @@ local MUTE_BUTTON = { B = 1, A = 2, Y = 3, X = 4 }
 -- Helpers
 -- ---------------------------------------------------------------------------
 local function setLiveFx(stutter, half, duck, crush)
-    Synth.fxBeatRepeat = stutter
-    Synth.fxHalfSpeed  = half
-    Synth.fxLowPass    = duck
-    Synth.fxBitcrush   = crush
+    Synth:setLiveFx(stutter, half, duck, crush)
 end
 
 -- R2 + face: mute / unmute. In song mode it lands on the next bar.
@@ -74,7 +71,7 @@ local function face_mutes()
 end
 
 local function setMaster(v)
-    Synth.masterVolume = clamp(v, 0.0, 1.0)
+    Synth:setMasterVolume(v)
 end
 
 -- ---------------------------------------------------------------------------

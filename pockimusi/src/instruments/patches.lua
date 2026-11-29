@@ -21,8 +21,8 @@ local Patches = {}
 function Patches.allowed(def, patch)
     if not patch or not patch.group then return false end
     if patch.silent then return def.ALLOW_SILENT == true end
-    if def.NEEDS_LOOP and not patch.loop then return false end
-    if def.NEEDS_BRIGHT and not patch.bright then return false end
+    if def.NEEDS_LOOP and not (patch.hasLoop or patch.loop) then return false end
+    if def.NEEDS_BRIGHT and not (patch.hasBright or patch.bright) then return false end
     return true
 end
 
@@ -103,7 +103,7 @@ end
 -- A short note to hear the patch (Track page)
 function Patches.preview(def, state, semis, vel, opts, length)
     local v = Patches.noteOn(def, state, semis, vel or 0.8, opts)
-    if v and v.loopSrc then Synth:schedule(length or 0.3, function() v:noteOff() end) end
+    if v and v.isSustaining and v:isSustaining() then Synth:schedule(length or 0.3, function() v:noteOff() end) end
     return v
 end
 

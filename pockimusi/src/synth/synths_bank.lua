@@ -16,6 +16,7 @@
 -- ============================================================================
 
 local Config      = require("src.config")
+local Catalog     = require("src.synth.catalog")
 local clamp       = Config.clamp
 local tanh_approx = Config.tanh_approx
 local TWO_PI      = Config.TWO_PI
@@ -26,25 +27,27 @@ local math_floor = math.floor
 
 local SynthsBank = { PAD_VOICES = 12 }
 
-SynthsBank.GROUPS = { "BASS", "LEAD", "PAD", "PLUCK", "ODD" }
+SynthsBank.GROUPS = Catalog.PATCH_GROUPS
 
 local C2, C3, C4 = 65.41, 130.81, 261.63
 
 local function h(a, k) return math_sin(a * k) end
 
--- Register one patch. `def.gen` holds the generators; pool names follow the
--- patch id unless given.
+-- Register one patch, merging canonical metadata from Catalog. `def.gen`
+-- holds the v1 generators; pool names follow the patch id unless given.
 local function add(Synth, id, def)
-    local gen = def.gen or {}
-    def.gen = gen
-    if gen.attack then def.attack = def.attack or id end
+    local merged = Catalog.clonePatch(id) or {}
+    for k, v in pairs(def) do merged[k] = v end
+    local gen = merged.gen or {}
+    merged.gen = gen
+    if gen.attack then merged.attack = merged.attack or id end
     if gen.loop then
-        def.loop = id .. "_loop"
-        def.tune = Synth:loopTune(gen.freq)
+        merged.loop = id .. "_loop"
+        merged.tune = Synth:loopTune(gen.freq)
     end
-    if gen.bright then def.bright = id .. "_bright" end
-    Synth:definePatch(id, def)
-    if def.core then Synth:preparePatch(id) end
+    if gen.bright then merged.bright = id .. "_bright" end
+    Synth:definePatch(id, merged)
+    if merged.core then Synth:preparePatch(id) end
 end
 
 function SynthsBank.build(Synth)
