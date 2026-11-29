@@ -131,13 +131,21 @@ local SECTIONS = { GOTO = "PATTERNS", COPY = "PATTERNS", CLEAR = "PATTERNS", SON
                    ORNAMENT = "TEST: STYLE", TICKS = "TEST: STYLE", MOTION = "TEST: STYLE", BOOT = "TEST: STYLE",
                    LANES = "TEST: TAPE DECK", ROWS = "TEST: TAPE DECK", INK = "TEST: TAPE DECK",
                    HEADER = "TEST: TAPE DECK", RIM = "TEST: TAPE DECK", PLAYHEAD = "TEST: TAPE DECK",
-                   LIFE = "TEST: TAPE DECK", BEND = "TEST: TAPE DECK", FRAME = "TEST: TAPE DECK" }
+                   LIFE = "TEST: TAPE DECK", BEND = "TEST: TAPE DECK", FRAME = "TEST: TAPE DECK",
+                   AUDIO_BENCH = "TEST: AUDIO V2", AUDIO_ENGINE = "TEST: AUDIO V2", AUDIO_SHIM = "TEST: AUDIO V2" }
 
 local function rootValue(self, item)
     if item.id == "SONG" then return Song:isOn() and "ON" or "OFF", Song:isOn() end
     if item.id == "FONTS" then return Fonts.set end
     if item.id == "LOOK" then return self.look or "CLASSIC" end
     if item.id == "OPT" then return self.mockOpt[item.key] or "?" end
+    if item.id == "AUDIO_ENGINE" then
+        local eng = require("src.ui.display").audioEngine
+        return eng == "NATIVE" and "V2 NATIVE" or "V1 LOVE", eng == "NATIVE"
+    end
+    if item.id == "AUDIO_SHIM" then
+        return require("src.ui.display").audioShim or "QUEUEABLE"
+    end
 end
 
 function Chrome:drawMenuRootPlate()
@@ -266,6 +274,14 @@ function Chrome:drawMenuRoot()
             local name = Fonts.set
             local f = self.fontMed
             self:menuTextRight("<  " .. name .. "  >", xr, y + rh * 0.5, f, cur and col or C.TEXT)
+        elseif item.id == "AUDIO_ENGINE" then
+            local eng = require("src.ui.display").audioEngine
+            local txt = eng == "NATIVE" and "V2 NATIVE" or "V1 LOVE"
+            self:menuTextRight("<  " .. txt .. "  >", xr, y + rh * 0.5, self.fontMed,
+                eng == "NATIVE" and C.MINT or (cur and col or C.TEXT))
+        elseif item.id == "AUDIO_SHIM" then
+            local sh = require("src.ui.display").audioShim or "QUEUEABLE"
+            self:menuTextRight("<  " .. sh .. "  >", xr, y + rh * 0.5, self.fontMed, cur and col or C.TEXT)
         elseif soon then
             local tag = "SOON"
             local tw = self.fontTiny:getWidth(tag) + 14
@@ -434,10 +450,111 @@ function Chrome:drawMenuSlots()
         .. (HINTS[Menu.page] or "B  CHOOSE") .. "   A  BACK")
 end
 
+function Chrome:drawMenuBench()
+    local C, col = Config.COLORS, accent()
+    local Display = require("src.ui.display")
+    local Synth   = require("src.synth")
+    local diag    = Menu.benchDiag or Synth:getAudioDiagnostics()
+    local res     = Menu.benchResult
+
+    frame(self, "AUDIO BENCH", "PHASE N1 SPIKE")
+
+    local bx, bw = X + 22, W - 44
+
+    -- Top card: runtime engine & shim status
+    local y1, h1 = Y + 60, 118
+    self:setColor(C.PANEL, 0.85)
+    love.graphics.rectangle("fill", bx, y1, bw, h1, 6, 6)
+    self:setColor(C.GRID)
+    love.graphics.rectangle("line", bx, y1, bw, h1, 6, 6)
+
+    local engNow = (diag.engine == "native") and "V2 NATIVE" or "V1 LOVE"
+    local engBoot = (Display.audioEngine == "NATIVE") and "V2 NATIVE" or "V1 LOVE"
+    local colNow = (diag.engine == "native") and C.MINT or C.TEXT
+
+    self:menuText("ACTIVE ENGINE", bx + 14, y1 + 20, self.fontTiny, C.MUTED)
+    self:menuText(engNow, bx + 128, y1 + 20, self.fontMed, colNow)
+    self:menuText("NEXT BOOT", bx + 310, y1 + 20, self.fontTiny, C.MUTED)
+    self:menuText(engBoot, bx + 402, y1 + 20, self.fontMed,
+        engBoot == "V2 NATIVE" and C.MINT or C.MUTED)
+
+    self:menuText("OUTPUT SHIM", bx + 14, y1 + 48, self.fontTiny, C.MUTED)
+    self:menuText((diag.shim or "none"):upper(), bx + 128, y1 + 48, self.fontSmall, C.TEXT)
+    self:menuText("HOST AUDIO", bx + 310, y1 + 48, self.fontTiny, C.MUTED)
+    self:menuText(self:fitText(tostring(diag.hostBackend or "n/a"), self.fontSmall, 165),
+        bx + 402, y1 + 48, self.fontSmall, C.TEXT)
+
+    self:menuText("NATIVE CORE", bx + 14, y1 + 76, self.fontTiny, C.MUTED)
+    if diag.available then
+        local mb = (diag.memBytes or 0) / (1024 * 1024)
+        self:menuText(string.format("READY  (%.2f MB ARENA)", mb), bx + 128, y1 + 76, self.fontSmall, C.MINT)
+    else
+        self:menuText("NOT FOUND  (libpockidsp)", bx + 128, y1 + 76, self.fontSmall, C.RED)
+    end
+
+    self:menuText("LIVE STATUS", bx + 14, y1 + 100, self.fontTiny, C.MUTED)
+    local xruns = diag.xruns or 0
+    self:menuText(string.format("VOICES: %d", diag.activeVoices or 0), bx + 128, y1 + 100, self.fontSmall, C.TEXT)
+    self:menuText(string.format("XRUNS: %d", xruns), bx + 240, y1 + 100, self.fontSmall,
+        xruns > 0 and C.RED or C.MINT)
+    self:menuText(string.format("JIT: %s  (%s)", diag.jitStatus or "?", diag.platform or "?"),
+        bx + 350, y1 + 100, self.fontTiny, C.MUTED)
+
+    -- Bottom card: worst-case 24-voice + 4x FX benchmark result
+    local y2, h2 = y1 + h1 + 12, 186
+    self:setColor(C.PANEL, 0.85)
+    love.graphics.rectangle("fill", bx, y2, bw, h2, 6, 6)
+    self:setColor(res and res.ok and (res.pass and C.MINT or C.RED) or C.GRID)
+    love.graphics.rectangle("line", bx, y2, bw, h2, 6, 6)
+
+    self:menuText("WORST-CASE BENCH: 24 UNISON VOICES + 4x SVF/DRIVE/ECHO/SPACE + LIMITER",
+        bx + 14, y2 + 20, self.fontTiny, C.SILVER)
+
+    if res and res.ok then
+        local passCol = res.pass and C.MINT or C.RED
+        self:menuText(string.format("CPU: %.1f%% OF 1 CORE", res.cpuPct), bx + 14, y2 + 54, self.fontLarge, passCol)
+        local tag = res.pass and "PASS  (< 35% GATE)" or "FAIL  (>= 35% GATE)"
+        self:menuTextRight(tag, bx + bw - 14, y2 + 54, self.fontMed, passCol)
+
+        -- CPU load bar with 35% gate marker
+        local barX, barY, barW, barH = bx + 14, y2 + 80, bw - 28, 14
+        self:setColor(C.BG)
+        love.graphics.rectangle("fill", barX, barY, barW, barH, 3, 3)
+        local fillW = clamp(res.cpuPct / 100.0, 0.0, 1.0) * barW
+        self:setColor(passCol, 0.85)
+        love.graphics.rectangle("fill", barX, barY, fillW, barH, 3, 3)
+        local gateX = math_floor(barX + barW * 0.35) + 0.5
+        self:setColor(C.AMBER)
+        love.graphics.line(gateX, barY - 3, gateX, barY + barH + 3)
+        self:menuText("35%", gateX + 4, barY + barH + 10, self.fontTiny, C.AMBER)
+
+        local blockMs = (res.blockFrames or 256) * 1000.0 / (Config.SAMPLE_RATE or 44100)
+        self:menuText(string.format("RENDER COST: %.1f ms / 1.0s AUDIO   (%.1fx REALTIME)",
+            res.renderMs, res.xRealtime or 0), bx + 14, y2 + 124, self.fontSmall, C.TEXT)
+        self:menuText(string.format("BLOCK: %d FRAMES (%.2f ms)   VOICES: %d",
+            res.blockFrames or 256, blockMs, res.activeVoices or 0), bx + 14, y2 + 148, self.fontSmall, C.MUTED)
+        self:menuText(string.format("PEAKS: L %.2f  R %.2f   LIMITER GR: %.1f%%",
+            res.peakL or 0, res.peakR or 0, (res.limiterGr or 0) * 100.0),
+            bx + 14, y2 + 168, self.fontTiny, C.MUTED)
+    else
+        self:menuText("NATIVE DSP LIBRARY NOT LOADED", bx + 14, y2 + 64, self.fontMed, C.RED)
+        self:menuText("COPY libpockidsp.so INTO libs/ NEXT TO Pockimusi.love",
+            bx + 14, y2 + 96, self.fontSmall, C.MUTED)
+        if diag.lastError then
+            self:menuText("ERR: " .. self:fitText(tostring(diag.lastError), self.fontTiny, bw - 48),
+                bx + 14, y2 + 124, self.fontTiny, C.AMBER)
+        end
+    end
+
+    footer(self, "B  RUN 256f     Y  RUN 128f     X  TAP TEST     A  BACK")
+end
+
 function Chrome:drawMenu()
     if not Menu.open then return end
     if Menu.page == "ROOT" then
         self:drawMenuRoot()
+    elseif Menu.page == "BENCH" then
+        self:drawMenuBench()
     else
         self:drawMenuSlots()
     end

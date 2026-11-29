@@ -1,0 +1,895 @@
+-- ============================================================================
+-- src/synth/backend_native.lua — Audio Engine v2 LuaJIT FFI Backend (Phase N1)
+--
+-- Binds the portable C99/C11 DSP core (libpockidsp.{so,dylib,dll}) via LuaJIT
+-- FFI and implements the Phase N0 Synth backend contract.
+--
+-- Supports both Phase N1 RG35XX audio output shims:
+--   • "queueable" (Shim A): love.thread + QueueableSource (safe with love.audio)
+--   • "miniaudio" (Shim B): native OS RT audio callback (lowest latency; requires
+--                           conf.lua t.modules.audio = false on ALSA devices)
+--   • "headless"          : no audio output thread (unit tests / offline render)
+-- ============================================================================
+
+local Config  = require("src.config")
+local Catalog = require("src.synth.catalog")
+
+local clamp = Config.clamp
+local math_min, math_max = math.min, math.max
+
+local okFfi, ffi = pcall(require, "ffi")
+
+local function ensureCdef()
+    if not okFfi then return end
+    if pcall(ffi.typeof, "PockiTelemetry") then return end
+    ffi.cdef[[
+typedef struct PockiEngine PockiEngine;
+
+typedef struct {
+    float attack_sec;
+    float release_sec;
+    float glide_from;
+    float glide_rate;
+    float bright;
+    float move;
+    uint8_t vibrato;
+    uint8_t no_attack;
+    int8_t  register_oct;
+    uint8_t voice_budget;
+    float   decay_mod;
+} PockiNoteOpts;
+
+typedef struct {
+    float track_rms[4];
+    float track_peak[4];
+    float master_rms_l;
+    float master_rms_r;
+    float master_peak_l;
+    float master_peak_r;
+    float limiter_gr;
+    float pump_now[4];
+    uint64_t sample_pos;
+    uint32_t active_voices;
+    uint32_t xruns;
+} PockiTelemetry;
+
+size_t pocki_mem_size(void);
+int    pocki_init(PockiEngine *eng, float sample_rate, uint32_t seed);
+void   pocki_reset(PockiEngine *eng);
+
+int pocki_cmd_note_on(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,
+                      uint8_t track, uint16_t patch_idx, float semis, float vel,
+                      const PockiNoteOpts *opts);
+int pocki_cmd_note_off(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,
+                       float damp_sec);
+int pocki_cmd_voice_resume(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id);
+int pocki_cmd_voice_pitch(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,
+                          float semis, float glide_rate, uint8_t instant);
+int pocki_cmd_voice_tone(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,
+                         float bright, float move);
+int pocki_cmd_voice_wobble(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,
+                           float rate_hz, uint8_t shape, float depth, uint8_t open);
+int pocki_cmd_drum(PockiEngine *eng, uint64_t at_sample, uint8_t track,
+                   uint16_t drum_idx, float semis, float vel,
+                   float decay_mod, float tone);
+int pocki_cmd_choke_track(PockiEngine *eng, uint64_t at_sample, uint8_t track,
+                          float fade_sec);
+
+int pocki_cmd_track_mix(PockiEngine *eng, uint8_t track, float vol, float pan,
+                        uint8_t muted, uint8_t pump_level);
+int pocki_cmd_track_fx(PockiEngine *eng, uint8_t track, uint8_t slot,
+                       uint8_t fx_id, uint8_t on, float amount);
+int pocki_cmd_master(PockiEngine *eng, float vol, float fade, float bpm,
+                     uint8_t playing, float beat_phase, uint8_t live_fx_mask);
+
+void pocki_render(PockiEngine *eng, float *interleaved_lr, uint32_t frames);
+void pocki_read_telemetry(const PockiEngine *eng, PockiTelemetry *out);
+void pocki_record_xrun(PockiEngine *eng);
+void pocki_bench_setup(PockiEngine *eng);
+
+int  pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames);
+void pocki_host_stop(void);
+int  pocki_host_is_running(void);
+const char *pocki_host_backend_name(void);
+]]
+end
+
+local NAN = 0 / 0
+
+local WOBBLE_SHAPES = {
+    sine = 0, tri = 0, triangle = 0,
+    saw = 1, ramp = 1,
+    square = 2, sq = 2,
+    stepped = 3, step = 3,
+}
+
+local LIVE_STUTTER = 1
+local LIVE_HALF    = 2
+local LIVE_LP      = 4
+local LIVE_CRUSH   = 8
+
+-- ----------------------------------------------------------------------------
+-- Shared library discovery & extraction from .love to save directory
+-- ----------------------------------------------------------------------------
+local cachedLib, cachedPath, probeDone = nil, nil, false
+local lastLoadError = nil
+
+local function detectPlatform()
+    local loveOS = love and love.system and love.system.getOS and love.system.getOS()
+    local arch   = (jit and jit.arch) or (ffi and ffi.arch) or "x64"
+    local osKey  = loveOS or (ffi and ffi.os) or "Linux"
+
+    if osKey == "Android" then
+        if arch == "arm64" then return "android-aarch64", "libpockidsp.so" end
+        return "android-" .. arch, "libpockidsp.so"
+    elseif osKey == "Windows" then
+        return "windows-x64", "pockidsp.dll"
+    elseif osKey == "OS X" or osKey == "OSX" then
+        local a = (arch == "arm64") and "aarch64" or "x86_64"
+        return "macos-" .. a, "libpockidsp.dylib"
+    else
+        local a = (arch == "arm64") and "aarch64" or "x86_64"
+        return "linux-" .. a, "libpockidsp.so"
+    end
+end
+
+local function readManifestTag(fs, arcPath)
+    if not (fs and fs.getInfo and fs.read) then return nil end
+    if not fs.getInfo("libs/manifest.txt") then return nil end
+    local ok, text = pcall(fs.read, "libs/manifest.txt")
+    if not ok or type(text) ~= "string" then return nil end
+    for line in text:gmatch("[^\r\n]+") do
+        local k, v = line:match("^([^=]+)=(.+)$")
+        if k == arcPath then return v end
+    end
+    return nil
+end
+
+local function extractEmbeddedLib()
+    local fs = love and love.filesystem
+    if not (fs and fs.getInfo and fs.read and fs.write and fs.getSaveDirectory) then
+        return nil
+    end
+    local target, name = detectPlatform()
+    local arcPath = "libs/" .. target .. "/" .. name
+    local info = fs.getInfo(arcPath)
+    if not info then return nil end
+
+    local tag = readManifestTag(fs, arcPath) or tostring(info.size or 0)
+    local dstDir  = "native_libs/" .. target
+    local dstRel  = dstDir .. "/" .. name
+    local tagRel  = dstRel .. ".tag"
+    local fullDst = fs.getSaveDirectory() .. "/" .. dstRel
+
+    local needCopy = true
+    if fs.getInfo(dstRel) and fs.getInfo(tagRel) then
+        local okTag, curTag = pcall(fs.read, tagRel)
+        if okTag and curTag == tag then
+            needCopy = false
+        end
+    end
+
+    if needCopy then
+        if fs.createDirectory then pcall(fs.createDirectory, dstDir) end
+        local okRead, bytes = pcall(fs.read, arcPath)
+        if not okRead or type(bytes) ~= "string" or #bytes == 0 then
+            lastLoadError = "failed to read embedded " .. arcPath
+            return nil
+        end
+        local okWrite, errW = pcall(fs.write, dstRel, bytes)
+        if not okWrite or errW == false then
+            lastLoadError = "failed to write " .. dstRel .. ": " .. tostring(errW)
+            return nil
+        end
+        pcall(fs.write, tagRel, tag)
+    end
+    return fullDst
+end
+
+local function candidatePaths()
+    local target, name = detectPlatform()
+    local list = {}
+    local function add(p)
+        if p and p ~= "" then list[#list + 1] = p end
+    end
+
+    local env = os and os.getenv and os.getenv("POCKIDSP_LIB")
+    if env and env ~= "" then add(env) end
+
+    -- 1. Embedded library inside Pockimusi.love (extracted to save directory)
+    add(extractEmbeddedLib())
+
+    -- 2. External libraries beside Pockimusi.love (PortMaster / desktop zips)
+    local fs = love and love.filesystem
+    if fs then
+        if fs.getSourceBaseDirectory then
+            local base = fs.getSourceBaseDirectory()
+            if base and base ~= "" then
+                add(base .. "/libs/" .. target .. "/" .. name)
+                add(base .. "/libs/" .. name)
+                add(base .. "/" .. name)
+            end
+        end
+        if fs.getSource then
+            local src = fs.getSource()
+            if src and src ~= "" and not src:match("%.love$") then
+                add(src .. "/libs/" .. target .. "/" .. name)
+                add(src .. "/libs/" .. name)
+                add(src .. "/" .. name)
+            end
+        end
+    end
+
+    -- 3. Dev working tree & system fallbacks
+    add("pockimusi/libs/" .. target .. "/" .. name)
+    add("pockimusi/libs/" .. name)
+    add("libs/" .. target .. "/" .. name)
+    add("libs/" .. name)
+    add("./" .. name)
+    add("pockidsp")
+    return list
+end
+
+local function allocAlignedEngine(sz)
+    local arena = ffi.new("uint8_t[?]", sz + 16)
+    local rem = tonumber(ffi.cast("uintptr_t", arena) % 16)
+    local off = (16 - rem) % 16
+    return arena, ffi.cast("PockiEngine*", arena + off)
+end
+
+local function loadNativeLib()
+    if probeDone then return cachedLib, cachedPath end
+    probeDone = true
+    if not okFfi then
+        lastLoadError = "LuaJIT FFI unavailable"
+        return nil, nil
+    end
+    ensureCdef()
+
+    local errs = {}
+    for _, path in ipairs(candidatePaths()) do
+        local ok, lib = pcall(ffi.load, path)
+        if ok and lib then
+            local okSz, sz = pcall(function() return tonumber(lib.pocki_mem_size()) end)
+            if okSz and sz and sz > 0 then
+                cachedLib = lib
+                cachedPath = path
+                lastLoadError = nil
+                return cachedLib, cachedPath
+            end
+        elseif not ok then
+            errs[#errs + 1] = tostring(path) .. ": " .. tostring(lib)
+        end
+    end
+    if not lastLoadError then
+        lastLoadError = errs[1] or "libpockidsp not found"
+    end
+    return nil, nil
+end
+
+-- ----------------------------------------------------------------------------
+-- NativeVoice Proxy (implements full Phase N0 Voice facade contract)
+-- ----------------------------------------------------------------------------
+local NativeVoice = {}
+NativeVoice.__index = NativeVoice
+
+function NativeVoice:noteOff(dampTime)
+    if self.released or self.dead then return end
+    self.released = true
+    self.releasedAt = self.age
+    local d = dampTime or 0.0
+    if d > 0 and d < self.releaseTime then self.releaseTime = d end
+    self.releaseFrom = self.env
+    if self._eng and self._lib then
+        self._lib.pocki_cmd_note_off(self._eng, 0, self.id, d)
+    end
+end
+
+function NativeVoice:damp(t)
+    self:noteOff(t or 0.04)
+end
+
+function NativeVoice:resume()
+    if self.dead or not self.released then return end
+    self.released = false
+    self.releasedAt = nil
+    if self._eng and self._lib then
+        self._lib.pocki_cmd_voice_resume(self._eng, 0, self.id)
+    end
+end
+
+function NativeVoice:releasedFor()
+    return self.releasedAt and (self.age - self.releasedAt) or nil
+end
+
+function NativeVoice:setPitch(semis, instant)
+    if not semis then return end
+    self.targetSemis = semis
+    if instant then self.semis = semis end
+    if self._eng and self._lib then
+        self._lib.pocki_cmd_voice_pitch(self._eng, 0, self.id, semis, 0.0, instant and 1 or 0)
+    end
+end
+
+function NativeVoice:setGlideRate(rate)
+    if not rate or rate <= 0 then return end
+    self.glideRate = rate
+    if self._eng and self._lib then
+        self._lib.pocki_cmd_voice_pitch(self._eng, 0, self.id, NAN, rate, 0)
+    end
+end
+
+function NativeVoice:setTone(bright, move)
+    if bright ~= nil then self.bright = clamp(bright, 0.0, 1.0) end
+    if move ~= nil then self.move = clamp(move, 0.0, 1.0) end
+    if self._eng and self._lib then
+        self._lib.pocki_cmd_voice_tone(
+            self._eng, 0, self.id,
+            bright ~= nil and self.bright or NAN,
+            move ~= nil and self.move or NAN
+        )
+    end
+end
+
+function NativeVoice:setFilterTone(t)
+    self:setTone(t, nil)
+end
+
+function NativeVoice:setWobble(rateHz, shape, depth, open)
+    if self._eng and self._lib then
+        local sh = type(shape) == "number" and shape or (WOBBLE_SHAPES[shape] or 0)
+        self._lib.pocki_cmd_voice_wobble(
+            self._eng, 0, self.id,
+            rateHz or 0.0, sh, clamp(depth or 0.0, 0.0, 1.0), open and 1 or 0
+        )
+    end
+end
+
+function NativeVoice:update(dt)
+    if self.dead then return end
+    dt = dt or 0
+    self.age = self.age + dt
+    -- Lightweight Lua-side visual mirror for Bass trace & Pad ribbons
+    self.semis = self.semis + (self.targetSemis - self.semis) * math_min(1.0, self.glideRate * dt)
+    if not self.released then
+        if self.env < self.sustainLvl then
+            self.env = math_min(self.sustainLvl, self.env + (self.sustainLvl / math_max(0.002, self.attackSec)) * dt)
+        end
+    else
+        self.env = self.env - (math_max(0.05, self.releaseFrom) / math_max(0.005, self.releaseTime)) * dt
+        if self.env <= 0.001 then
+            self.env = 0
+            self.dead = true
+        end
+    end
+end
+
+function NativeVoice:isDead()         return self.dead end
+function NativeVoice:isSounding()     return not self.dead end
+function NativeVoice:isReleased()     return self.released end
+function NativeVoice:isSustaining()   return (not self.dead) and (self.patch and self.patch.hasLoop == true or false) end
+function NativeVoice:getPitch()       return self.semis end
+function NativeVoice:getTargetPitch() return self.targetSemis end
+function NativeVoice:getReleaseTime() return self.releaseTime end
+function NativeVoice:envelope()       return self.env end
+function NativeVoice:getLevel()       return self.env * self.vel end
+function NativeVoice:getBright()      return self.bright end
+function NativeVoice:getMove()        return self.move end
+
+function NativeVoice:kill()
+    if self.dead then return end
+    self.dead = true
+    self.released = true
+    self.env = 0
+    if self._eng and self._lib then
+        self._lib.pocki_cmd_note_off(self._eng, 0, self.id, 0.005)
+    end
+end
+
+-- ----------------------------------------------------------------------------
+-- BackendNative
+-- ----------------------------------------------------------------------------
+local BackendNative = {
+    name = "native",
+    _lib = nil,
+    _libPath = nil,
+    _arena = nil,
+    _eng = nil,
+    _telem = nil,
+    _optsBuf = nil,
+    _nextVoiceId = 1,
+    _voices = {},
+    _shimActive = "none",
+    _thread = nil,
+    _lastError = nil,
+    _memBytes = 0,
+    _lastSamplePos = 0,
+    _lastActiveVoices = 0,
+    _lastXruns = 0,
+}
+
+function BackendNative.isAvailable()
+    local lib = loadNativeLib()
+    return lib ~= nil
+end
+
+function BackendNative.getLibPath()
+    local _, path = loadNativeLib()
+    return path
+end
+
+function BackendNative:install(facade)
+    facade.patches = {}
+    facade.patchOrder = {}
+    for i, id in ipairs(Catalog.PATCH_ORDER) do
+        facade.patches[id] = Catalog.clonePatch(id)
+        facade.patchOrder[i] = id
+    end
+    facade.drumCatalog = Catalog.cloneDrums()
+    facade.KICK_SOUNDS = Catalog.KICK_SOUNDS
+end
+
+function BackendNative:_startQueueableShim(blockFrames)
+    if not (love and love.thread and love.audio and love.sound) then
+        self._lastError = "love.thread/audio unavailable"
+        return false
+    end
+    local okThr, thr = pcall(love.thread.newThread, "src/synth/audio_thread.lua")
+    if not okThr or not thr then
+        self._lastError = "newThread failed: " .. tostring(thr)
+        return false
+    end
+
+    local ctrl = love.thread.getChannel("pocki_audio_ctrl")
+    local stat = love.thread.getChannel("pocki_audio_stat")
+    ctrl:clear()
+    stat:clear()
+
+    local ptrBox = ffi.new("union { void *p; uint32_t u[2]; }")
+    ptrBox.p = self._eng
+
+    thr:start()
+    ctrl:push({
+        libPath     = self._libPath,
+        u0          = tonumber(ptrBox.u[0]),
+        u1          = tonumber(ptrBox.u[1]),
+        sampleRate  = Config.SAMPLE_RATE,
+        blockFrames = blockFrames,
+        bufferCount = Config.NATIVE_BUFFER_COUNT or 4,
+    })
+
+    local res = stat:demand(3.0)
+    if type(res) == "table" and res.ok then
+        self._thread = thr
+        self._shimActive = "queueable"
+        self._lastError = nil
+        return true
+    end
+    self._lastError = (type(res) == "table" and res.err) or thr:getError() or "audio thread start timeout"
+    return false
+end
+
+function BackendNative:_startMiniaudioShim(blockFrames)
+    local ok = self._lib.pocki_host_start(self._eng, Config.SAMPLE_RATE, blockFrames)
+    if ok == 1 then
+        self._shimActive = "miniaudio"
+        self._lastError = nil
+        return true
+    end
+    self._lastError = "pocki_host_start failed"
+    return false
+end
+
+function BackendNative:shutdown()
+    if self._thread then
+        local ctrl = love and love.thread and love.thread.getChannel("pocki_audio_ctrl")
+        if ctrl then ctrl:push("stop") end
+        pcall(function() self._thread:wait() end)
+        self._thread = nil
+    end
+    if self._lib and self._shimActive == "miniaudio" then
+        pcall(function() self._lib.pocki_host_stop() end)
+    end
+    self._shimActive = "none"
+end
+
+function BackendNative:init(facade, opts)
+    opts = opts or {}
+    self:shutdown()
+
+    local lib, path = loadNativeLib()
+    if not lib then
+        self._lastError = "libpockidsp not found"
+        return false
+    end
+    self._lib = lib
+    self._libPath = path
+
+    self:install(facade)
+
+    local sz = tonumber(lib.pocki_mem_size())
+    self._memBytes = sz
+    -- Allocate 16-byte aligned arena owned by LuaJIT GC
+    self._arena, self._eng = allocAlignedEngine(sz)
+    self._telem = ffi.new("PockiTelemetry")
+    self._optsBuf = ffi.new("PockiNoteOpts")
+    self._voices = {}
+    self._nextVoiceId = 1
+
+    lib.pocki_init(self._eng, Config.SAMPLE_RATE, opts.seed or 0x504F434B)
+
+    local wantShim = opts.shim or Config.NATIVE_AUDIO_SHIM or "queueable"
+    local blockFrames = opts.blockFrames or Config.NATIVE_BLOCK_FRAMES or 256
+    if opts.headless or wantShim == "headless" or not (love and love.timer) then
+        self._shimActive = "headless"
+    elseif wantShim == "miniaudio" then
+        if not self:_startMiniaudioShim(blockFrames) then
+            -- Fallback to Shim A if love.audio is still available
+            if love and love.audio then
+                self:_startQueueableShim(blockFrames)
+            end
+        end
+    else
+        if not self:_startQueueableShim(blockFrames) then
+            -- Fallback to Shim B if QueueableSource unavailable
+            self:_startMiniaudioShim(blockFrames)
+        end
+    end
+
+    if print then
+        print(string.format("[Pockimusi] native audio core ready (%s, shim=%s, arena=%d bytes)",
+            tostring(path), self._shimActive, sz))
+    end
+    return true
+end
+
+function BackendNative:preparePatch(facade, id)
+    return facade.patches[id]
+end
+
+function BackendNative:noteOn(facade, patchId, semis, vel, opts)
+    if not self._eng then return nil end
+    local patch = facade.patches[patchId] or Catalog.PATCH_BY_ID[patchId]
+    if not patch or patch.silent then return nil end
+    opts = opts or {}
+
+    local vid = self._nextVoiceId
+    self._nextVoiceId = (vid % 0x7FFFFFFE) + 1
+
+    local trackSlot = (opts.track and opts.track.slot) or 0
+    local o = self._optsBuf
+    o.attack_sec   = opts.attack or -1.0
+    o.release_sec  = opts.release or patch.release or -1.0
+    o.glide_from   = opts.glideFrom or NAN
+    o.glide_rate   = opts.glideRate or 18.0
+    o.bright       = clamp(opts.bright or 0.5, 0.0, 1.0)
+    o.move         = clamp(opts.move or 0.0, 0.0, 1.0)
+    o.vibrato      = opts.vibrato and 1 or 0
+    o.no_attack    = opts.noAttack and 1 or 0
+    o.register_oct = opts.register or patch.octave or 4
+    o.voice_budget = opts.voiceBudget or 0
+    o.decay_mod    = opts.decay or 1.0
+
+    local atSample = opts.atSample or 0
+    self._lib.pocki_cmd_note_on(
+        self._eng, atSample, vid, trackSlot, patch.index,
+        semis or 0.0, clamp(vel or 0.8, 0.0, 1.0), o
+    )
+
+    local v = setmetatable({
+        id          = vid,
+        patch       = patch,
+        patchId     = patchId,
+        trackSlot   = trackSlot,
+        semis       = opts.glideFrom or (semis or 0.0),
+        targetSemis = semis or 0.0,
+        glideRate   = o.glide_rate,
+        bright      = o.bright,
+        move        = o.move,
+        attackSec   = opts.attack or 0.008,
+        sustainLvl  = patch.sustain or 0.60,
+        releaseTime = opts.release or patch.release or 0.14,
+        releaseFrom = patch.sustain or 0.60,
+        vel         = clamp(vel or 0.8, 0.0, 1.0),
+        env         = opts.noAttack and (patch.sustain or 0.60) or 0.0,
+        age         = 0.0,
+        releasedAt  = nil,
+        released    = false,
+        dead        = false,
+        _eng        = self._eng,
+        _lib        = self._lib,
+    }, NativeVoice)
+
+    self._voices[#self._voices + 1] = v
+    return v
+end
+
+function BackendNative:killAllVoices()
+    for _, v in ipairs(self._voices) do v:kill() end
+    self._voices = {}
+end
+
+function BackendNative:trigger(facade, soundName, pitchSemis, volume, decayMod, glideFromSemis, trackVolume, track, tone)
+    if not self._eng then return nil end
+    local trackSlot = (track and track.slot) or 0
+    local vel = clamp((volume or 0.8), 0.0, 1.0)
+
+    local drum = Catalog.DRUM_BY_ID[soundName]
+    if drum then
+        self._lib.pocki_cmd_drum(
+            self._eng, 0, trackSlot, drum.index,
+            pitchSemis or 0.0, vel, decayMod or 1.0, tone or 1.0
+        )
+        return nil
+    end
+
+    -- Pitched one-shot plucks (e.g. Harp calls Synth:trigger("harp", ...))
+    local patch = Catalog.PATCH_BY_ID[soundName]
+    if patch and not patch.silent then
+        local v = self:noteOn(facade, soundName, pitchSemis or 0.0, vel, {
+            track = track,
+            glideFrom = glideFromSemis,
+            attack = 0.003,
+            release = (patch.release or 0.45) * (decayMod or 1.0),
+            bright = tone or 0.7,
+        })
+        if v then
+            -- Schedule note-off in C after a short pluck impulse (25 ms)
+            local offAt = self._lastSamplePos + math.floor(Config.SAMPLE_RATE * 0.025)
+            self._lib.pocki_cmd_note_off(self._eng, offAt, v.id, v.releaseTime)
+            v.released = true
+        end
+        return v
+    end
+    return nil
+end
+
+function BackendNative:choke(_facade, _soundName)
+    -- Hat choking is performed sample-accurately inside C CMD_DRUM
+end
+
+function BackendNative:chokeTrack(_facade, track, fadeSec)
+    if not self._eng then return end
+    local slot = (type(track) == "table" and track.slot) or (type(track) == "number" and track) or 0
+    if slot >= 1 and slot <= 4 then
+        self._lib.pocki_cmd_choke_track(self._eng, 0, slot, fadeSec or 0.02)
+        for _, v in ipairs(self._voices) do
+            if v.trackSlot == slot and not v.released then
+                v.released = true
+                v.releaseTime = math_min(v.releaseTime, fadeSec or 0.02)
+            end
+        end
+    end
+end
+
+function BackendNative:ensureDrum() end
+function BackendNative:ensureAllDrums() end
+function BackendNative:noteKick() end
+function BackendNative:startPregen() end
+function BackendNative:stopPregen() end
+function BackendNative:stepPregen() end
+
+function BackendNative:configureTrackFx(_facade, track)
+    if not (self._eng and track and track.slot) then return end
+    local fx = track.fx or {}
+    local active = track.fxActive or {}
+    local amt = track.fxAmount or {}
+    for s = 1, 4 do
+        local id = fx[s]
+        local def = id and Catalog.FX_BY_ID[id]
+        local fxIdx = def and def.index or 0
+        local on = (id and active[id]) and 1 or 0
+        local a = (id and amt[id]) or 0.5
+        self._lib.pocki_cmd_track_fx(self._eng, track.slot, s - 1, fxIdx, on, a)
+    end
+end
+
+function BackendNative:syncMix(_facade, state)
+    if not self._eng then return end
+    local mask = 0
+    if state.fxBeatRepeat then mask = mask + LIVE_STUTTER end
+    if state.fxHalfSpeed  then mask = mask + LIVE_HALF end
+    if state.fxLowPass    then mask = mask + LIVE_LP end
+    if state.fxBitcrush   then mask = mask + LIVE_CRUSH end
+
+    local Looper = package.loaded["src.looper"]
+    local beatPhase = 0.0
+    if Looper and Looper.playing and Looper.loopLength and Looper.loopLength > 0 then
+        local beatLen = 60.0 / math_max(30.0, state.bpm or 115.0)
+        beatPhase = ((Looper.playhead or 0.0) % beatLen) / beatLen
+    end
+
+    self._lib.pocki_cmd_master(
+        self._eng,
+        state.masterVolume or 0.85,
+        state.fadeGain or 1.0,
+        state.bpm or 115.0,
+        state.playing and 1 or 0,
+        beatPhase,
+        mask
+    )
+
+    local tracks = state.tracks or {}
+    for slot = 1, 4 do
+        local ct = tracks[slot]
+        if ct then
+            self._lib.pocki_cmd_track_mix(
+                self._eng, slot,
+                ct.volume or 0.8,
+                ct.pan or 0.0,
+                ct.muted and 1 or 0,
+                ct.pump or 1
+            )
+        end
+    end
+end
+
+function BackendNative:update(facade, dt)
+    facade:runScheduled()
+
+    -- Advance Lua-side visual mirrors and reap finished voices
+    for i = #self._voices, 1, -1 do
+        local v = self._voices[i]
+        v:update(dt)
+        if v.dead then table.remove(self._voices, i) end
+    end
+
+    -- Pull lock-free seqlock telemetry snapshot from C core
+    if self._eng and self._telem then
+        self._lib.pocki_read_telemetry(self._eng, self._telem)
+        local t = self._telem
+        self._lastSamplePos    = tonumber(t.sample_pos)
+        self._lastActiveVoices = tonumber(t.active_voices)
+        self._lastXruns        = tonumber(t.xruns)
+
+        local holdDecay = math_max(0, (dt or 0.016) * 0.75)
+        for slot = 1, 4 do
+            local m = facade.meters[slot]
+            local lv = tonumber(t.track_rms[slot - 1])
+            local pk = tonumber(t.track_peak[slot - 1])
+            m.level = clamp(lv * 1.4, 0.0, 1.0)
+            m.peak  = clamp(pk, 0.0, 1.0)
+            m.hold  = math_max(m.peak, math_max(0.0, (m.hold or 0) - holdDecay))
+            facade.pumpNow[slot] = tonumber(t.pump_now[slot - 1])
+        end
+        local mm = facade.meters.master
+        local ml = math_max(tonumber(t.master_rms_l), tonumber(t.master_rms_r))
+        local mp = math_max(tonumber(t.master_peak_l), tonumber(t.master_peak_r))
+        mm.level = clamp(ml * 1.4, 0.0, 1.0)
+        mm.peak  = clamp(mp, 0.0, 1.0)
+        mm.hold  = math_max(mm.peak, math_max(0.0, (mm.hold or 0) - holdDecay))
+    end
+end
+
+function BackendNative:pumpGain(facade, track)
+    local slot = track and track.slot
+    return (slot and facade.pumpNow[slot]) or 1.0
+end
+
+function BackendNative:panic(_facade)
+    self._voices = {}
+    if self._eng then
+        self._lib.pocki_reset(self._eng)
+    end
+end
+
+-- Direct render helper for headless tests & offline export
+function BackendNative:render(outBuf, frames)
+    if not self._eng then return nil end
+    local buf = outBuf or ffi.new("float[?]", frames * 2)
+    self._lib.pocki_render(self._eng, buf, frames)
+    return buf
+end
+
+-- ----------------------------------------------------------------------------
+-- On-device Worst-Case DSP Benchmark (isolated temporary engine, safe even on v1)
+-- ----------------------------------------------------------------------------
+function BackendNative.runBench(audioSecs, blockFrames)
+    local lib, path = loadNativeLib()
+    if not lib then
+        return {
+            ok = false,
+            err = "libpockidsp not found",
+            libPath = nil,
+        }
+    end
+
+    audioSecs   = audioSecs or 1.0
+    blockFrames = blockFrames or (Config.NATIVE_BLOCK_FRAMES or 256)
+    local sr    = Config.SAMPLE_RATE or 44100
+
+    local sz = tonumber(lib.pocki_mem_size())
+    local arena, eng = allocAlignedEngine(sz)
+
+    lib.pocki_init(eng, sr, 42)
+    lib.pocki_bench_setup(eng)
+
+    local buf = ffi.new("float[?]", blockFrames * 2)
+    local warmBlocks = math.max(1, math.floor((0.2 * sr) / blockFrames))
+    for _ = 1, warmBlocks do
+        lib.pocki_render(eng, buf, blockFrames)
+    end
+
+    local totalBlocks = math.max(1, math.floor((audioSecs * sr) / blockFrames))
+    local actualSecs  = (totalBlocks * blockFrames) / sr
+    local getTime = love and love.timer and love.timer.getTime
+    local t0 = getTime and getTime() or nil
+    local c0 = os and os.clock and os.clock() or 0
+
+    for b = 0, totalBlocks - 1 do
+        if (b % 64) == 0 then
+            lib.pocki_cmd_drum(eng, 0, 1, 1, 0.0, 0.85, 1.0, 1.0)
+        end
+        lib.pocki_render(eng, buf, blockFrames)
+    end
+    local elapsed = (t0 and (getTime() - t0)) or 0
+    if elapsed <= 0 and os and os.clock then
+        elapsed = os.clock() - c0
+    end
+
+    local telem = ffi.new("PockiTelemetry")
+    lib.pocki_read_telemetry(eng, telem)
+    local _keep = arena[0] -- anchor GC arena until all FFI calls complete
+    local _ = _keep
+
+    local cpuPct   = (elapsed / actualSecs) * 100.0
+    local renderMs = (elapsed / actualSecs) * 1000.0
+    local hostName = "none"
+    if BackendNative._shimActive == "miniaudio" then
+        hostName = ffi.string(lib.pocki_host_backend_name())
+    elseif BackendNative._shimActive == "queueable" then
+        hostName = "OpenAL Queueable"
+    end
+
+    return {
+        ok           = true,
+        cpuPct       = cpuPct,
+        renderMs     = renderMs,
+        xRealtime    = actualSecs / math_max(1e-6, elapsed),
+        audioSecs    = actualSecs,
+        blockFrames  = blockFrames,
+        memBytes     = sz,
+        activeVoices = tonumber(telem.active_voices),
+        peakL        = tonumber(telem.master_peak_l),
+        peakR        = tonumber(telem.master_peak_r),
+        limiterGr    = tonumber(telem.limiter_gr),
+        pass         = cpuPct < 35.0,
+        libPath      = path,
+        shim         = BackendNative._shimActive,
+        hostBackend  = hostName,
+        xruns        = BackendNative._lastXruns,
+    }
+end
+
+function BackendNative:getDiagnostics()
+    local lib, path = loadNativeLib()
+    local target = detectPlatform()
+    local jitState = "N/A"
+    if jit and jit.status then
+        jitState = jit.status() and "ON" or "OFF"
+    end
+    local hostName = "inactive"
+    if lib and self._shimActive == "miniaudio" then
+        hostName = ffi.string(lib.pocki_host_backend_name())
+    elseif self._shimActive == "queueable" then
+        hostName = "OpenAL Queueable"
+    elseif self._shimActive == "headless" then
+        hostName = "headless"
+    end
+    return {
+        available    = lib ~= nil,
+        active       = self._eng ~= nil and self._shimActive ~= "none",
+        libPath      = path,
+        platform     = target,
+        jitStatus    = jitState,
+        shim         = self._shimActive,
+        hostBackend  = hostName,
+        memBytes     = lib and tonumber(lib.pocki_mem_size()) or 0,
+        samplePos    = self._lastSamplePos,
+        activeVoices = self._lastActiveVoices,
+        xruns        = self._lastXruns,
+        lastError    = self._lastError or lastLoadError,
+    }
+end
+
+return BackendNative

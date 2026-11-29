@@ -16,11 +16,28 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y luajit
 
+      - name: Install Zig 0.14.1
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+
+      - name: Build & test native C99 DSP core
+        working-directory: native
+        run: |
+          zig build test
+          zig build bench
+          zig build libs
+
+      - name: Stage host native lib for LuaJIT FFI tests
+        run: |
+          mkdir -p pockimusi/libs/linux-x86_64
+          cp native/zig-out/libs/linux-x86_64/libpockidsp.so pockimusi/libs/linux-x86_64/libpockidsp.so
+
       - name: Run Lua test suite
         run: luajit tests/run.lua
 
-      - name: Build Pockimusi.love
-        run: python3 build.py
+      - name: Build self-contained Pockimusi.love (with native libs)
+        run: python3 build.py --native-libs native/zig-out/libs
 
       - name: Upload Pockimusi.love artifact
         uses: actions/upload-artifact@v4

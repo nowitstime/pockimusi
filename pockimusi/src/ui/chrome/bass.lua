@@ -32,7 +32,7 @@ function Chrome:drawBassView(def, state, track, col)
     local voice = def:getDisplayVoice(state)
 
     -- Note name: what's sounding now (mid-glide too), else the D-pad's degree
-    local semis = voice and math_floor(voice.currentSemis + 0.5) or Theory:getScaleDegreeSemis(state.activeDegree or 1)
+    local semis = voice and math_floor(voice:getPitch() + 0.5) or Theory:getScaleDegreeSemis(state.activeDegree or 1)
     local noteName = Theory.NOTE_NAMES[(semis % 12) + 1]
     self:setColor(voice and C.TEXT or col)
     local oct = (Input.down.L1 and -1 or 0) + (Input.down.R1 and 1 or 0)
