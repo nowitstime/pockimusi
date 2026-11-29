@@ -3,6 +3,7 @@
 -- ============================================================================
 
 local Config      = require("src.config")
+local Catalog     = require("src.synth.catalog")
 local clamp       = Config.clamp
 local tanh_approx = Config.tanh_approx
 local TWO_PI      = Config.TWO_PI
@@ -17,8 +18,8 @@ local DrumsBank = {}
 -- Sounds made in more than one version (PHASE_L L6): the generators draw
 -- fresh noise each time, so a second render of a snare or hat is a slightly
 -- different hit. Synth:trigger takes the versions in turn.
-DrumsBank.VARIANT_COUNT = 3
-DrumsBank.VARIANT_CATS = { SNARE = true, HAT = true, CLAP = true }
+DrumsBank.VARIANT_COUNT = Catalog.DRUM_VARIANT_COUNT
+DrumsBank.VARIANT_CATS  = Catalog.DRUM_VARIANT_CATS
 
 function DrumsBank.build(Synth, whiteNoise)
     -- Remember how each buffer was made, so variants can be rendered again
@@ -657,69 +658,32 @@ function DrumsBank.buildSounds(Synth, whiteNoise)
         return clamp((rcHp(n, first) * 0.9 + metal(crashMetal, r, 1.0) * 1.4) * env * 0.85, -0.95, 0.95)
     end)
 
-    local catalog = {
-        { id = "kick_808",      cat = "KICK",  short = "808 KICK",   full = "01. 808 SUB KICK",   sd = kick808SD,      dur = 0.42 },
-        { id = "kick_909",      cat = "KICK",  short = "909 KICK",   full = "02. 909 PUNCH KCK",  sd = kick909SD,      dur = 0.30 },
-        { id = "kick_lofi",     cat = "KICK",  short = "CRUNCH KCK", full = "03. CRUNCH KICK",    sd = kickLofiSD,     dur = 0.28 },
-        { id = "kick_acoustic", cat = "KICK",  short = "ACOUST KCK", full = "04. ACOUSTIC KICK",  sd = kickAcousticSD, dur = 0.24 },
-        { id = "kick_gabber",   cat = "KICK",  short = "GABBER KCK", full = "05. GABBER DIST",    sd = kickGabberSD,   dur = 0.32 },
-        { id = "snare_analog",  cat = "SNARE", short = "ANA SNARE",  full = "06. ANALOG SNARE",   sd = snareAnalogSD,  dur = 0.25 },
-        { id = "snare_tight",   cat = "SNARE", short = "TIGHT SNR",  full = "07. TIGHT RIM SNR",  sd = snareTightSD,   dur = 0.18 },
-        { id = "snare_lofi",    cat = "SNARE", short = "LOFI SNARE", full = "08. LO-FI BOX SNR",  sd = snareLofiSD,    dur = 0.22 },
-        { id = "snare_gated",   cat = "SNARE", short = "GATED SNR",  full = "09. FAT GATED SNR",  sd = snareGatedSD,   dur = 0.28 },
-        { id = "snare_brush",   cat = "SNARE", short = "BRUSH SNR",  full = "10. BRUSH SNARE",    sd = snareBrushSD,   dur = 0.20 },
-        { id = "hat_closed",    cat = "HAT",   short = "CLOSED HAT", full = "11. CLOSED HI-HAT",  sd = hatClosedSD,    dur = 0.11 },
-        { id = "hat_tick",      cat = "HAT",   short = "TICK HAT",   full = "12. TIGHT TICK HAT", sd = hatTickSD,      dur = 0.06 },
-        { id = "hat_open",      cat = "HAT",   short = "OPEN HAT",   full = "13. OPEN HI-HAT",    sd = hatOpenSD,      dur = 0.34 },
-        { id = "cym_ride",      cat = "CYM",   short = "RIDE CYM",   full = "14. RIDE CYMBAL",    sd = rideCymbalSD,   dur = 0.45 },
-        { id = "cym_crash",     cat = "CYM",   short = "CRASH CYM",  full = "15. CRASH SIZZLE",   sd = crashCymbalSD,  dur = 0.55 },
-        { id = "clap_studio",   cat = "CLAP",  short = "HAND CLAP",  full = "16. STUDIO CLAP",    sd = clapStudioSD,   dur = 0.22 },
-        { id = "perc_snap",     cat = "CLAP",  short = "FINGR SNAP", full = "17. FINGER SNAP",    sd = snapSD,         dur = 0.10 },
-        { id = "perc_shaker",   cat = "PERC",  short = "SHAKER",     full = "18. SHAKER MARACA",  sd = shakerSD,       dur = 0.11 },
-        { id = "perc_wood",     cat = "PERC",  short = "WOOD RIM",   full = "19. WOOD RIMSHOT",   sd = percWoodSD,     dur = 0.10 },
-        { id = "perc_tom",      cat = "TOM",   short = "FM TOM",     full = "20. FM SYNTH TOM",   sd = percTomSD,      dur = 0.28 },
-        { id = "perc_conga",    cat = "TOM",   short = "CONGA SLAP", full = "21. CONGA SLAP",     sd = percCongaSD,    dur = 0.22 },
-        { id = "perc_cowbell",  cat = "BELL",  short = "COWBELL",    full = "22. 808 COWBELL",    sd = percCowbellSD,  dur = 0.24 },
-        { id = "perc_agogo",    cat = "BELL",  short = "AGOGO BELL", full = "23. FM AGOGO BELL",  sd = percAgogoSD,    dur = 0.20 },
-        { id = "fx_zap",        cat = "FX",    short = "LASER ZAP",  full = "24. LASER ZAP",      sd = fxZapSD,        dur = 0.18 },
-        -- the acoustic kit (PHASE_L L7)
-        { id = "snare_funk",    cat = "SNARE", short = "FUNK SNARE", full = "25. FUNK SNARE",     sd = snareFunkSD,    dur = 0.40 },
-        { id = "hat_acoustic",  cat = "HAT",   short = "STICK HAT",  full = "26. STICK HAT",      sd = hatAcousticSD,  dur = 0.14 },
-        { id = "hat_half",      cat = "HAT",   short = "HALF HAT",   full = "27. HALF-OPEN HAT",  sd = hatHalfSD,      dur = 0.32 },
-        { id = "hat_pedal",     cat = "HAT",   short = "HAT PEDAL",  full = "28. HAT PEDAL",      sd = hatPedalSD,     dur = 0.10 },
-        { id = "cym_ride_ac",   cat = "CYM",   short = "AC RIDE",    full = "29. ACOUSTIC RIDE",  sd = rideAcousticSD, dur = 1.00, variants = 2 },
-        { id = "cym_bell",      cat = "CYM",   short = "RIDE BELL",  full = "30. RIDE BELL",      sd = rideBellSD,     dur = 0.80 },
-        { id = "tom_high",      cat = "TOM",   short = "HIGH TOM",   full = "31. HIGH TOM",       sd = tomHighSD,      dur = 0.36 },
-        { id = "tom_low",       cat = "TOM",   short = "LOW TOM",    full = "32. LOW TOM",        sd = tomLowSD,       dur = 0.48 },
-        { id = "bongo_high",    cat = "TOM",   short = "HI BONGO",   full = "33. HIGH BONGO",     sd = bongoHighSD,    dur = 0.16, variants = 2 },
-        { id = "bongo_low",     cat = "TOM",   short = "LO BONGO",   full = "34. LOW BONGO",      sd = bongoLowSD,     dur = 0.20, variants = 2 },
-        { id = "perc_tamb",     cat = "PERC",  short = "TAMBOURINE", full = "35. TAMBOURINE",     sd = tambSD,         dur = 0.24, variants = 3 },
-        { id = "perc_sidestick", cat = "PERC", short = "SIDESTICK",  full = "36. SIDESTICK",      sd = sidestickSD,    dur = 0.12 },
-        { id = "cym_crash_ac",  cat = "CYM",   short = "AC CRASH",   full = "37. ACOUSTIC CRASH", sd = crashAcousticSD, dur = 1.40 },
-        { id = "fx_revsnare",   cat = "FX",    short = "REV SNARE",  full = "38. REVERSE SNARE",  sd = revSnareSD,     dur = 0.50 },
-        { id = "fx_revcym",     cat = "FX",    short = "REV CYMBAL", full = "39. REVERSE CYMBAL", sd = revCymbalSD,    dur = 1.10 },
-        { id = "kick_funk",     cat = "KICK",  short = "FUNK KICK",  full = "40. FUNK KICK",      sd = kickFunkSD,     dur = 0.32 },
+    local buffers = {
+        kick_808 = kick808SD, kick_909 = kick909SD, kick_lofi = kickLofiSD,
+        kick_acoustic = kickAcousticSD, kick_gabber = kickGabberSD,
+        snare_analog = snareAnalogSD, snare_tight = snareTightSD, snare_lofi = snareLofiSD,
+        snare_gated = snareGatedSD, snare_brush = snareBrushSD,
+        hat_closed = hatClosedSD, hat_tick = hatTickSD, hat_open = hatOpenSD,
+        cym_ride = rideCymbalSD, cym_crash = crashCymbalSD,
+        clap_studio = clapStudioSD, perc_snap = snapSD,
+        perc_shaker = shakerSD, perc_wood = percWoodSD,
+        perc_tom = percTomSD, perc_conga = percCongaSD,
+        perc_cowbell = percCowbellSD, perc_agogo = percAgogoSD, fx_zap = fxZapSD,
+        -- Acoustic kit (PHASE_L L7)
+        snare_funk = snareFunkSD, hat_acoustic = hatAcousticSD, hat_half = hatHalfSD,
+        hat_pedal = hatPedalSD, cym_ride_ac = rideAcousticSD, cym_bell = rideBellSD,
+        tom_high = tomHighSD, tom_low = tomLowSD, bongo_high = bongoHighSD,
+        bongo_low = bongoLowSD, perc_tamb = tambSD, perc_sidestick = sidestickSD,
+        cym_crash_ac = crashAcousticSD, fx_revsnare = revSnareSD,
+        fx_revcym = revCymbalSD, kick_funk = kickFunkSD,
     }
 
-    -- The picker lists the sounds category by category, in the order each
-    -- category first appears; the number in the long name follows that order
-    local catOrder, rank = {}, {}
-    for i, item in ipairs(catalog) do
-        if not catOrder[item.cat] then catOrder[item.cat] = i end
-        rank[item] = i
-    end
-    table.sort(catalog, function(a, b)
-        if a.cat ~= b.cat then return catOrder[a.cat] < catOrder[b.cat] end
-        return rank[a] < rank[b]
-    end)
-    for i, item in ipairs(catalog) do
-        item.full = string.format("%02d. %s", i, item.full:gsub("^%d+%.%s*", ""))
-    end
-
-    Synth.drumCatalog = catalog
+    local catalog = Catalog.cloneDrums()
     for _, item in ipairs(catalog) do
+        item.sd = buffers[item.id]
         if item.cat == "KICK" then Synth.KICK_SOUNDS[item.id] = true end
     end
+    Synth.drumCatalog = catalog
 end
 
 return DrumsBank

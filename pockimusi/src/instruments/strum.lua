@@ -238,12 +238,7 @@ end
 
 -- Stop a voice quickly
 local function dampVoice(v, time)
-    if not v.alive then return end
-    v.releaseTime = math_min(v.releaseTime or time, time)
-    v:noteOff()
-    if v.attack and v.attack.maxLife and v.attack.elapsed then
-        v.attack.maxLife = math_min(v.attack.maxLife, v.attack.elapsed + time)
-    end
+    if v and v.damp then v:damp(time) end
 end
 
 -- Damp: every voice of this track stops (live and playback), strings still
@@ -384,7 +379,7 @@ function Strum:startStroke(ev, state, track, notes, root)
                     -- a plucked string is a hit: nothing will release it, so
                     -- a patch with a held loop under its attack must fade on
                     -- its own, or the loop drones on for ever (as the Harp)
-                    if v.loopSrc then Synth:schedule(self.RING, function() v:noteOff() end) end
+                    if v.isSustaining and v:isSustaining() then Synth:schedule(self.RING, function() v:noteOff() end) end
                 end
             end
         end
@@ -430,7 +425,7 @@ end
 function Strum:shiftStroke(stroke, shift)
     stroke.shift = shift
     for _, sv in ipairs(stroke.voices) do
-        sv.voice.glideRate = self.GLIDE
+        if sv.voice.setGlideRate then sv.voice:setGlideRate(self.GLIDE) end
         sv.voice:setPitch(stroke.notes[sv.idx] + shift)
     end
 end

@@ -246,7 +246,7 @@ function Session.restore(data, opts)
     Looper.countIn = (data.countIn == true)
     Theory.rootIndex = int(data.rootIndex, 1, #Theory.NOTE_NAMES, 1)
     Theory.scaleIndex = int(data.scaleIndex, 1, #Theory.SCALES, 1)
-    Synth.masterVolume = num(data.masterVolume, 0.0, 1.0, Synth.masterVolume)
+    Synth:setMasterVolume(num(data.masterVolume, 0.0, 1.0, Synth.masterVolume))
     local ps = data.patternSlot
     Session.patternSlot = (type(ps) == "string" and #ps == 1 and ps:match("^[A-Z]$")) and ps or nil
 

@@ -188,19 +188,11 @@ function Wobble:wobbleTick(state)
     return state.freeTicks
 end
 
--- Put a tone on a voice: the bright layer, and with EFX a low-pass too
+-- Put a tone on a voice: brightness (immediate) and per-voice filter tone
 function Wobble:applyTone(v, track, b)
     if not v then return end
-    v.bright, v.brightNow = b, b
-    if Synth.fxSupported then
-        local tone = 0.1 + 0.9 * b
-        for _, src in ipairs({ v.loopSrc or false, v.brightSrc or false }) do
-            if src then
-                Synth.sourceTone[src] = (tone < 0.999) and tone or nil
-                Synth:applyFilter(src, track)
-            end
-        end
-    end
+    if v.setTone then v:setTone(b, nil, true) end
+    if v.setFilterTone then v:setFilterTone(0.1 + 0.9 * b) end
 end
 
 -- ---------------------------------------------------------------------------

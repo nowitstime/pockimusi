@@ -281,9 +281,7 @@ function Dial:correct(state, degree, octave, semis)
     end
     local v = state.voices[h.ev]
     if v and v.setPitch then
-        v:setPitch(semis)
-        v.currentSemis = semis
-        if v.attack then v.attack.currentSemis = semis + v.shift end
+        v:setPitch(semis, true)
     end
     self:showNote(state, semis)
 end

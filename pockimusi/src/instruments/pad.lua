@@ -296,7 +296,7 @@ function Pad:followChord(note)
     local notes = self:voicingFor(note.ev, exact)
     for i, v in ipairs(note.voices) do
         if notes[i] then
-            v.glideRate = self.CHORD_GLIDE
+            if v.setGlideRate then v:setGlideRate(self.CHORD_GLIDE) end
             v:setPitch(notes[i])
         end
     end
@@ -304,7 +304,7 @@ end
 
 local function setTone(note)
     for _, v in ipairs(note.voices) do
-        v.bright, v.move = note.bright, note.move
+        if v.setTone then v:setTone(note.bright, note.move) end
     end
 end
 
@@ -325,7 +325,7 @@ function Pad:updateVoices(dt, state, track)
     -- Live notes: the D-pad's tone right now
     for _, note in pairs(state.live) do
         for _, v in ipairs(note.voices) do
-            v.bright, v.move = state.bright, state.move
+            if v.setTone then v:setTone(state.bright, state.move) end
         end
         if state.follow then
             self:followChord(note)
@@ -361,8 +361,8 @@ function Pad:getSounding(state)
     local out = {}
     local function add(v, held)
         if v:isSounding() then
-            out[#out + 1] = { semis = v.currentSemis, level = clamp(v:envelope() * v.vel * 3.0, 0.0, 1.0),
-                              bright = v.brightNow, move = v.move, held = held }
+            out[#out + 1] = { semis = v:getPitch(), level = clamp(v:getLevel() * 3.0, 0.0, 1.0),
+                              bright = v:getBright(), move = v:getMove(), held = held }
         end
     end
     for _, v in ipairs(state.tails) do add(v, false) end

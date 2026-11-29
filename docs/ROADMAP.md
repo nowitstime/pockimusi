@@ -55,7 +55,9 @@ Played on the RG35XX Plus and a laptop with a controller throughout; every phase
 | **K** | **Chord lane** — track C outside the four slots, longer than the loop, written live or with the clock stopped | The Chord Track showed the chord job doesn't need a slot; plan in [PHASE_K.md](phases/PHASE_K.md) |
 | **I** | **Tape deck v2 & visual polish** | Ribbons/bends/chord lane need v2 data; final look across all stages |
 | **L** | **Electronic** — no more lab split, grouped instrument picker, tempo to 240, Pump, electronic sounds and acoustic break kits, **Roller**, **Breaks**, **Wobble** | Jungle, drum and bass and EDM; plan in [PHASE_L.md](phases/PHASE_L.md) |
-| **J** | **Patterns / song, `.wav` export, sample loading** | Later, once the jam loop is great |
+| **M** | **Song mode** — living pattern slots A–Z, seamless switching, S page, song strip, recording moves & takes | Full song arranging; plan in [PHASE_M.md](phases/PHASE_M.md) |
+| **N** | **Audio engine v2** — portable C99 DSP core (FFI native + WASM AudioWorklet on Web), sample-accurate timing, real-time pitched synths, hybrid drums, 10 stereo FX, master limiter, `.wav` export | Breaks out of v1's mono/60 Hz/OpenAL ceiling and guides instrument polish; plan in [PHASE_N.md](phases/PHASE_N.md) |
+| **J** | **Patterns / song, `.wav` export, sample loading** | Patterns/song done in M; `.wav` export moves to N5; sample loading stays for later |
 
 Device play (feel, frame rate, boot time, EFX cost, legibility) happens throughout every phase; findings go straight into the working sessions and the [feedback/](feedback/README.md) files.
 
@@ -185,12 +187,23 @@ Device play (feel, frame rate, boot time, EFX cost, legibility) happens througho
 - [x] M5 Stopped S = writing grid; song rows on the Track page
 - [x] M6 Docs, rebuilt `.love` (1-bar patterns and borrowed loops left for later)
 
+## Phase N · Audio engine v2 — details in [PHASE_N.md](phases/PHASE_N.md)
+
+- [x] N0 Synth facade hardening & dual-backend seam (`catalog.lua`, `backend_love.lua`, seal Lua leaks, contract tests)
+- [ ] N1 C99 core skeleton, `zig cc` cross-compile & RG35XX audio I/O spike (`miniaudio` vs. `QueueableSource`) 📱
+- [ ] N2 Sample-accurate clock bridge & 6-sound musical vertical slice 📱
+- [ ] N3 All 5 synthesis topologies, 34 pitched patches & 40 hybrid drums (+ A/B `tools/render.py`)
+- [ ] N4 Per-track FX rack (10), stereo pan, audio-rate pump & master bus 📱
+- [ ] N5 Offline `.wav` export (loops & full songs)
+- [ ] N6 Web Audio Engine v2 (`pockidsp.wasm` + `AudioWorklet`)
+- [ ] N7 Cross-platform CI packaging, docs & optional v2 controls
+
 ## Phase J · Later
 
 - [x] Menu on `SELECT + START` (hold 0.3 s): save / load pattern slots A–H, font set, song mode placeholder
 - [x] Pattern slots A–H: each one a whole session (= a scene in FUTURE_PLANS §8.1), its own file
 - [x] Song mode → built as Phase M (rough; the next song pass is the user's own)
-- [ ] Export loop to `.wav`
+- [ ] Export loop / song to `.wav` → planned in Phase N5
 - [ ] Optional `.wav` sample loading
 
 ---
@@ -223,7 +236,8 @@ The whole app is in testing, so **every** instrument gets a pass, one at a time:
 ## Immediate plan
 
 1. **Cleanup** ✅: docs brought up to date with what is built and played; the rename to Pockimusi finished (window title, launcher, `.love`, folders, save folder with a one-time copy of old saves).
-2. **Visual work** (the user's): settings-page styles (PLATE and its options), typography, ornament and animation, the tape deck. The picks so far are the defaults (2026-11-29, feedback/pages.md session 4); the test looks stay in the menu until the rest is chosen.
-3. **Instrument passes**, one at a time (above), starting with the revamps: Pad, Chord Harp.
-4. **Song mode pass** (the user's own): Phase M works but is rough.
-5. Candidates after that: MIDI export (play on the device, finish the grid in a DAW), `.wav` export.
+2. **Audio engine v2 (Phase N)** ([PHASE_N.md](phases/PHASE_N.md)): starting with N0 (facade hardening) and N1 (RG35XX audio I/O spike) so sound quality can guide the polish passes; onboarding (§5) can run in parallel once N0 lands.
+3. **Visual work** (the user's): settings-page styles (PLATE and its options), typography, ornament and animation, the tape deck. The picks so far are the defaults (2026-11-29, feedback/pages.md session 4); the test looks stay in the menu until the rest is chosen.
+4. **Instrument passes**, one at a time (above), starting with the revamps: Pad, Chord Harp, Valves.
+5. **Song mode pass** (the user's own): Phase M works but is rough.
+6. Candidates after that: MIDI export (play on the device, finish the grid in a DAW), optional `.wav` sample loading.

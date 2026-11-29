@@ -183,7 +183,7 @@ function Harp:pluck(state, track, semis, vel, decay)
         return Synth:trigger("harp", semis, vel, decay, nil, track and track.volume, track)
     end
     local v = Patches.noteOn(self, state, semis, vel, { track = track, decay = decay })
-    if v and v.loopSrc then
+    if v and v.isSustaining and v:isSustaining() then
         Synth:schedule((patch.rings and self.RING or self.GATE) * decay, function() v:noteOff() end)
     end
     return v

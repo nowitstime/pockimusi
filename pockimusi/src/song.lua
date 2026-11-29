@@ -243,7 +243,7 @@ function Song:setOn(on)
         self:clearQueue()
         self.pendingMutes = {}
         self.playFx = { s = false, h = false, d = false, c = false }
-        Synth.fadeGain = 1.0
+        Synth:setFadeGain(1.0)
         Looper:showToast("SONG MODE OFF")
     end
 end
@@ -491,7 +491,7 @@ function Song:update(dt)
     dt = dt or 0
     if self.fadeDir ~= 0 then
         local secs = self:setting("fadeBars", self.FADE_BARS) * 4 * 60 / Looper.bpm
-        Synth.fadeGain = Config.clamp((Synth.fadeGain or 1.0) + self.fadeDir * dt / secs, 0.0, 1.0)
+        Synth:setFadeGain((Synth.fadeGain or 1.0) + self.fadeDir * dt / secs)
     end
     self.fadeDir = 0
 
@@ -653,7 +653,7 @@ function Song:advance(d)
             elseif m.kind == "fx" then
                 self.playFx = { s = m.s, h = m.h, d = m.d, c = m.c }
             elseif m.kind == "fade" then
-                Synth.fadeGain = Config.clamp(m.gain or 1, 0, 1)
+                Synth:setFadeGain(m.gain or 1)
                 self.lastRecFade = Synth.fadeGain
             end
         end
@@ -842,7 +842,7 @@ function Song:playFromTop()
     end
     self:switchTo(step.slot, data or nil)
     for i = 1, 4 do Looper.tracks[i].muted = step.mutes[i] and true or false end
-    Synth.fadeGain = 1.0
+    Synth:setFadeGain(1.0)
     self.playFx = { s = false, h = false, d = false, c = false }
     Looper.tick = step.start % Looper:getLoopTicks()
     Looper.prevTick = Looper.tick - 1e-6

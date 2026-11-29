@@ -8,6 +8,7 @@ local Config = {
     SCREEN_W = 640,
     SCREEN_H = 480,
     SAMPLE_RATE = 44100,
+    AUDIO_BACKEND = "auto",   -- "auto" | "native" | "web" | "love" (Phase N)
     DEFAULT_BPM = 115,
     MIN_BPM = 60,
     MAX_BPM = 240,

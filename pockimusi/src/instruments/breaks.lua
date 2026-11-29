@@ -340,9 +340,7 @@ end
 
 -- Cut every sound this track is making
 function Breaks:choke(track)
-    for _, v in ipairs(Synth.activeVoices) do
-        if v.track == track then v.maxLife = math_min(v.maxLife, v.elapsed + 0.02) end
-    end
+    Synth:chokeTrack(track, 0.02)
 end
 
 function Breaks:endStretch(state)
