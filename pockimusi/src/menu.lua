@@ -44,6 +44,7 @@ local Menu = {
         { id = "SONG",  label = "SONG MODE",     hint = "THE S PAGE: PERFORM A SONG FROM YOUR PATTERNS" },
         { id = "FONTS", label = "FONTS",        hint = "LEFT / RIGHT TO CHANGE" },
         { id = "LOOK",  label = "LOOK",         hint = "SETTINGS PAGES STYLE (TEST) - LEFT / RIGHT" },
+        { id = "QUIT",  label = "QUIT",         hint = "SAVE AND EXIT POCKIMUSI" },
         { id = "OPT", key = "DPAD",   label = "PLATE: D-PAD",  hint = "DIAL OR STAR ON THE PLATE PAGES (TEST)" },
         { id = "OPT", key = "LABELS", label = "PLATE: LABELS", hint = "HOW THE D-PAD DIRECTIONS ARE NAMED (TEST)" },
         { id = "OPT", key = "EMBLEM", label = "PLATE: EMBLEM", hint = "A DECAL FOR EACH SETTINGS PAGE (TEST)" },
@@ -148,8 +149,8 @@ end
 -- ---------------------------------------------------------------------------
 local function updateRoot(menu)
     local n = #menu.ITEMS
-    if Input.repeated.UP then menu.row = wrap(menu.row - 1, n) end
-    if Input.repeated.DOWN then menu.row = wrap(menu.row + 1, n) end
+    if Input.repeated.UP then menu.row = wrap(menu.row - 1, n); menu.confirm = nil end
+    if Input.repeated.DOWN then menu.row = wrap(menu.row + 1, n); menu.confirm = nil end
     local item = menu.ITEMS[menu.row]
 
     if item.id == "FONTS" and (Input.pressed.LEFT or Input.pressed.RIGHT) then
@@ -188,6 +189,13 @@ local function updateRoot(menu)
             return menu:close("SONG MODE ON - THIS IS S")
         end
         return menu:close("SONG MODE OFF")
+    elseif item.id == "QUIT" then
+        if menu.confirm ~= "QUIT" then
+            menu.confirm = "QUIT"
+            return menu:say("B AGAIN TO QUIT")
+        end
+        menu.confirm = nil
+        if love and love.event and love.event.quit then love.event.quit() end
     end
 end
 

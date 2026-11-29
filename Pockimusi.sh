@@ -39,6 +39,9 @@ if [ -d "$OLDDIR" ] && [ ! -d "$XDG_DATA_HOME/love/pockimusi" ] && [ ! -d "$XDG_
   cp -r "$OLDDIR" "$XDG_DATA_HOME/love/pocketgroove"
 fi
 
+# Use the Menu/Guide button for PortMaster hotkeys (e.g. Menu + Start to quit)
+# so Select + Start stays free for Pockimusi's Song page and in-app Menu
+export HOTKEY="guide"
 $GPTOKEYB "$LOVE_GPTK" -c "$GAMEDIR/controls.gptk" &
 pm_platform_helper "$LOVE_BINARY"
 

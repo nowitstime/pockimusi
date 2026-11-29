@@ -127,7 +127,7 @@ end
 
 -- Which heading each root row sits under on the PLATE look
 local SECTIONS = { GOTO = "PATTERNS", COPY = "PATTERNS", CLEAR = "PATTERNS", SONG = "PERFORM",
-                   FONTS = "DISPLAY", LOOK = "DISPLAY", OPT = "TEST: PLATE LOOK",
+                   FONTS = "DISPLAY", LOOK = "DISPLAY", QUIT = "APP", OPT = "TEST: PLATE LOOK",
                    ORNAMENT = "TEST: STYLE", TICKS = "TEST: STYLE", MOTION = "TEST: STYLE", BOOT = "TEST: STYLE",
                    LANES = "TEST: TAPE DECK", ROWS = "TEST: TAPE DECK", INK = "TEST: TAPE DECK",
                    HEADER = "TEST: TAPE DECK", RIM = "TEST: TAPE DECK", PLAYHEAD = "TEST: TAPE DECK",

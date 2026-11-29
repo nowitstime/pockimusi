@@ -311,6 +311,21 @@ return {
         H.falsy(Song.page, "S gone")
     end },
 
+    { "quit asks for confirmation and calls love.event.quit on second B", function()
+        local M = boot()
+        local quitCount = 0
+        love.event.quit = function() quitCount = quitCount + 1 end
+        openMenu()
+        goTo(M, "QUIT")
+        H.tap("B")
+        H.eq(quitCount, 0, "asks first")
+        H.eq(M.Menu.confirm, "QUIT", "waiting for confirm")
+        H.tap("DOWN"); H.tap("UP")
+        H.eq(M.Menu.confirm, nil, "moving cancels")
+        H.tap("B"); H.tap("B")
+        H.eq(quitCount, 1, "quits on second B")
+    end },
+
     { "the menu draws in every page without errors", function()
         local M = boot()
         local Chrome = require("src.ui.chrome")

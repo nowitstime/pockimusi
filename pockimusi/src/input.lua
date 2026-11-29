@@ -81,7 +81,7 @@ Input.GAMEPAD_MAP = {
     R1     = { "rightshoulder" },
     L2     = { "leftstick" },
     R2     = { "rightstick" },
-    SELECT = { "back", "guide" },
+    SELECT = { "back" },
     START  = { "start" },
 }
 
