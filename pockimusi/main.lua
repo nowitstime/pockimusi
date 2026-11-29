@@ -31,8 +31,13 @@ function love.load()
     love.window.setTitle("Pockimusi - 4-Track Handheld Groovebox")
     Migrate.run()              -- first boot under the new name: copy old PocketGroove saves
     Chrome:init()
-    Display:init(Chrome)       -- remembered look (CRISP / PIXEL) and fullscreen
+    Display:init(Chrome)       -- remembered look (CRISP / PIXEL), fullscreen & audio test opts
     Chrome:showBootFrame()     -- the boot screen (if on) shows while the sounds are made
+    local Config = require("src.config")
+    Config.NATIVE_AUDIO_SHIM = (Display.audioShim == "MINIAUDIO") and "miniaudio" or "queueable"
+    if Display.audioEngine == "NATIVE" then
+        Synth:selectBackend("native")
+    end
     Synth:init()
     Looper:init(Instruments)
     Looper:setNoteHandler(function(kind, ev, track)
@@ -50,6 +55,7 @@ end
 function love.quit()
     Autosave:saveNow()
     if Song:hasSong() then Song:save() end
+    Synth:shutdown()
     return false
 end
 

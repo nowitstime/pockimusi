@@ -84,12 +84,10 @@ function Synth:selectBackend(want)
     want = want or Config.AUDIO_BACKEND or "auto"
     local chosen
     if want == "auto" then
-        local osName = love and love.system and love.system.getOS and love.system.getOS()
-        if osName == "Web" then
-            chosen = tryLoadBackend("src.synth.backend_web")
-        else
-            chosen = tryLoadBackend("src.synth.backend_native")
-        end
+        -- Per Phase N rollout plan: keep "auto" on v1 (backend_love) until
+        -- Phase N3 per-group ear sign-off. Select "native" explicitly or via
+        -- Menu -> TEST: AUDIO V2 to exercise Audio Engine v2.
+        chosen = require("src.synth.backend_love")
     elseif want == "native" then
         chosen = tryLoadBackend("src.synth.backend_native")
     elseif want == "web" then
@@ -99,6 +97,29 @@ function Synth:selectBackend(want)
         chosen = require("src.synth.backend_love")
     end
     return self:setBackend(chosen, chosen.name)
+end
+
+function Synth:shutdown()
+    if self.backend and self.backend.shutdown then
+        self.backend:shutdown(self)
+    end
+end
+
+function Synth:runAudioBench(audioSecs, blockFrames)
+    local ok, mod = pcall(require, "src.synth.backend_native")
+    if not (ok and type(mod) == "table" and mod.runBench) then
+        return { ok = false, err = "backend_native unavailable" }
+    end
+    return mod.runBench(audioSecs, blockFrames)
+end
+
+function Synth:getAudioDiagnostics()
+    local ok, mod = pcall(require, "src.synth.backend_native")
+    local nativeDiag = (ok and type(mod) == "table" and mod.getDiagnostics) and mod:getDiagnostics() or {
+        available = false, active = false, shim = "none", hostBackend = "unavailable", memBytes = 0, xruns = 0,
+    }
+    nativeDiag.engine = self.backendName or "love"
+    return nativeDiag
 end
 
 -- ============================================================================

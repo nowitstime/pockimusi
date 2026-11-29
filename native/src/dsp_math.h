@@ -1,0 +1,179 @@
+/*
+ * native/src/dsp_math.h — Freestanding float32 DSP Math & Filter Primitives
+ *
+ * Zero <math.h> / libm dependency so the DSP core compiles identically for
+ * linux-aarch64, linux-x86_64, windows-x64, macos, wasm32-freestanding, and
+ * Cortex-M7 MCUs (compiled with -ffp-contract=off, never -ffast-math).
+ */
+
+#ifndef POCKIDSP_MATH_H
+#define POCKIDSP_MATH_H
+
+#include <stdint.h>
+
+#define POCKI_PI      3.14159265358979323846f
+#define POCKI_TWO_PI  6.28318530717958647692f
+#define POCKI_HALF_PI 1.57079632679489661923f
+#define POCKI_INV_TWO_PI 0.15915494309189533577f
+#define POCKI_LOG2_E  1.44269504088896340736f
+
+static inline float pocki_minf(float a, float b) { return a < b ? a : b; }
+static inline float pocki_maxf(float a, float b) { return a > b ? a : b; }
+static inline float pocki_clampf(float x, float lo, float hi) {
+    return x < lo ? lo : (x > hi ? hi : x);
+}
+static inline float pocki_fabsf(float x) {
+    union { float f; uint32_t u; } v = { x };
+    v.u &= 0x7fffffffu;
+    return v.f;
+}
+static inline int pocki_isnanf(float x) {
+    return x != x;
+}
+static inline float pocki_floorf(float x) {
+    int32_t i = (int32_t)x;
+    return (float)(x < (float)i ? i - 1 : i);
+}
+
+static inline float pocki_sqrtf(float x) {
+    if (x <= 0.0f) return 0.0f;
+    union { float f; uint32_t u; } v = { x };
+    v.u = 0x1fbd1df5u + (v.u >> 1);
+    float y = v.f;
+    y = 0.5f * (y + x / y);
+    y = 0.5f * (y + x / y);
+    y = 0.5f * (y + x / y);
+    y = 0.5f * (y + x / y);
+    return y;
+}
+
+/* Fast sine: range-reduced 9th-order polynomial (< 3e-7 max error) */
+static inline float pocki_sinf(float x) {
+    float k = pocki_floorf(x * POCKI_INV_TWO_PI + 0.5f);
+    x -= k * POCKI_TWO_PI;
+    if (x > POCKI_HALF_PI) {
+        x = POCKI_PI - x;
+    } else if (x < -POCKI_HALF_PI) {
+        x = -POCKI_PI - x;
+    }
+    float x2 = x * x;
+    return x * (1.0f + x2 * (-0.16666667f + x2 * (0.0083333310f +
+                x2 * (-0.00019840874f + x2 * 0.0000027525562f))));
+}
+
+static inline float pocki_cosf(float x) {
+    return pocki_sinf(x + POCKI_HALF_PI);
+}
+
+/* Safe tangent for SVF cutoff ratios (x clamped below pi/2) */
+static inline float pocki_tanf(float x) {
+    x = pocki_clampf(x, -1.50f, 1.50f);
+    float c = pocki_cosf(x);
+    return pocki_sinf(x) / (pocki_fabsf(c) < 1e-6f ? 1e-6f : c);
+}
+
+/* Fast 2^x via IEEE-754 integer exponent + 5th-order polynomial (< 2e-6 rel error) */
+static inline float pocki_exp2f(float x) {
+    if (x < -126.0f) return 0.0f;
+    if (x > 127.0f)  x = 127.0f;
+    float kf = pocki_floorf(x);
+    int32_t k = (int32_t)kf;
+    float f = x - kf;
+    float p = 1.0f + f * (0.69314718f + f * (0.24022651f + f * (0.05550411f +
+              f * (0.00961813f + f * 0.00133336f))));
+    union { uint32_t u; float f; } scale;
+    scale.u = (uint32_t)(k + 127) << 23;
+    return p * scale.f;
+}
+
+static inline float pocki_expf(float x) {
+    return pocki_exp2f(x * POCKI_LOG2_E);
+}
+
+static inline float pocki_semis_to_hz(float semis, float base_hz) {
+    return base_hz * pocki_exp2f(semis * (1.0f / 12.0f));
+}
+
+/* Smooth Padé tanh approximation (matches Config.tanh_approx in Lua) */
+static inline float pocki_tanhf(float x) {
+    if (x > 3.0f)  return 1.0f;
+    if (x < -3.0f) return -1.0f;
+    float x2 = x * x;
+    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+}
+
+/* 2nd-order PolyBLEP residual for band-limited saw / square oscillators */
+static inline float pocki_polyblep(float t, float dt) {
+    if (t < dt) {
+        t /= dt;
+        return t + t - t * t - 1.0f;
+    } else if (t > 1.0f - dt) {
+        t = (t - 1.0f) / dt;
+        return t * t + t + t + 1.0f;
+    }
+    return 0.0f;
+}
+
+/* Deterministic xorshift32 PRNG */
+static inline uint32_t pocki_xorshift32(uint32_t *state) {
+    uint32_t x = *state;
+    if (x == 0u) x = 0x6d2b79f5u;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    return x;
+}
+
+static inline float pocki_noise(uint32_t *state) {
+    uint32_t u = pocki_xorshift32(state);
+    return ((float)(int32_t)u) * 4.656612873e-10f; /* [-1, 1) */
+}
+
+/* Cytomic / Simper trapezoidal Zero-Delay-Feedback State Variable Filter */
+typedef struct {
+    float ic1eq;
+    float ic2eq;
+    float g;
+    float k;
+    float a1;
+    float a2;
+    float a3;
+} PockiSVF;
+
+static inline void pocki_svf_reset(PockiSVF *f) {
+    f->ic1eq = 0.0f;
+    f->ic2eq = 0.0f;
+}
+
+static inline void pocki_svf_set(PockiSVF *f, float cutoff_hz, float q, float sr) {
+    float fc = pocki_clampf(cutoff_hz, 20.0f, sr * 0.45f);
+    float qv = pocki_clampf(q, 0.5f, 12.0f);
+    float g = pocki_tanf(POCKI_PI * fc / sr);
+    float k = 1.0f / qv;
+    float a1 = 1.0f / (1.0f + g * (g + k));
+    f->g = g;
+    f->k = k;
+    f->a1 = a1;
+    f->a2 = g * a1;
+    f->a3 = g * f->a2;
+}
+
+static inline void pocki_svf_init(PockiSVF *f, float cutoff_hz, float q, float sr) {
+    pocki_svf_reset(f);
+    pocki_svf_set(f, cutoff_hz, q, sr);
+}
+
+static inline void pocki_svf_step(PockiSVF *f, float v0,
+                                  float *out_lp, float *out_bp, float *out_hp) {
+    float v3 = v0 - f->ic2eq;
+    float v1 = f->a1 * f->ic1eq + f->a2 * v3;
+    float v2 = f->ic2eq + f->a2 * f->ic1eq + f->a3 * v3;
+    f->ic1eq = 2.0f * v1 - f->ic1eq;
+    f->ic2eq = 2.0f * v2 - f->ic2eq;
+    if (out_lp) *out_lp = v2;
+    if (out_bp) *out_bp = v1;
+    if (out_hp) *out_hp = v0 - f->k * v1 - v2;
+}
+
+#endif /* POCKIDSP_MATH_H */

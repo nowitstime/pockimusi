@@ -1,0 +1,409 @@
+/*
+ * native/tests/test_dsp.c — Native C Unit Tests for Pockimusi DSP Core (Phase N1)
+ *
+ * Verifies DSP math accuracy, zero-NaN stability, exact sample-offset event
+ * scheduling, voice stealing & per-track budget, register-preserving pitch
+ * glide, drum/choke/sidechain behavior, brickwall limiter ceiling, track FX +
+ * reset tail clearing, seqlock telemetry, and bit-exact determinism.
+ */
+
+#include "pockidsp.h"
+#include "../src/dsp_math.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define SR 44100.0f
+#define LIMITER_LOOKAHEAD 96
+
+static int g_pass = 0;
+static int g_fail = 0;
+
+#define CHECK(cond, msg) do { \
+    if (!(cond)) { \
+        fprintf(stderr, "  FAIL [%s:%d]: %s\n", __FILE__, __LINE__, (msg)); \
+        return 0; \
+    } \
+} while (0)
+
+static PockiEngine *alloc_engine(uint32_t seed) {
+    size_t sz = pocki_mem_size();
+    PockiEngine *eng = (PockiEngine *)calloc(1, sz);
+    if (!eng) return NULL;
+    if (!pocki_init(eng, SR, seed)) {
+        free(eng);
+        return NULL;
+    }
+    return eng;
+}
+
+static PockiNoteOpts default_opts(int8_t reg_oct) {
+    PockiNoteOpts o;
+    memset(&o, 0, sizeof(o));
+    o.attack_sec = 0.005f;
+    o.release_sec = 0.05f;
+    o.glide_from = 0.0f / 0.0f;
+    o.glide_rate = 18.0f;
+    o.bright = 0.8f;
+    o.move = 0.2f;
+    o.register_oct = reg_oct;
+    return o;
+}
+
+static int is_finite_buf(const float *buf, uint32_t frames) {
+    for (uint32_t i = 0; i < frames * 2u; i++) {
+        if (!isfinite(buf[i])) return 0;
+    }
+    return 1;
+}
+
+static float peak_buf(const float *buf, uint32_t frames) {
+    float p = 0.0f;
+    for (uint32_t i = 0; i < frames * 2u; i++) {
+        float a = fabsf(buf[i]);
+        if (a > p) p = a;
+    }
+    return p;
+}
+
+/* 1. Freestanding dsp_math.h accuracy vs libm */
+static int test_dsp_math_accuracy(void) {
+    for (int i = -100; i <= 100; i++) {
+        float x = (float)i * 0.13f;
+        CHECK(fabsf(pocki_sinf(x) - sinf(x)) < 1e-4f, "pocki_sinf accuracy");
+        CHECK(fabsf(pocki_cosf(x) - cosf(x)) < 1e-4f, "pocki_cosf accuracy");
+    }
+    for (int i = -48; i <= 48; i++) {
+        float semis = (float)i;
+        float got = pocki_semis_to_hz(semis, 261.625565f);
+        float ref = 261.625565f * exp2f(semis / 12.0f);
+        CHECK(fabsf(got - ref) / ref < 1e-4f, "pocki_semis_to_hz accuracy");
+    }
+    for (int i = 1; i <= 100; i++) {
+        float x = (float)i * 0.073f;
+        CHECK(fabsf(pocki_sqrtf(x) - sqrtf(x)) < 1e-5f, "pocki_sqrtf accuracy");
+    }
+    CHECK(pocki_sqrtf(0.0f) == 0.0f && pocki_sqrtf(-1.0f) == 0.0f, "pocki_sqrtf edge cases");
+    CHECK(fabsf(pocki_tanhf(0.0f)) < 1e-6f, "pocki_tanhf(0)");
+    CHECK(pocki_tanhf(10.0f) == 1.0f && pocki_tanhf(-10.0f) == -1.0f, "pocki_tanhf saturation");
+    return 1;
+}
+
+/* 2. Idle engine produces exact digital silence & advances sample_pos */
+static int test_idle_silence(void) {
+    PockiEngine *eng = alloc_engine(42u);
+    CHECK(eng != NULL, "alloc_engine");
+    float buf[512 * 2];
+    pocki_render(eng, buf, 512u);
+    CHECK(is_finite_buf(buf, 512u), "finite idle");
+    CHECK(peak_buf(buf, 512u) == 0.0f, "exact idle silence");
+
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.sample_pos == 512u, "sample_pos advanced");
+    CHECK(t.active_voices == 0u, "zero active voices");
+    CHECK(t.master_peak_l == 0.0f && t.master_peak_r == 0.0f, "zero peak meters");
+    free(eng);
+    return 1;
+}
+
+/* 3. Note-on -> sustain -> note-off -> full release back to silence */
+static int test_note_lifecycle(void) {
+    PockiEngine *eng = alloc_engine(101u);
+    CHECK(eng != NULL, "alloc_engine");
+    PockiNoteOpts opts = default_opts(4);
+    opts.attack_sec = 0.005f;
+    opts.release_sec = 0.04f;
+    CHECK(pocki_cmd_note_on(eng, 0u, 1u, 1u, 10u, 0.0f, 0.9f, &opts), "note_on push");
+
+    float buf[256 * 2];
+    float peak_on = 0.0f;
+    for (int b = 0; b < 10; b++) {
+        pocki_render(eng, buf, 256u);
+        CHECK(is_finite_buf(buf, 256u), "finite during sustain");
+        float p = peak_buf(buf, 256u);
+        if (p > peak_on) peak_on = p;
+    }
+    CHECK(peak_on > 0.05f, "audible sustain");
+
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 1u, "1 active voice during sustain");
+    CHECK(t.track_rms[0] > 0.01f, "track 1 rms active");
+
+    CHECK(pocki_cmd_note_off(eng, 0u, 1u, 0.0f), "note_off push");
+    for (int b = 0; b < 25; b++) {
+        pocki_render(eng, buf, 256u);
+        CHECK(is_finite_buf(buf, 256u), "finite during release");
+    }
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 0u, "voice released cleanly");
+    CHECK(peak_buf(buf, 256u) < 1e-4f, "silent after release");
+    free(eng);
+    return 1;
+}
+
+/* 4. Sample-accurate timestamp scheduling (exact sample offset) */
+static int test_sample_accurate_offset(void) {
+    PockiEngine *eng = alloc_engine(7u);
+    CHECK(eng != NULL, "alloc_engine");
+    PockiNoteOpts opts = default_opts(4);
+    opts.no_attack = 1u;
+    const uint64_t target_sample = 137u;
+    CHECK(pocki_cmd_note_on(eng, target_sample, 1u, 1u, 10u, 0.0f, 0.9f, &opts), "scheduled note_on");
+
+    float buf[512 * 2];
+    pocki_render(eng, buf, 512u);
+    CHECK(is_finite_buf(buf, 512u), "finite");
+
+    uint32_t expected = (uint32_t)target_sample + LIMITER_LOOKAHEAD;
+    for (uint32_t i = 0; i < expected; i++) {
+        CHECK(buf[i * 2u] == 0.0f && buf[i * 2u + 1u] == 0.0f, "silent before exact scheduled sample");
+    }
+    float first = fmaxf(fabsf(buf[expected * 2u]), fabsf(buf[expected * 2u + 1u]));
+    CHECK(first > 1e-4f, "signal starts at exact target_sample + limiter_lookahead");
+    free(eng);
+    return 1;
+}
+
+/* 5. Out-of-order timestamps + immediate (at_sample == 0) live preemption */
+static int test_out_of_order_and_immediate(void) {
+    PockiEngine *eng = alloc_engine(9u);
+    CHECK(eng != NULL, "alloc_engine");
+    PockiNoteOpts opts = default_opts(4);
+    opts.no_attack = 1u;
+
+    /* Push future note at sample 300, THEN earlier note at sample 100 */
+    CHECK(pocki_cmd_note_on(eng, 300u, 2u, 2u, 10u, 7.0f, 0.8f, &opts), "push future 300");
+    CHECK(pocki_cmd_note_on(eng, 100u, 1u, 1u, 10u, 0.0f, 0.8f, &opts), "push earlier 100");
+
+    float buf[200 * 2];
+    pocki_render(eng, buf, 200u);
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 1u, "only earlier sample-100 voice fired by frame 200");
+
+    /* Now fire an immediate (at_sample = 0) live note before sample 300 arrives */
+    CHECK(pocki_cmd_note_on(eng, 0u, 3u, 3u, 10u, 12.0f, 0.8f, &opts), "push immediate live note");
+    pocki_render(eng, buf, 50u); /* now at sample 250 */
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 2u, "immediate live note preempted pending sample-300 note");
+
+    pocki_render(eng, buf, 100u); /* now at sample 350 */
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 3u, "pending sample-300 note fired on schedule");
+    free(eng);
+    return 1;
+}
+
+/* 6. Per-track voice budget & voice stealing under polyphonic overload */
+static int test_voice_budget_and_stealing(void) {
+    PockiEngine *eng = alloc_engine(12u);
+    CHECK(eng != NULL, "alloc_engine");
+    PockiNoteOpts opts = default_opts(4);
+    opts.voice_budget = 3u;
+    for (uint32_t i = 1u; i <= 8u; i++) {
+        CHECK(pocki_cmd_note_on(eng, 0u, i, 1u, 14u, (float)i, 0.7f, &opts), "push budgeted note");
+    }
+    float buf[128 * 2];
+    pocki_render(eng, buf, 128u);
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 3u, "per-track voice budget capped at 3");
+
+    /* Overload all 32 voices on track 2 with unlimited budget */
+    opts.voice_budget = 0u;
+    for (uint32_t i = 100u; i < 145u; i++) {
+        CHECK(pocki_cmd_note_on(eng, 0u, i, 2u, 10u, (float)(i % 12u), 0.7f, &opts), "push overload");
+    }
+    pocki_render(eng, buf, 128u);
+    CHECK(is_finite_buf(buf, 128u), "finite under voice stealing");
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 32u, "voice pool capped cleanly at 32");
+    free(eng);
+    return 1;
+}
+
+/* 7. Pitch glide, instant jump & octave register preservation */
+static int test_pitch_glide_and_register(void) {
+    PockiEngine *eng = alloc_engine(21u);
+    CHECK(eng != NULL, "alloc_engine");
+    /* Use sine bass (patch 2, register C3 -> ~130.8 Hz for semis=0) */
+    PockiNoteOpts opts = default_opts(3);
+    opts.no_attack = 1u;
+    opts.bright = 1.0f;
+    CHECK(pocki_cmd_note_on(eng, 0u, 1u, 1u, 2u, 0.0f, 0.9f, &opts), "note_on C3");
+
+    /* Measure zero-crossings over 0.25s at C3 (~130.8 Hz -> ~65 crossings) */
+    const uint32_t N = 11025u;
+    float *buf = (float *)calloc(N * 2u, sizeof(float));
+    CHECK(buf != NULL, "alloc buf");
+    pocki_render(eng, buf, 256u); /* skip lookahead */
+    pocki_render(eng, buf, N);
+    int zc_low = 0;
+    for (uint32_t i = 1; i < N; i++) {
+        if ((buf[(i - 1u) * 2u] <= 0.0f) && (buf[i * 2u] > 0.0f)) zc_low++;
+    }
+    /* C3 = 130.81 Hz -> 32.7 rising crossings in 0.25s */
+    CHECK(zc_low >= 28 && zc_low <= 38, "C3 frequency matches register_oct=3");
+
+    /* Instant jump +12 semis -> C4 (~261.6 Hz -> ~65 rising crossings in 0.25s) */
+    CHECK(pocki_cmd_voice_pitch(eng, 0u, 1u, 12.0f, 0.0f, 1u), "instant pitch jump +12");
+    pocki_render(eng, buf, 256u);
+    pocki_render(eng, buf, N);
+    int zc_high = 0;
+    for (uint32_t i = 1; i < N; i++) {
+        if ((buf[(i - 1u) * 2u] <= 0.0f) && (buf[i * 2u] > 0.0f)) zc_high++;
+    }
+    CHECK(zc_high >= 58 && zc_high <= 72, "C4 frequency preserved register_oct=3 after pitch command");
+
+    free(buf);
+    free(eng);
+    return 1;
+}
+
+/* 8. Drum trigger, open-hat choke, choke_track & kick sidechain PUMP */
+static int test_drums_choke_and_pump(void) {
+    PockiEngine *eng = alloc_engine(33u);
+    CHECK(eng != NULL, "alloc_engine");
+    float buf[256 * 2];
+
+    /* Trigger open hat (idx 15) then choke it with closed hat (idx 13) */
+    CHECK(pocki_cmd_drum(eng, 0u, 1u, 15u, 0.0f, 0.9f, 1.0f, 1.0f), "open hat");
+    pocki_render(eng, buf, 256u);
+    CHECK(pocki_cmd_drum(eng, 0u, 1u, 13u, 0.0f, 0.9f, 1.0f, 1.0f), "closed hat choke");
+    for (int i = 0; i < 20; i++) pocki_render(eng, buf, 256u); /* ~116 ms */
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 0u, "open hat choked and finished quickly");
+
+    /* Configure HARD pump (level 4) on track 2, fire kick on track 1 */
+    CHECK(pocki_cmd_track_mix(eng, 2u, 0.8f, 0.0f, 0u, 4u), "set HARD pump track 2");
+    CHECK(pocki_cmd_drum(eng, 0u, 1u, 1u, 0.0f, 1.0f, 1.0f, 1.0f), "kick on track 1");
+    pocki_render(eng, buf, 128u);
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.pump_now[1] < 0.30f, "kick ducked track 2 pump gain");
+    CHECK(t.pump_now[0] > 0.99f, "kick did not duck its own track 1");
+
+    /* Choke track 1 immediately */
+    CHECK(pocki_cmd_choke_track(eng, 0u, 1u, 0.01f), "choke_track");
+    for (int i = 0; i < 6; i++) pocki_render(eng, buf, 256u);
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 0u, "choke_track killed kick cleanly");
+    free(eng);
+    return 1;
+}
+
+/* 9. Brickwall limiter ceiling under 32 simultaneous loud voices */
+static int test_limiter_ceiling(void) {
+    PockiEngine *eng = alloc_engine(55u);
+    CHECK(eng != NULL, "alloc_engine");
+    PockiNoteOpts opts = default_opts(4);
+    opts.no_attack = 1u;
+    opts.bright = 1.0f;
+    for (uint32_t i = 1u; i <= 32u; i++) {
+        CHECK(pocki_cmd_note_on(eng, 0u, i, (uint8_t)((i % 4u) + 1u), 13u,
+                                (float)(i % 12u), 1.0f, &opts), "loud voice");
+    }
+    CHECK(pocki_cmd_master(eng, 1.0f, 1.0f, 120.0f, 1u, 0.0f, 0u), "master full");
+
+    float buf[256 * 2];
+    float max_p = 0.0f;
+    for (int b = 0; b < 30; b++) {
+        pocki_render(eng, buf, 256u);
+        CHECK(is_finite_buf(buf, 256u), "finite under 32 loud voices");
+        float p = peak_buf(buf, 256u);
+        if (p > max_p) max_p = p;
+    }
+    CHECK(max_p > 0.5f && max_p <= 0.97f, "brickwall limiter held ceiling <= 0.97");
+    free(eng);
+    return 1;
+}
+
+/* 10. Track FX (echo + space) tails & pocki_reset clears all tails */
+static int test_fx_and_reset(void) {
+    PockiEngine *eng = alloc_engine(77u);
+    CHECK(eng != NULL, "alloc_engine");
+    CHECK(pocki_cmd_track_fx(eng, 1u, 0u, POCKI_FX_ECHO, 1u, 0.7f), "echo on");
+    CHECK(pocki_cmd_track_fx(eng, 1u, 1u, POCKI_FX_SPACE, 1u, 0.8f), "space on");
+    CHECK(pocki_cmd_drum(eng, 0u, 1u, 7u, 0.0f, 1.0f, 0.5f, 1.0f), "snare into echo+space");
+
+    float buf[512 * 2];
+    for (int b = 0; b < 25; b++) pocki_render(eng, buf, 512u); /* ~290 ms */
+    CHECK(peak_buf(buf, 512u) > 0.001f, "reverb/echo tail ringing");
+
+    pocki_reset(eng);
+    pocki_render(eng, buf, 512u);
+    pocki_render(eng, buf, 512u);
+    CHECK(peak_buf(buf, 512u) == 0.0f, "pocki_reset cleared all voices and delay/reverb tails");
+    free(eng);
+    return 1;
+}
+
+/* 11. Xrun counter & telemetry */
+static int test_telemetry_xruns(void) {
+    PockiEngine *eng = alloc_engine(88u);
+    CHECK(eng != NULL, "alloc_engine");
+    pocki_record_xrun(eng);
+    pocki_record_xrun(eng);
+    pocki_record_xrun(eng);
+    float buf[64 * 2];
+    pocki_render(eng, buf, 64u);
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.xruns == 3u, "xruns telemetry updated");
+    free(eng);
+    return 1;
+}
+
+/* 12. Bit-exact deterministic rendering across two engines with the same seed */
+static int test_determinism(void) {
+    PockiEngine *a = alloc_engine(12345u);
+    PockiEngine *b = alloc_engine(12345u);
+    CHECK(a != NULL && b != NULL, "alloc two engines");
+
+    pocki_bench_setup(a);
+    pocki_bench_setup(b);
+    pocki_cmd_drum(a, 100u, 1u, 7u, 0.0f, 0.9f, 1.0f, 0.8f);
+    pocki_cmd_drum(b, 100u, 1u, 7u, 0.0f, 0.9f, 1.0f, 0.8f);
+
+    float ba[256 * 2], bb[256 * 2];
+    for (int i = 0; i < 16; i++) {
+        pocki_render(a, ba, 256u);
+        pocki_render(b, bb, 256u);
+        CHECK(memcmp(ba, bb, sizeof(ba)) == 0, "bit-exact deterministic render");
+    }
+    free(a);
+    free(b);
+    return 1;
+}
+
+static void run_test(const char *name, int (*fn)(void)) {
+    if (fn()) {
+        printf("  PASS  %s\n", name);
+        g_pass++;
+    } else {
+        printf("  FAIL  %s\n", name);
+        g_fail++;
+    }
+}
+
+int main(void) {
+    printf("=== pockidsp C unit tests (arena = %zu bytes) ===\n", pocki_mem_size());
+    run_test("dsp_math_accuracy",           test_dsp_math_accuracy);
+    run_test("idle_silence",                test_idle_silence);
+    run_test("note_lifecycle",              test_note_lifecycle);
+    run_test("sample_accurate_offset",      test_sample_accurate_offset);
+    run_test("out_of_order_and_immediate",  test_out_of_order_and_immediate);
+    run_test("voice_budget_and_stealing",   test_voice_budget_and_stealing);
+    run_test("pitch_glide_and_register",    test_pitch_glide_and_register);
+    run_test("drums_choke_and_pump",        test_drums_choke_and_pump);
+    run_test("limiter_ceiling",             test_limiter_ceiling);
+    run_test("fx_and_reset",                test_fx_and_reset);
+    run_test("telemetry_xruns",             test_telemetry_xruns);
+    run_test("determinism",                 test_determinism);
+    printf("Result: %d passed, %d failed\n", g_pass, g_fail);
+    return g_fail ? 1 : 0;
+}

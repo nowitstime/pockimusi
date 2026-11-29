@@ -61,16 +61,22 @@ local Menu = {
         { id = "OPT", key = "RIM",      label = "DECK: SCALE",    hint = "ONE FRAME WITH THE CHORDS, A GRADUATED EDGE (TEST)" },
         { id = "OPT", key = "PLAYHEAD", label = "DECK: PLAYHEAD", hint = "THE BRIGHT BAR OR A THIN MERIDIAN WITH A SUN (TEST)" },
         { id = "OPT", key = "LIFE",     label = "DECK: LIFE",     hint = "NOTES FLARE, RING OR GLOW AS THEY PLAY (TEST)" },
+        { id = "AUDIO_BENCH",  label = "AUDIO BENCH",  hint = "V2 C99 DSP BENCHMARK & DIAGNOSTICS (TEST)" },
+        { id = "AUDIO_ENGINE", label = "AUDIO ENGINE", hint = "V1 LOVE OR V2 NATIVE ON NEXT BOOT (TEST)" },
+        { id = "AUDIO_SHIM",   label = "AUDIO SHIM",   hint = "V2 OUTPUT: QUEUEABLE (A) OR MINIAUDIO (B) (TEST)" },
     },
 
     open = false,
     closing = false,         -- closed; waiting for every button to be let go
     waitRelease = false,     -- just opened; waiting for every button to be let go
-    page = "ROOT",           -- ROOT, GOTO, COPY, CLEAR
+    page = "ROOT",           -- ROOT, GOTO, COPY, CLEAR, BENCH
     row = 1,                 -- cursor on the top list
     slotRow = 1,             -- cursor on the slot list
     confirm = nil,           -- the slot waiting for a second B
     slots = {},              -- slot -> Patterns.summary, read when a slot list opens
+    benchResult = nil,       -- last result from Synth:runAudioBench()
+    benchDiag = nil,         -- last snapshot from Synth:getAudioDiagnostics()
+    benchBlock = 256,        -- last benchmarked block size in frames
     message = nil,           -- a line under the list, and how long it stays
     messageTimer = 0.0,
 }
@@ -144,6 +150,25 @@ function Menu:changeFonts(dir)
     self:say(label)
 end
 
+function Menu:runBench(blockFrames)
+    local Synth = require("src.synth")
+    self.benchBlock  = blockFrames or 256
+    self.benchResult = Synth:runAudioBench(1.0, self.benchBlock)
+    self.benchDiag   = Synth:getAudioDiagnostics()
+    if self.benchResult and self.benchResult.ok then
+        self:say(string.format("BENCH %df: %.1f%% CPU - %s",
+            self.benchBlock, self.benchResult.cpuPct,
+            self.benchResult.pass and "PASS" or "FAIL"))
+    else
+        self:say("NATIVE LIB NOT FOUND IN libs/")
+    end
+end
+
+function Menu:openBench(blockFrames)
+    self.page, self.confirm = "BENCH", nil
+    self:runBench(blockFrames or 256)
+end
+
 -- ---------------------------------------------------------------------------
 -- Pages
 -- ---------------------------------------------------------------------------
@@ -166,11 +191,23 @@ local function updateRoot(menu)
         Song:setOn(not Song:isOn())
         menu:say(Song:isOn() and "SONG MODE ON - SELECT TAPS REACH S" or "SONG MODE OFF")
     end
+    if item.id == "AUDIO_ENGINE" and (Input.pressed.LEFT or Input.pressed.RIGHT) then
+        menu:say(require("src.ui.display"):cycleAudioEngine())
+    end
+    if item.id == "AUDIO_SHIM" and (Input.pressed.LEFT or Input.pressed.RIGHT) then
+        menu:say(require("src.ui.display"):cycleAudioShim())
+    end
 
     if Input.pressed.A then return menu:close() end
     if not Input.pressed.B then return end
     if item.id == "GOTO" or item.id == "COPY" or item.id == "CLEAR" then
         menu:openSlots(item.id)
+    elseif item.id == "AUDIO_BENCH" then
+        menu:openBench(256)
+    elseif item.id == "AUDIO_ENGINE" then
+        menu:say(require("src.ui.display"):cycleAudioEngine())
+    elseif item.id == "AUDIO_SHIM" then
+        menu:say(require("src.ui.display"):cycleAudioShim())
     elseif item.id == "FONTS" then
         menu:changeFonts(1)
     elseif item.id == "LOOK" then
@@ -260,6 +297,23 @@ local function updateSlots(menu)
     end
 end
 
+local function updateBench(menu)
+    if Input.pressed.A then
+        menu.page, menu.confirm = "ROOT", nil
+        return
+    end
+    if Input.pressed.B then
+        menu:runBench(256)
+    elseif Input.pressed.Y then
+        menu:runBench(128)
+    elseif Input.pressed.X then
+        local Synth = require("src.synth")
+        Synth:trigger("perc_wood", 5, 0.85, 0.6)
+        menu.benchDiag = Synth:getAudioDiagnostics()
+        menu:say("TAP TEST FIRED (" .. (Synth.backendName or "love"):upper() .. ")")
+    end
+end
+
 -- Every frame while the menu is active (Modes owns the frame)
 function Menu:update(dt)
     if self.messageTimer > 0 then
@@ -277,6 +331,8 @@ function Menu:update(dt)
     if Input.pressed.START then return self:close() end
     if self.page == "ROOT" then
         updateRoot(self)
+    elseif self.page == "BENCH" then
+        updateBench(self)
     else
         updateSlots(self)
     end
