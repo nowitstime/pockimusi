@@ -2,9 +2,15 @@ name: Release
 
 on:
   push:
+    branches: [main]      # every merge to main: the rolling "Latest build"
     tags:
-      - "v*"
+      - "v*"              # a version tag: a numbered release
   workflow_dispatch:
+
+# one build of main at a time; a newer merge replaces an older run in progress
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 
 permissions:
   contents: write
@@ -92,4 +98,24 @@ jobs:
             dist/Pockimusi-portmaster.zip
             dist/Pockimusi-win64.zip
             dist/Pockimusi-linux-x86_64.AppImage
+            dist/Pockimusi-macos.zip
+
+      # Every merge to main replaces the one rolling pre-release, tagged
+      # latest-build, so the newest build is always a download away.
+      # Numbered releases (v* tags) are left alone.
+      - name: Publish rolling "Latest build"
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest-build --cleanup-tag --yes || true
+          gh release create latest-build \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "Latest build (main, ${GITHUB_SHA::7})" \
+            --notes "Built automatically from main at ${GITHUB_SHA} on $(date -u '+%Y-%m-%d %H:%M UTC'). Replaced on every merge to main. For a numbered release, see the other releases." \
+            dist/Pockimusi.love \
+            dist/Pockimusi-portmaster.zip \
+            dist/Pockimusi-win64.zip \
+            dist/Pockimusi-linux-x86_64.AppImage \
             dist/Pockimusi-macos.zip
