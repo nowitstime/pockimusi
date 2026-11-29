@@ -198,6 +198,9 @@ function H.loadMain()
     -- No background sound generation in tests (the fake clock never moves
     -- within a frame, so it would all run on the first one), unless asked
     if not H.keepPregen then require("src.synth"):stopPregen() end
+    -- No boot screen in tests and screenshots (it's on by default; the boot
+    -- tests start it themselves)
+    require("src.ui.chrome").bootDone = true
     return {
         Looper      = require("src.looper"),
         Input       = require("src.input"),
