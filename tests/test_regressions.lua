@@ -92,6 +92,48 @@ return {
         H.play(6.0)                             -- the cancelled job never runs
     end },
 
+    { "START double-tap while paused goes to bar 1.1 and stays paused", function()
+        local M = H.loadMain()
+        local L = M.Looper
+        H.play(0.1)
+        L:setPlaying(true)
+        H.play(1.0)                             -- somewhere into the loop
+        H.tap("START")                          -- pause
+        H.falsy(L.playing, "paused")
+        H.play(1.0)
+        H.truthy(L.tick > 0, "the playhead is not at the top")
+        H.tap("START"); H.tap("START")
+        H.falsy(L.playing, "still paused after the double tap")
+        H.eq(L.tick, 0, "at bar 1.1")
+        H.eq(L.toastText, "PLAYHEAD AT BAR 1.1 - PAUSED", "toast")
+        H.play(0.5)
+        H.eq(L.tick, 0, "waits there")
+        H.tap("START")
+        H.truthy(L.playing, "one tap plays from the top")
+        H.play(1.0)
+        H.tap("START"); H.tap("START")       -- from playing: plays from the top, as before
+        H.truthy(L.playing, "playing after a double tap from playing")
+    end },
+
+    { "START double-tap while paused in song mode waits at the top of the song", function()
+        local M = H.loadMain()
+        local L, Song = M.Looper, require("src.song")
+        H.play(0.05)
+        Song.data = { steps = { { slot = M.Session.patternSlot or "A", start = 0, len = L:getLoopTicks(),
+                                  mutes = { false, false, false, false }, moves = {}, takes = {} } } }
+        Song:setOn(true)
+        H.truthy(Song:hasSong(), "a song")
+        L:setPlaying(false)
+        H.play(0.5)
+        H.tap("START"); H.tap("START")
+        H.falsy(L.playing, "still paused")
+        H.eq(Song.stepIdx, 1, "at the song's first step")
+        H.eq(L.toastText, "AT THE TOP OF THE SONG - PAUSED", "toast")
+        H.play(0.5)
+        H.tap("START")
+        H.truthy(L.playing, "one tap plays the song")
+    end },
+
     -- ------------------------------------------------------------------
     -- Loop length
     -- ------------------------------------------------------------------

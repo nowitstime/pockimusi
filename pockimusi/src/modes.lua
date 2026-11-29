@@ -583,26 +583,38 @@ local function updateStartTap()
         return
     end
     local now = love.timer.getTime()
-    -- Song mode with a song: a double tap plays it from the top (a single
+    local double = (now - Input.lastStartTapTime) < Modes.DOUBLE_TAP
+    -- A double tap goes back to the top and keeps the clock as it was before
+    -- the first tap: from playing it plays from the top, from paused it
+    -- waits there, paused (the first tap's brief start is undone)
+    local resume = Input.startTapWasPlaying
+    -- Song mode with a song: a double tap goes to the song's top (a single
     -- tap pauses and carries on, as always)
-    if (now - Input.lastStartTapTime) < Modes.DOUBLE_TAP and Song:isOn() and Song:hasSong() then
+    if double and Song:isOn() and Song:hasSong() then
         Song:playFromTop()
+        if not resume then
+            Looper:setPlaying(false)
+            Looper:showToast("AT THE TOP OF THE SONG - PAUSED")
+        end
         Input.lastStartTapTime = now
         return
     end
-    if (now - Input.lastStartTapTime) < Modes.DOUBLE_TAP then
+    if double then
         -- Back to bar 1.1 from silence: whatever is still ringing (a stuck
         -- note, echo and reverb tails) stops
         Instruments:releaseAll()
         Looper:silenceAll()
         Synth:panic()
         Looper:resetPlayhead()
-        Looper.playing = true
-        Looper:showToast("PLAYHEAD RESET TO BAR 1.1 - ALL SOUND CLEARED")
-    else
-        Looper:setPlaying(not Looper.playing)
-        Looper:showToast(Looper.playing and "CLOCK: PLAYING" or "CLOCK: PAUSED (2x TAP = RESET)")
+        Looper.playing = resume
+        Looper:showToast(resume and "PLAYHEAD RESET TO BAR 1.1 - ALL SOUND CLEARED"
+            or "PLAYHEAD AT BAR 1.1 - PAUSED")
+        Input.lastStartTapTime = now       -- (a third quick tap resets again)
+        return
     end
+    Input.startTapWasPlaying = Looper.playing
+    Looper:setPlaying(not Looper.playing)
+    Looper:showToast(Looper.playing and "CLOCK: PLAYING" or "CLOCK: PAUSED (2x TAP = RESET)")
     Input.lastStartTapTime = now
 end
 

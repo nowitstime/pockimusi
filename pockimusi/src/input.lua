@@ -16,6 +16,7 @@ local Input = {
     l2HoldTime = 0.0,
     recLatched = false,
     lastStartTapTime = -10.0,
+    startTapWasPlaying = true,  -- the clock before the last single START tap
     startHoldTime = 0.0,
     -- A modifier used in a combo or page this press: its release is not a tap.
     -- Cleared when the modifier is pressed again and at the end of its release frame.

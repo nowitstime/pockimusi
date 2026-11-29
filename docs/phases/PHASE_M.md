@@ -42,7 +42,7 @@ Each can change after playing it.
 - **Tempo and key at a switch:** jump at the boundary, no ramp. The Clock page edits the playing pattern's tempo and key.
 - **Cut:** switches on the next beat (not mid-beat), keeping the bar position where the new loop allows.
 - **Song recording start:** on an empty song, recording starts at the next loop boundary and the playing pattern is step 1. On an existing song it starts where the song is (overdub).
-- **`START` in song mode:** a tap pauses and carries on as always; a double tap plays the song from the top.
+- **`START` in song mode:** a tap pauses and carries on as always; a double tap goes to the top of the song: playing if it was playing, paused there if it was paused.
 - **At the end:** STOP (rows: STOP, LOOP, FADE OUT).
 - **One song per session**, saved as `song.txt` beside the pattern files.
 - **A song take after an instrument change:** it keeps the instrument it was played on.
