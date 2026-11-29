@@ -151,7 +151,10 @@ Device play (feel, frame rate, boot time, EFX cost, legibility) happens througho
 
 ## Phase I · Tape deck v2 & visual polish
 
-- [ ] Beads for hits, ribbons for held notes, bend lines, chord lane labels
+- [x] Hits, held notes, bends, chord lane labels: stars on button rows, star-headed ribbons, bends as a stepping line, life as notes play (defaults since 2026-11-29; SPEC §11.4)
+- [ ] Deck: divider header pass; frame (richer cut corners, or rounded with an ornament); row spacing per instrument; FOCUS lane as a desktop setting
+- [ ] Prune the test switches; keep a few under a look / appearance heading
+- [ ] Boot screen on the RG35XX (fails there now; logs how it ran), then decide whether it's on by default
 - [ ] Readable at 4 bars (about 7 px per step)
 - [ ] Hints only for the held modifier
 - [ ] 💤 Learn-mode toggle: parked, no free button for it
@@ -219,7 +222,7 @@ The whole app is in testing, so **every** instrument gets a pass, one at a time:
 ## Immediate plan
 
 1. **Cleanup** ✅: docs brought up to date with what is built and played; the rename to Pockimusi finished (window title, launcher, `.love`, folders, save folder with a one-time copy of old saves).
-2. **Visual work** (the user's): settings-page styles (PLATE and its options), typography, ornament and animation. The test looks stay in the menu until then.
+2. **Visual work** (the user's): settings-page styles (PLATE and its options), typography, ornament and animation, the tape deck. The picks so far are the defaults (2026-11-29, feedback/pages.md session 4); the test looks stay in the menu until the rest is chosen.
 3. **Instrument passes**, one at a time (above), starting with the revamps: Pad, Chord Harp.
 4. **Song mode pass** (the user's own): Phase M works but is rough.
 5. Candidates after that: MIDI export (play on the device, finish the grid in a DAW), `.wav` export.

@@ -132,6 +132,8 @@ end
 
 function Chrome:drawScreen()
     if self.motionUpdate then self:motionUpdate() end
+    -- while the boot screen hides everything, draw only it (TEST: BOOT SCREEN)
+    if self.bootCovering and self:bootCovering() then return self:drawBoot() end
     self:drawTopBar()
     -- a page that just opened rises and fades in (TEST: MOTION)
     local rise, dark = 0, 0

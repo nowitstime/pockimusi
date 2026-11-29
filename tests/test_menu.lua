@@ -405,6 +405,27 @@ return {
         H.eq(Cf2.MODE_COLORS.TRACK, Cf2.COLORS.PINK, "classic again")
     end },
 
+    { "boot screen: hides the app while it's up, goes lite on slow frames, then hands over", function()
+        H.loadMain(); H.play(0.1)
+        local C2 = require("src.ui.chrome")
+        local deckDraws = 0
+        local orig = C2.drawTapeDeck
+        C2.drawTapeDeck = function(self) deckDraws = deckDraws + 1 return orig(self) end
+        C2:setMockOpt("BOOT", "ON"); C2.bootPreview = true; C2:startBoot()
+        C2:showBootFrame()                              -- no present() here: does nothing
+        local slow = C2.BOOT_SLOW_FRAME
+        C2.BOOT_SLOW_FRAME = 0                          -- every frame counts as slow
+        H.play(1.0)
+        H.eq(deckDraws, 0, "the app isn't drawn under the boot screen")
+        H.truthy(C2.bootStats and C2.bootStats.lite, "slow frames: lite")
+        H.play(5.8)
+        H.truthy(C2.bootDone, "done")
+        H.truthy(deckDraws > 0, "the app draws again")
+        C2.BOOT_SLOW_FRAME = slow
+        C2.drawTapeDeck = orig
+        C2:setMockOpt("BOOT", "OFF")
+    end },
+
     { "tape deck tests draw in every combination, recording and on a page", function()
         H.loadMain(); H.play(0.1)
         local C2 = require("src.ui.chrome")

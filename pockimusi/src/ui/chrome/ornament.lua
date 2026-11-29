@@ -10,7 +10,8 @@
 --             loop passes them
 --   MOTION    OFF / ON: a short rise-and-fade when a page opens, a ripple on
 --             each press, corner stars that pulse on the beat, a rare twinkle
---   BOOT      OFF / ON: a constellation boot screen (B on its row previews it)
+--   BOOT      OFF / ON: the boot screen (B on its row previews it); lite on slow
+--             frames, and how it ran goes to the log
 --
 -- Ornament keeps to the edges, in hairlines, in one tone (silver on settings
 -- pages, a dark shade of the instrument's colour on play pages), and repeats
@@ -22,6 +23,7 @@ local Config  = require("src.config")
 local Input   = require("src.input")
 local Looper  = require("src.looper")
 local Modes   = require("src.modes")
+local Display = require("src.ui.display")
 
 local math_floor = math.floor
 local math_sin   = math.sin
@@ -388,26 +390,88 @@ end
 function Chrome:startBoot()
     self.bootStart = love.timer.getTime()
     self.bootDone = false
+    self.bootStats = nil
+end
+
+-- The boot screen is (or is about to be) up
+function Chrome:bootActive()
+    if self.bootDone then return false end
+    return (self.mockOpt and self.mockOpt.BOOT == "ON") or self.bootPreview or false
+end
+
+-- Up and hiding everything: the app under it needn't be drawn
+function Chrome:bootCovering()
+    if not self:bootActive() then return false end
+    if not self.bootStart then return true end
+    return love.timer.getTime() - self.bootStart < self.BOOT_TIME - 0.5
+end
+
+-- Before the sounds are generated (love.load): show the boot screen's
+-- opening frame at once, so the screen isn't black while the app loads.
+-- The animation itself starts with the first real frame.
+function Chrome:showBootFrame()
+    if not self:bootActive() or not love.graphics.present then return end
+    Display:draw(function() self:drawBoot() end)
+    love.graphics.present()
+    self.bootStart, self.bootStats = nil, nil
+end
+
+-- How the boot screen ran, to the log (log.txt on the device)
+local function bootReport(self, e, how)
+    local st = self.bootStats
+    if not st then return end
+    local fps = (st.frames > 1 and st.time > 0) and ((st.frames - 1) / st.time) or 0
+    print(string.format("[Pockimusi] boot screen: %s at %.1fs, %d frames, %.0f fps%s",
+        how, e, st.frames, fps, st.lite and " (lite: fewer stars, no streaks)" or ""))
+end
+
+-- Frames slower than this (seconds) for the first moments: draw it lighter
+Chrome.BOOT_SLOW_FRAME = 1 / 28
+-- The particles drawn with points, without making garbage every frame
+local function pointList(pool, list, n, x, y, r, g, b, a)
+    local t = pool[n]
+    if not t then t = {}; pool[n] = t end
+    t[1], t[2], t[3], t[4], t[5], t[6] = x, y, r, g, b, a
+    list[n] = t
+end
+local function trimList(list, n)
+    for i = #list, n + 1, -1 do list[i] = nil end
 end
 
 function Chrome:drawBoot()
     if self.bootDone then return end
-    if not (self.mockOpt and self.mockOpt.BOOT == "ON") and not self.bootPreview then
+    if not self:bootActive() then
         self.bootDone = true
         return
     end
     local now = love.timer.getTime()
     if not self.bootStart then self.bootStart = now end
     local e = now - self.bootStart
+    -- frame timing: after the first few frames, go lite if they are slow
+    local st = self.bootStats
+    if not st then
+        st = { frames = 0, time = 0, last = now, lite = false }
+        self.bootStats = st
+    end
+    st.frames = st.frames + 1
+    if st.frames > 1 then st.time = st.time + (now - st.last) end
+    st.last = now
+    if not st.lite and st.frames == 8 and st.time / 7 > self.BOOT_SLOW_FRAME then
+        st.lite = true
+        print(string.format("[Pockimusi] boot screen: slow frames (%.0f ms), drawing it lite", st.time / 7 * 1000))
+    end
+    local skipped
     if e > 0.3 then
         for _, b in ipairs(Input.BUTTON_LIST or {}) do
-            if Input.pressed[b] then e = self.BOOT_TIME end
+            if Input.pressed[b] then e = self.BOOT_TIME; skipped = b end
         end
     end
     if e >= self.BOOT_TIME then
+        bootReport(self, now - self.bootStart, skipped and ("skipped with " .. skipped) or "done")
         self.bootDone, self.bootPreview = true, false
         return
     end
+    local lite = st.lite
     local C = Config.COLORS
     local lg = love.graphics
     local B = bootData()
@@ -438,11 +502,15 @@ function Chrome:drawBoot()
 
     -- the particles: crisp square points, brighter when nearer; while the
     -- camera rushes, a streak to where each was a moment ago
-    local warp = clamp((speed - 6) / 30, 0, 1)
-    local pts = {}
+    local warp = lite and 0 or clamp((speed - 6) / 30, 0, 1)
+    self.bootPool = self.bootPool or { pool = {}, pts = {}, faint = {}, bright = {}, poolF = {}, poolB = {} }
+    local P = self.bootPool
+    local pts, np = P.pts, 0
     local near = 0.25
     lg.setLineWidth(1)
-    for _, p in ipairs(B.cloud) do
+    local stride = lite and 3 or 1
+    for ci = 1, #B.cloud, stride do
+        local p = B.cloud[ci]
         local wx, wy, wz = p[1], p[2], p[3]
         if not p.loose then
             wx, wz = wx * cy - wz * sy, wx * sy + wz * cy
@@ -465,14 +533,16 @@ function Chrome:drawBoot()
                             lg.line(x, y, x2, y2)
                         end
                     end
-                    pts[#pts + 1] = { x, y, 0.7, 0.9, 1.0, a }
+                    np = np + 1
+                    pointList(P.pool, pts, np, x, y, 0.7, 0.9, 1.0, lite and math_min(1, a * 1.4) or a)
                 end
             end
         end
     end
+    trimList(pts, np)
     lg.setColor(1, 1, 1, 1)          -- per-point colours are multiplied by this
     lg.setPointSize(2)
-    if #pts > 0 then lg.points(pts) end
+    if np > 0 then lg.points(pts) end
     lg.setPointSize(1)
 
     -- the starfield's plane: the name's stars and the ones round them, all
@@ -493,24 +563,28 @@ function Chrome:drawBoot()
     -- a shimmer runs along the name from left to right, once
     local waveX = -100 + (e - L2 - 0.35) * 520
     if arrive > 0 then
-        local faint, bright = {}, {}
-        for _, st in ipairs(B.near) do
-            local x, y = place(st.x, st.y)
-            local tw = st.tw and (0.55 + 0.45 * math_sin(now * 3.1 + st.x * 0.7)) or (0.88 + 0.12 * math_sin(now * 2 + st.x))
-            local a = st.mag * tw * arrive * fieldDim * out
-            if st.bright then bright[#bright + 1] = { x, y, 0.94, 0.96, 1.0, a }
-            else faint[#faint + 1] = { x, y, 0.86, 0.9, 1.0, a } end
-        end
-        for _, st in ipairs(B.stars) do
-            if lineT <= 0 or drawn < st.lit then
-                local x, y = place(st.x, st.y)
-                local list = (st.pre > 0.8) and bright or faint
-                list[#list + 1] = { x, y, 0.94, 0.96, 1.0, st.pre * arrive * fieldDim * out }
+        local faint, bright, nf, nb = P.faint, P.bright, 0, 0
+        for _, sn in ipairs(B.near) do
+            local x, y = place(sn.x, sn.y)
+            if x > -4 and x < 644 and y > -4 and y < 484 then
+                local tw = sn.tw and (0.55 + 0.45 * math_sin(now * 3.1 + sn.x * 0.7)) or (0.88 + 0.12 * math_sin(now * 2 + sn.x))
+                local a = sn.mag * tw * arrive * fieldDim * out
+                if sn.bright then nb = nb + 1; pointList(P.poolB, bright, nb, x, y, 0.94, 0.96, 1.0, a)
+                else nf = nf + 1; pointList(P.poolF, faint, nf, x, y, 0.86, 0.9, 1.0, a) end
             end
         end
+        for _, sn in ipairs(B.stars) do
+            if lineT <= 0 or drawn < sn.lit then
+                local x, y = place(sn.x, sn.y)
+                local a = sn.pre * arrive * fieldDim * out
+                if sn.pre > 0.8 then nb = nb + 1; pointList(P.poolB, bright, nb, x, y, 0.94, 0.96, 1.0, a)
+                else nf = nf + 1; pointList(P.poolF, faint, nf, x, y, 0.94, 0.96, 1.0, a) end
+            end
+        end
+        trimList(faint, nf); trimList(bright, nb)
         lg.setColor(1, 1, 1, 1)
         lg.setPointSize(1.6)
-        if #faint > 0 then lg.points(faint) end
+        if nf > 0 then lg.points(faint) end
         lg.setPointSize(1)
         -- bright stars as small round dots with a faint halo
         for _, b in ipairs(bright) do
