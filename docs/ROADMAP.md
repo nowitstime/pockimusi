@@ -154,7 +154,8 @@ Device play (feel, frame rate, boot time, EFX cost, legibility) happens througho
 - [x] Hits, held notes, bends, chord lane labels: stars on button rows, star-headed ribbons, bends as a stepping line, life as notes play (defaults since 2026-11-29; SPEC §11.4)
 - [ ] Deck: divider header pass; frame (richer cut corners, or rounded with an ornament); row spacing per instrument; FOCUS lane as a desktop setting
 - [ ] Prune the test switches; keep a few under a look / appearance heading
-- [ ] Boot screen on the RG35XX (fails there now; logs how it ran), then decide whether it's on by default
+- [x] Boot screen on the RG35XX: works since the boot changes of 2026-11-29 (first frame shown while the sounds are made, lighter drawing); on by default
+- [ ] Boot time: the sounds are still made before the first frame (about 750,000 samples); moving that to the background would shorten it
 - [ ] Readable at 4 bars (about 7 px per step)
 - [ ] Hints only for the held modifier
 - [ ] 💤 Learn-mode toggle: parked, no free button for it

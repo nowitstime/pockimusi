@@ -75,5 +75,6 @@ Hidden unless `Config.LAB` is on. Shows the fingering the app sees.
 - [ ] Row spacing per instrument
 - [ ] ORNAMENT FULL: rework the corner embellishments
 - [ ] MOTION: rework and expand
-- [ ] Boot screen on the RG35XX: read the boot lines in `log.txt`, then fix
+- [x] Boot screen on the RG35XX: works (2026-11-29); on by default
+- [ ] Boot time: build the sounds in the background behind the boot screen?
 - [ ] Choose which test switches to drop, and which (if any) stay under a look / appearance heading

@@ -59,10 +59,9 @@ Chrome.MOCK_OPTS = {
 }
 Chrome.MOCK_OPT_ORDER = { "DPAD", "LABELS", "EMBLEM", "ORNAMENT", "TICKS", "MOTION", "BOOT",
                           "LANES", "ROWS", "INK", "BEND", "HEADER", "FRAME", "RIM", "PLAYHEAD", "LIFE" }
--- The defaults: the picks so far (2026-11-29). BOOT stays off until the boot
--- screen is confirmed working on the RG35XX.
+-- The defaults: the picks so far (2026-11-29)
 Chrome.mockOpt = { DPAD = "STAR", LABELS = "REVEAL", EMBLEM = "CLEAN",
-                   ORNAMENT = "FULL", TICKS = "OFF", MOTION = "ON", BOOT = "OFF",
+                   ORNAMENT = "FULL", TICKS = "OFF", MOTION = "ON", BOOT = "ON",
                    LANES = "EVEN", ROWS = "BUTTON", INK = "STAR-RIBBON", HEADER = "DIVIDER",
                    RIM = "OFF", PLAYHEAD = "BAR", LIFE = "ON",
                    BEND = "LINE", FRAME = "CHAMFER" }
