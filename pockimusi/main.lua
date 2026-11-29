@@ -85,6 +85,22 @@ function love.keypressed(key)
         Looper:showToast(Chrome:cycleFonts())
     elseif key == "f11" then
         Looper:showToast(Display:toggleFullscreen())
+    else
+        -- 1 / 2 / 3: step the last three display settings changed
+        -- (Ctrl or Alt: back; Shift is L2 on the keyboard)
+        local n = tonumber(key:match("^kp(%d)$") or key:match("^(%d)$"))
+        if n and n >= 1 and n <= Chrome.RECENT_MAX then
+            local kb = love.keyboard
+            local back = false
+            for _, k in ipairs({ "lctrl", "rctrl", "lalt", "ralt" }) do
+                if kb and kb.isDown and kb.isDown(k) then back = true end
+            end
+            local label = Chrome:cycleRecent(n, back and -1 or 1)
+            if label then
+                local Menu = require("src.menu")
+                if Menu.open then Menu:say(label) else Looper:showToast(label) end
+            end
+        end
     end
     local t = TEST_KEYS[key]
     if t and not testVoices[key] then

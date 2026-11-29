@@ -363,4 +363,33 @@ return {
         local Cf2 = require("src.config")
         H.eq(Cf2.MODE_COLORS.TRACK, Cf2.COLORS.PINK, "classic again")
     end },
+
+    { "tape deck tests draw in every combination, recording and on a page", function()
+        H.loadMain(); H.play(0.1)
+        local C2 = require("src.ui.chrome")
+        local L = require("src.looper")
+        for t = 1, 4 do
+            L.tracks[t].events = {
+                { tick = 0, len = 0, action = "B", vel = 0.95, degree = 1, octave = 0 },
+                { tick = 480, len = 0, action = "X", vel = 0.5, chance = 0.5, degree = 1, octave = 0 },
+                { tick = 960, len = 3000, action = "A", vel = 0.8, degree = 1, octave = 0,
+                  bend = { { dt = 100, semis = 2 }, { dt = 200, semis = 0 } } },
+            }
+        end
+        L.tracks[2].muted = true
+        local keys = { "LANES", "ROWS", "INK", "BEND", "HEADER", "FRAME", "RIM", "PLAYHEAD", "LIFE" }
+        for n = 0, 199 do
+            for i, k in ipairs(keys) do
+                local list = C2.MOCK_OPTS[k]
+                C2:setMockOpt(k, list[((n * (i + 2) + i) % #list) + 1])
+            end
+            L.activeTrack = (n % 5) + 1
+            love.draw()
+        end
+        H.truthy(C2:deckMockOn(), "a test deck is on")
+        H.tap("L2"); H.hold("B"); H.play(0.3); love.draw(); H.release("B"); H.tap("L2")
+        H.hold("SELECT"); H.play(0.3); love.draw(); H.release("SELECT"); H.play(0.1)
+        for _, k in ipairs(keys) do C2:setMockOpt(k, C2.MOCK_OPTS[k][1]) end
+        H.falsy(C2:deckMockOn(), "all off: the original deck")
+    end },
 }

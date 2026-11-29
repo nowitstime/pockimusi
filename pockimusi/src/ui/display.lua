@@ -16,8 +16,9 @@
 -- and then stretched by the system.
 --
 -- Keys (desktop / laptop): F9 switches the look, F11 toggles fullscreen,
--- F8 the font set (src/ui/fonts.lua). All are remembered in display.txt
--- next to the session saves.
+-- F8 the font set (src/ui/fonts.lua). 1 / 2 / 3 step the last three display
+-- settings changed (Ctrl or Alt steps back; Chrome:cycleRecent). All are
+-- remembered in display.txt next to the session saves.
 -- ============================================================================
 
 local Config = require("src.config")
@@ -65,6 +66,12 @@ function Display:load()
     for key, value in text:gmatch("(%l+)=([%u%-]+)\n") do
         self.mockOpts[key:upper()] = value
     end
+    self.recent = nil
+    local rec = text:match("recent=([%u,%-]+)\n")
+    if rec then
+        self.recent = {}
+        for k in rec:gmatch("[%u%-]+") do self.recent[#self.recent + 1] = k end
+    end
 end
 
 function Display:save()
@@ -78,6 +85,7 @@ function Display:save()
     for _, key in ipairs(ch and ch.MOCK_OPT_ORDER or {}) do
         if opt[key] then text = text .. key:lower() .. "=" .. opt[key] .. "\n" end
     end
+    if ch and ch.recent then text = text .. "recent=" .. table.concat(ch.recent, ",") .. "\n" end
     pcall(fs.write, self.FILE, text)
 end
 
@@ -89,6 +97,7 @@ function Display:init(chrome)
         for key, v in pairs(self.mockOpts) do chrome:setMockOpt(key, v) end
     end
     if chrome and chrome.setLook and self.look then chrome:setLook(self.look) end
+    if chrome and chrome.setRecent and self.recent then chrome:setRecent(self.recent) end
     if self.fullscreen then self:applyFullscreen() end
 end
 

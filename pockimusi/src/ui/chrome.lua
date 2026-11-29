@@ -57,6 +57,7 @@ end
 function Chrome:cycleFonts(dir)
     Fonts:cycle(dir)
     self:makeFonts(self.fontDpi or 1)
+    if self.noteRecent then self:noteRecent("FONTS") end
     Display:save()
     return "FONTS: " .. Fonts.set
 end
@@ -115,6 +116,7 @@ for _, part in ipairs({
     "transport",
     "footer",
     "tapedeck",
+    "deckmock",
     "bass",
     "panels",
     "strum",
