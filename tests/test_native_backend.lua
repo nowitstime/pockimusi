@@ -276,6 +276,15 @@ return {
             end
             local onset = math.max(math.abs(buf[expectedOnset * 2]), math.abs(buf[expectedOnset * 2 + 1]))
             H.truthy(onset > 1e-4, "audio impulse landed at exact scheduled sample + lookahead")
+
+            -- Also exercise Looper:update under Synth:hasHardwareClock() == true (real audio-thread path)
+            local prevShim = BN._shimActive
+            BN._shimActive = "queueable"
+            L.lastAudioSample = BN:getSamplePos()
+            BN:render(nil, 735) -- advance hardware audio clock by 1/60s
+            L:update(1 / 60, function() end)
+            H.truthy(L.frameBaseSample > BN:getSamplePos(), "hardware clock lookahead placed frameBaseSample in future")
+            BN._shimActive = prevShim
         end)
 
         BN:shutdown()
