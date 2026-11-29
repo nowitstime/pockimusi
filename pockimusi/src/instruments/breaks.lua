@@ -167,28 +167,53 @@ function Breaks:fire(state, track, role, vel)
     state.flash[role] = 1.0
 end
 
+local function fireAtOffset(self, state, track, role, vel, dtClockTicks, baseSample)
+    if baseSample and baseSample > 0 then
+        local atSample = Looper:sampleAtOffsetTicks(dtClockTicks, baseSample)
+        Synth:withTimestamp(atSample, function()
+            self:fire(state, track, role, vel)
+        end)
+    else
+        self:fire(state, track, role, vel)
+    end
+end
+
 -- Hits at break positions [p, p + len), wrapping round the break
-local function fireForward(self, state, track, hits, total, p, len)
+local function fireForward(self, state, track, hits, total, p, len, baseClock, invSpeed, baseSample)
     if len <= 0 then return end
     p = p % total
     local stop = p + len
     for i = 1, #hits do
         local t = hits[i].tick
-        if (t >= p and t < stop) or (t + total >= p and t + total < stop) then
-            self:fire(state, track, hits[i].role, hits[i].vel)
+        local hitOff = nil
+        if t >= p and t < stop then
+            hitOff = t - p
+        elseif t + total >= p and t + total < stop then
+            hitOff = (t + total) - p
+        end
+        if hitOff then
+            fireAtOffset(self, state, track, hits[i].role, hits[i].vel,
+                (baseClock or 0) + hitOff * (invSpeed or 1), baseSample)
         end
     end
 end
 
 -- Hits at break positions (p - len, p], running backwards
-local function fireBackward(self, state, track, hits, total, p, len)
+local function fireBackward(self, state, track, hits, total, p, len, baseClock, invSpeed, baseSample)
     if len <= 0 then return end
     p = p % total
     local lo = p - len
     for i = #hits, 1, -1 do
         local t = hits[i].tick
-        if (t > lo and t <= p) or (t - total > lo and t - total <= p) then
-            self:fire(state, track, hits[i].role, hits[i].vel)
+        local hitOff = nil
+        if t > lo and t <= p then
+            hitOff = p - t
+        elseif t - total > lo and t - total <= p then
+            hitOff = p - (t - total)
+        end
+        if hitOff then
+            fireAtOffset(self, state, track, hits[i].role, hits[i].vel,
+                (baseClock or 0) + hitOff * (invSpeed or 1), baseSample)
         end
     end
 end
@@ -201,7 +226,7 @@ function Breaks:rollRate(ticksToBar)
     return 60
 end
 
-local function fireRoll(self, state, track, entry, s0, s1)
+local function fireRoll(self, state, track, entry, s0, s1, baseSample)
     local bar = Library.BAR_TICKS
     local barEnd = entry.barEnd
     local t = math.ceil(s0 / 60) * 60
@@ -209,7 +234,8 @@ local function fireRoll(self, state, track, entry, s0, s1)
         local r = barEnd - t
         local rate = self:rollRate(r)
         if t % rate == 0 then
-            self:fire(state, track, self.ROLL_SOUND_ROLE, 0.45 + 0.5 * clamp(1.0 - r / bar, 0.0, 1.0))
+            fireAtOffset(self, state, track, self.ROLL_SOUND_ROLE,
+                0.45 + 0.5 * clamp(1.0 - r / bar, 0.0, 1.0), t - s0, baseSample)
         end
         t = t + 60
     end
@@ -220,17 +246,22 @@ function Breaks:advance(entry, state, track, d)
     local hits, total = self:hitList(state, track)
     local ev = entry.ev
     local mode = ev.mode or "play"
+    local baseSample = (Synth._eventSample and Synth._eventSample > 0)
+        and Synth._eventSample
+        or (Looper.playing and Looper.frameBaseSample or 0)
     if mode == "roll" then
         local s0 = entry.song + entry.u
         entry.u = entry.u + d
-        fireRoll(self, state, track, entry, s0, entry.song + entry.u)
+        fireRoll(self, state, track, entry, s0, entry.song + entry.u, baseSample)
         return
     end
-    local du = d * (ev.speed or 1)
+    local speed = ev.speed or 1
+    local invSpeed = (speed > 0) and (1.0 / speed) or 1.0
+    local du = d * speed
     local u0, u1 = entry.u, entry.u + du
     entry.u = u1
     if mode == "reverse" then
-        fireBackward(self, state, track, hits, total, entry.start - u0, du)
+        fireBackward(self, state, track, hits, total, entry.start - u0, du, 0, invSpeed, baseSample)
         entry.pos = (entry.start - u1) % total
     elseif mode == "stutter" then
         local c = math_max(1, ev.chunk or 120)
@@ -238,12 +269,13 @@ function Breaks:advance(entry, state, track, d)
         while x < u1 do
             local k = math_floor(x / c)
             local segEnd = math_min(u1, (k + 1) * c)
-            fireForward(self, state, track, hits, total, entry.start + (x - k * c), segEnd - x)
+            fireForward(self, state, track, hits, total, entry.start + (x - k * c), segEnd - x,
+                (x - u0) * invSpeed, invSpeed, baseSample)
             x = segEnd
         end
         entry.pos = (entry.start + (u1 % c)) % total
     else
-        fireForward(self, state, track, hits, total, entry.start + u0, du)
+        fireForward(self, state, track, hits, total, entry.start + u0, du, 0, invSpeed, baseSample)
         entry.pos = (entry.start + u1) % total
     end
 end

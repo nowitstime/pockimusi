@@ -11,260 +11,7 @@
  *   - Built with -ffp-contract=off (never -ffast-math) for deterministic math.
  */
 
-#include "pockidsp.h"
-#include "dsp_math.h"
-
-#include <stdatomic.h>
-
-/* --------------------------------------------------------------------------
- * Compile-time profiles (shrinkable for SRAM-constrained MCUs in §10)
- * -------------------------------------------------------------------------- */
-#ifndef POCKI_MAX_VOICES
-  #define POCKI_MAX_VOICES 32
-#endif
-#ifndef POCKI_NUM_TRACKS
-  #define POCKI_NUM_TRACKS 4
-#endif
-#ifndef POCKI_CMD_QUEUE_SIZE
-  #define POCKI_CMD_QUEUE_SIZE 512 /* power of 2 */
-#endif
-#ifndef POCKI_PENDING_MAX
-  #define POCKI_PENDING_MAX 256
-#endif
-#ifndef POCKI_ECHO_MAX_SAMPLES
-  #define POCKI_ECHO_MAX_SAMPLES 44100 /* ~1.0s stereo delay per track */
-#endif
-#ifndef POCKI_LIMITER_LOOKAHEAD
-  #define POCKI_LIMITER_LOOKAHEAD 96 /* ~2.18 ms @ 44.1 kHz */
-#endif
-
-#define POCKI_CMD_MASK (POCKI_CMD_QUEUE_SIZE - 1u)
-#define POCKI_NUM_BUSES (POCKI_NUM_TRACKS + 1) /* 0..3 = tracks 1..4, 4 = aux/click */
-
-/* Freeverb-style stereo reverb comb/allpass delay lengths @ 44.1 kHz */
-#define REV_C0 1116
-#define REV_C1 1188
-#define REV_C2 1277
-#define REV_C3 1356
-#define REV_A0 556
-#define REV_A1 441
-#define REV_SPREAD 23
-
-/* --------------------------------------------------------------------------
- * Lock-free SPSC Command Packet
- * -------------------------------------------------------------------------- */
-enum {
-    CMD_NONE = 0,
-    CMD_RESET,
-    CMD_NOTE_ON,
-    CMD_NOTE_OFF,
-    CMD_VOICE_RESUME,
-    CMD_VOICE_PITCH,
-    CMD_VOICE_TONE,
-    CMD_VOICE_WOBBLE,
-    CMD_DRUM,
-    CMD_CHOKE_TRACK,
-    CMD_TRACK_MIX,
-    CMD_TRACK_FX,
-    CMD_MASTER
-};
-
-typedef struct {
-    uint64_t at_sample;
-    uint32_t voice_id;
-    uint16_t idx;          /* patch_idx or drum_idx */
-    uint8_t  type;
-    uint8_t  track;        /* 1..4, 0/5 = aux */
-    uint8_t  u8_a;         /* slot / instant / shape / muted / fx_id / playing */
-    uint8_t  u8_b;         /* fx_id / on / pump_level / open / vibrato / live_fx_mask */
-    uint8_t  u8_c;         /* no_attack / voice_budget */
-    int8_t   i8_a;         /* register_oct */
-    float    f0;
-    float    f1;
-    float    f2;
-    float    f3;
-    float    f4;
-    float    f5;
-    float    f6;
-} PockiCmd;
-
-/* --------------------------------------------------------------------------
- * Voice & Bus DSP State
- * -------------------------------------------------------------------------- */
-enum {
-    VOICE_OFF = 0,
-    VOICE_PITCHED = 1,
-    VOICE_DRUM = 2
-};
-
-enum {
-    ENV_ATTACK = 0,
-    ENV_SUSTAIN = 1,
-    ENV_RELEASE = 2
-};
-
-typedef struct {
-    uint8_t  kind;         /* VOICE_OFF / VOICE_PITCHED / VOICE_DRUM */
-    uint8_t  track_bus;    /* 0..3 = tracks 1..4, 4 = aux */
-    uint8_t  env_stage;
-    uint8_t  waveform;     /* 0=saw, 1=square, 2=sine, 3=unison saw */
-    uint8_t  vibrato;
-    uint8_t  wob_shape;
-    uint8_t  wob_open;
-    uint8_t  drum_cat;     /* 0=kick, 1=snare, 2=hat, 3=perc */
-    uint16_t patch_idx;
-    uint16_t drum_idx;
-    uint32_t voice_id;
-    uint64_t born_sample;
-
-    float phase;
-    float phase2;
-    float sub_phase;
-    float vib_phase;
-    float drift_phase;
-    float wob_phase;
-
-    float cur_semis;
-    float target_semis;
-    float reg_shift;
-    float glide_rate;
-    float vel;
-    float env;
-    float attack_sec;
-    float release_sec;
-    float release_from;
-    float sustain_lvl;
-    float bright;
-    float bright_now;
-    float move;
-    float wob_rate_hz;
-    float wob_depth;
-    float pan_l;
-    float pan_r;
-
-    /* Drum one-shot state */
-    float drum_age;
-    float drum_dur;
-    float drum_f0;
-    float drum_f1;
-    float drum_sweep_k;
-    float drum_decay_k;
-    float drum_tone;
-
-    PockiSVF filter;
-} PockiVoice;
-
-typedef struct {
-    float   vol_target;
-    float   vol_now;
-    float   pan_target;
-    float   pan_l;
-    float   pan_r;
-    uint8_t muted;
-    float   mute_gain;
-    uint8_t pump_level;
-    float   kick_age;
-
-    /* 4 swappable FX slots */
-    uint8_t fx_id[4];
-    uint8_t fx_on[4];
-    float   fx_amt[4];
-
-    /* Active filter SVFs (L/R) */
-    PockiSVF svf_l;
-    PockiSVF svf_r;
-    uint8_t  filter_mode; /* 0=off, 1=tone(LP), 2=hpf, 3=radio(BP) */
-    float    filter_amt;
-
-    /* Per-track FX flags & amounts (echo delay buffers live in PockiTrackEcho) */
-    float    echo_amt;
-    uint8_t  echo_on;
-    float    space_amt;
-    uint8_t  space_on;
-    float    drive_amt;
-    uint8_t  drive_on;
-
-    /* Per-track meter accumulators (decayed per block) */
-    float    rms_env;
-    float    peak_env;
-} PockiTrackBus;
-
-typedef struct {
-    uint32_t pos;
-    float    l[POCKI_ECHO_MAX_SAMPLES];
-    float    r[POCKI_ECHO_MAX_SAMPLES];
-    float    lp_l;
-    float    lp_r;
-} PockiTrackEcho;
-
-typedef struct {
-    float c0_l[REV_C0], c0_r[REV_C0 + REV_SPREAD];
-    float c1_l[REV_C1], c1_r[REV_C1 + REV_SPREAD];
-    float c2_l[REV_C2], c2_r[REV_C2 + REV_SPREAD];
-    float c3_l[REV_C3], c3_r[REV_C3 + REV_SPREAD];
-    float a0_l[REV_A0], a0_r[REV_A0 + REV_SPREAD];
-    float a1_l[REV_A1], a1_r[REV_A1 + REV_SPREAD];
-    uint32_t ic0_l, ic0_r, ic1_l, ic1_r, ic2_l, ic2_r, ic3_l, ic3_r;
-    uint32_t ia0_l, ia0_r, ia1_l, ia1_r;
-    float lp0_l, lp0_r, lp1_l, lp1_r, lp2_l, lp2_r, lp3_l, lp3_r;
-} PockiReverb;
-
-typedef struct {
-    float buf_l[POCKI_LIMITER_LOOKAHEAD];
-    float buf_r[POCKI_LIMITER_LOOKAHEAD];
-    uint32_t pos;
-    float env;
-    float last_gr;
-} PockiLimiter;
-
-struct PockiEngine {
-    float    sample_rate;
-    float    inv_sr;
-    uint32_t rng;
-    uint64_t sample_pos;
-
-    /* Lock-free C11 SPSC command ringbuffer */
-    _Atomic uint_least32_t cmd_head;
-    _Atomic uint_least32_t cmd_tail;
-    PockiCmd cmd_ring[POCKI_CMD_QUEUE_SIZE];
-
-    /* Render-thread-only pending queue for future-timestamped events */
-    PockiCmd pending[POCKI_PENDING_MAX];
-    uint32_t pending_count;
-
-    /* Lock-free seqlock telemetry */
-    _Atomic uint_least32_t telem_seq;
-    PockiTelemetry telem_buf;
-    _Atomic uint_least32_t xruns;
-
-    /* Master & transport state */
-    float   master_vol_target;
-    float   master_vol_now;
-    float   fade_target;
-    float   fade_now;
-    float   bpm;
-    uint8_t playing;
-    float   beat_phase;
-    uint8_t live_fx_mask;
-    float   lp_env;
-    float   last_kick_age;
-
-    /* Master live FX DSP state */
-    PockiSVF master_lp_l;
-    PockiSVF master_lp_r;
-    uint32_t crush_counter;
-    float    crush_hold_l;
-    float    crush_hold_r;
-
-    float master_rms_l, master_rms_r;
-    float master_peak_l, master_peak_r;
-
-    PockiVoice     voices[POCKI_MAX_VOICES];
-    PockiTrackBus  tracks[POCKI_NUM_BUSES];
-    PockiTrackEcho echo[POCKI_NUM_TRACKS];
-    PockiReverb    reverb;
-    PockiLimiter   limiter;
-};
+#include "pocki_internal.h"
 
 /* --------------------------------------------------------------------------
  * Zeroing helper (no libc memset dependency for wasm32-freestanding)
@@ -550,6 +297,14 @@ int pocki_cmd_choke_track(PockiEngine *eng, uint64_t at_sample, uint8_t track, f
     return pocki_push_cmd(eng, &cmd);
 }
 
+int pocki_cmd_cancel_future(PockiEngine *eng, uint64_t after_sample) {
+    PockiCmd cmd;
+    pocki_memzero(&cmd, sizeof(cmd));
+    cmd.type = CMD_CANCEL_FUTURE;
+    cmd.at_sample = after_sample;
+    return pocki_push_cmd(eng, &cmd);
+}
+
 int pocki_cmd_track_mix(PockiEngine *eng, uint8_t track, float vol, float pan,
                         uint8_t muted, uint8_t pump_level) {
     PockiCmd cmd;
@@ -706,53 +461,9 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
         uint8_t bus = track_to_bus(c->track);
         PockiVoice *v = alloc_voice(eng, bus, c->u8_c);
         pocki_memzero(v, sizeof(*v));
-        v->kind = VOICE_PITCHED;
-        v->track_bus = bus;
-        v->voice_id = c->voice_id;
-        v->patch_idx = c->idx;
+        v->track_bus   = bus;
         v->born_sample = eng->sample_pos;
-        v->env_stage = ENV_ATTACK;
-        v->env = 0.0f;
-        v->vel = c->f1;
-
-        /* N1 basic timbre assignment by patch group (replaced by N3 presets) */
-        if (c->idx == 2u || c->idx == 4u || c->idx == 6u) {
-            v->waveform = 2u; /* sub/808/dnbsub -> sine */
-        } else if (c->idx == 9u || c->idx == 8u) {
-            v->waveform = 1u; /* square / hoover -> square */
-        } else if (c->idx == 5u || c->idx == 13u || (c->idx >= 14u && c->idx <= 20u) || c->idx == 34u) {
-            v->waveform = 3u; /* reese / supersaw / pads / swarm -> stereo unison saw */
-        } else {
-            v->waveform = 0u; /* saw */
-        }
-
-        /* Register shift (relative to C4 = 261.63 Hz) */
-        int8_t reg = c->i8_a ? c->i8_a : 4;
-        v->reg_shift = (float)(reg - 4) * 12.0f;
-        v->target_semis = c->f0 + v->reg_shift;
-        v->cur_semis = pocki_isnanf(c->f4) ? v->target_semis : (c->f4 + v->reg_shift);
-        v->glide_rate = c->f5 > 0.0f ? c->f5 : 18.0f;
-        v->attack_sec = c->f2 >= 0.0f ? pocki_maxf(c->f2, 0.002f) : 0.008f;
-        v->release_sec = c->f3 >= 0.0f ? pocki_maxf(c->f3, 0.01f) : 0.14f;
-        v->sustain_lvl = 0.60f;
-        if (c->u8_b & 2u) {
-            v->env = v->sustain_lvl;
-            v->env_stage = ENV_SUSTAIN;
-        }
-        v->bright = c->f6;
-        v->bright_now = c->f6;
-        v->move = (float)c->u8_a * (1.0f / 255.0f);
-        v->vibrato = (c->u8_b & 1u) ? 1u : 0u;
-        v->drift_phase = (float)(c->voice_id % 17u) * 0.37f;
-
-        /* Slight stereo pan variation per voice for natural width */
-        float spread = ((float)((int)(c->voice_id % 5u) - 2)) * 0.12f;
-        float ang = (spread + 1.0f) * 0.25f * POCKI_PI;
-        v->pan_l = pocki_cosf(ang);
-        v->pan_r = pocki_sinf(ang);
-
-        float fc = 300.0f * pocki_exp2f(v->bright_now * 5.8f);
-        pocki_svf_init(&v->filter, fc, 1.1f, eng->sample_rate);
+        pocki_sub_init_voice(v, c, eng->sample_rate, &eng->rng);
         break;
     }
     case CMD_NOTE_OFF: {
@@ -816,16 +527,37 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
         v->pan_l = 0.70710678f;
         v->pan_r = 0.70710678f;
 
-        /* Basic N1 drum categories by Catalog index:
-         * 1..6 = KICK, 7..12 = SNARE, 13..18 = HAT, rest = PERC */
+        /* N2 upgraded electronic drum categories by Catalog index:
+         * 1..6 = KICK (808/909/lofi/acoustic/gabber/funk),
+         * 7..12 = SNARE, 13..18 = HAT (6-osc metallic + HPF), rest = PERC */
         float pitch_scale = pocki_exp2f(c->f0 * (1.0f / 12.0f));
         if (c->idx >= 1u && c->idx <= 6u) {
             v->drum_cat = 0u;
-            v->drum_dur = 0.34f * c->f2;
-            v->drum_f0 = 165.0f * pitch_scale;
-            v->drum_f1 = 46.0f * pitch_scale;
-            v->drum_sweep_k = 45.0f;
-            v->drum_decay_k = 9.0f;
+            if (c->idx == 1u) { /* kick_808 */
+                v->drum_dur = 0.42f * c->f2;
+                v->drum_f0 = 135.0f * pitch_scale;
+                v->drum_f1 = 38.0f * pitch_scale;
+                v->drum_sweep_k = 38.5f;
+                v->drum_decay_k = 6.8f;
+            } else if (c->idx == 2u) { /* kick_909 (N2 showcase punch!) */
+                v->drum_dur = 0.30f * c->f2;
+                v->drum_f0 = 215.0f * pitch_scale;
+                v->drum_f1 = 50.0f * pitch_scale;
+                v->drum_sweep_k = 71.0f; /* 14 ms fast punchy sweep */
+                v->drum_decay_k = 11.2f;
+            } else if (c->idx == 5u) { /* kick_gabber */
+                v->drum_dur = 0.32f * c->f2;
+                v->drum_f0 = 268.0f * pitch_scale;
+                v->drum_f1 = 48.0f * pitch_scale;
+                v->drum_sweep_k = 45.0f;
+                v->drum_decay_k = 9.0f;
+            } else { /* lofi / acoustic / funk */
+                v->drum_dur = 0.28f * c->f2;
+                v->drum_f0 = 165.0f * pitch_scale;
+                v->drum_f1 = 48.0f * pitch_scale;
+                v->drum_sweep_k = 55.0f;
+                v->drum_decay_k = 12.5f;
+            }
             /* Trigger sidechain PUMP on all OTHER tracks */
             if (bus < POCKI_NUM_TRACKS) {
                 for (int t = 0; t < POCKI_NUM_TRACKS; t++) {
@@ -833,20 +565,28 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
                 }
                 eng->last_kick_age = 0.0f;
             }
+            pocki_svf_init(&v->filter_l, 1400.0f + v->drum_tone * 6000.0f, 0.8f, eng->sample_rate);
         } else if (c->idx >= 7u && c->idx <= 12u) {
-            v->drum_cat = 1u;
-            v->drum_dur = 0.24f * c->f2;
-            v->drum_f0 = 210.0f * pitch_scale;
-            v->drum_f1 = 130.0f * pitch_scale;
-            v->drum_sweep_k = 32.0f;
-            v->drum_decay_k = 18.0f;
+            v->drum_cat = 1u; /* snare_analog + siblings: triangle body + resonant wire SVF */
+            v->drum_dur = ((c->idx == 8u) ? 0.18f : 0.25f) * c->f2;
+            v->drum_f0 = ((c->idx == 8u) ? 285.0f : 185.0f) * pitch_scale;
+            v->drum_f1 = ((c->idx == 8u) ? 165.0f : 112.0f) * pitch_scale;
+            v->drum_sweep_k = 30.0f;
+            v->drum_decay_k = (c->idx == 8u) ? 28.0f : 17.5f;
+            float wire_fc = 1400.0f + (0.4f + 0.6f * v->drum_tone) * 3200.0f;
+            pocki_svf_init(&v->filter_l, wire_fc, 1.15f, eng->sample_rate);
+            pocki_svf_init(&v->filter_r, wire_fc * 1.12f, 1.05f, eng->sample_rate);
         } else if (c->idx >= 13u && c->idx <= 18u) {
-            v->drum_cat = 2u;
-            /* Open/half hats ring longer; closed/tick/pedal choke open hats */
+            v->drum_cat = 2u; /* 6-osc metallic square hat bank + resonant HPF */
             int is_open = (c->idx == 15u || c->idx == 17u);
-            v->drum_dur = (is_open ? 0.32f : 0.09f) * c->f2;
-            v->drum_f0 = 6500.0f * pitch_scale;
-            v->drum_decay_k = is_open ? 10.0f : 48.0f;
+            v->drum_dur = (is_open ? 0.34f : ((c->idx == 14u) ? 0.06f : 0.11f)) * c->f2;
+            v->drum_f0 = pitch_scale;
+            v->drum_decay_k = is_open ? 9.5f : ((c->idx == 14u) ? 62.0f : 38.0f);
+            for (int k = 0; k < 6; k++) {
+                v->hat_p[k] = (float)(pocki_xorshift32(&eng->rng) & 0xFFFFu) * (1.0f / 65536.0f);
+            }
+            float hp_fc = 5200.0f + v->drum_tone * 4200.0f;
+            pocki_svf_init(&v->filter_l, hp_fc, 1.55f, eng->sample_rate);
             if (!is_open) {
                 for (int i = 0; i < POCKI_MAX_VOICES; i++) {
                     PockiVoice *o = &eng->voices[i];
@@ -862,8 +602,8 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
             v->drum_f1 = 520.0f * pitch_scale;
             v->drum_sweep_k = 20.0f;
             v->drum_decay_k = 26.0f;
+            pocki_svf_init(&v->filter_l, 800.0f + v->drum_tone * 12000.0f, 0.8f, eng->sample_rate);
         }
-        pocki_svf_init(&v->filter, 800.0f + v->drum_tone * 12000.0f, 0.8f, eng->sample_rate);
         break;
     }
     case CMD_CHOKE_TRACK: {
@@ -876,6 +616,17 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
                 v->release_sec = pocki_minf(v->release_sec, c->f0);
             } else if (v->kind == VOICE_DRUM && v->track_bus == bus) {
                 v->drum_dur = pocki_minf(v->drum_dur, v->drum_age + c->f0);
+            }
+        }
+        break;
+    }
+    case CMD_CANCEL_FUTURE: {
+        uint64_t cut = c->at_sample;
+        for (uint32_t i = 0u; i < eng->pending_count; ) {
+            if (eng->pending[i].at_sample >= cut) {
+                eng->pending[i] = eng->pending[--eng->pending_count];
+            } else {
+                i++;
             }
         }
         break;
@@ -1031,179 +782,10 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
         float *br = bus_r[v->track_bus];
 
         if (v->kind == VOICE_PITCHED) {
-            /* Control-rate modulation (once per <=1.45 ms span) */
-            v->cur_semis += (v->target_semis - v->cur_semis) * pocki_minf(1.0f, v->glide_rate * span_dt);
-            v->bright_now += (v->bright - v->bright_now) * pocki_minf(1.0f, 12.0f * span_dt);
-            if (v->wob_rate_hz > 0.0f) {
-                v->wob_phase += v->wob_rate_hz * span_dt;
-                if (v->wob_phase >= 1.0f) v->wob_phase -= pocki_floorf(v->wob_phase);
-            }
-
-            float mod_semis = fx_half_semis;
-            if (v->vibrato) {
-                v->vib_phase += 6.0f * span_dt;
-                if (v->vib_phase >= 1.0f) v->vib_phase -= pocki_floorf(v->vib_phase);
-                mod_semis += pocki_sinf(v->vib_phase * POCKI_TWO_PI) * 0.35f;
-            }
-            if (v->move > 0.001f) {
-                v->drift_phase += 0.43f * span_dt;
-                if (v->drift_phase >= 1.0f) v->drift_phase -= pocki_floorf(v->drift_phase);
-                mod_semis += pocki_sinf(v->drift_phase * POCKI_TWO_PI) * v->move * 0.09f;
-            }
-
-            float b = v->bright_now;
-            if (v->wob_rate_hz > 0.0f && !v->wob_open) {
-                float w = 0.5f - 0.5f * pocki_cosf(v->wob_phase * POCKI_TWO_PI);
-                if (v->wob_shape == POCKI_WOB_SAW) w = 1.0f - v->wob_phase;
-                else if (v->wob_shape == POCKI_WOB_SQUARE) w = v->wob_phase < 0.5f ? 1.0f : 0.0f;
-                b = 0.05f + 0.95f * v->wob_depth * w;
-            } else if (v->wob_open) {
-                b = 1.0f;
-            }
-            float fc = 220.0f * pocki_exp2f(b * 6.2f);
-            pocki_svf_set(&v->filter, fc, 1.2f + b * 1.4f, sr);
-
-            const float freq = pocki_semis_to_hz(v->cur_semis + mod_semis, 261.625565f);
-            const float inc  = pocki_clampf(freq * dt, 0.0001f, 0.45f);
-            const float inv_inc = 1.0f / inc;
-            const float a1 = v->filter.a1;
-            const float a2 = v->filter.a2;
-            const float a3 = v->filter.a3;
-            const float vel_l = v->vel * v->pan_l;
-            const float vel_r = v->vel * v->pan_r;
-            const float atk_step = (v->sustain_lvl / v->attack_sec) * dt;
-            const float rel_step = (v->release_from / v->release_sec) * dt;
-            const float sus_lvl  = v->sustain_lvl;
-
-            float phase = v->phase;
-            float env   = v->env;
-            uint8_t stg = v->env_stage;
-            float ic1   = v->filter.ic1eq;
-            float ic2   = v->filter.ic2eq;
-
-            if (v->waveform == 3u) {
-                /* Stereo detuned unison saw pair */
-                const float det  = 1.0f + 0.0045f * (0.5f + v->move);
-                const float inc2 = pocki_clampf(inc * det, 0.0001f, 0.45f);
-                const float inv_inc2 = 1.0f / inc2;
-                float phase2 = v->phase2;
-
-                for (uint32_t n = 0; n < frames; n++) {
-                    if (stg == ENV_ATTACK) {
-                        env += atk_step;
-                        if (env >= sus_lvl) { env = sus_lvl; stg = ENV_SUSTAIN; }
-                    } else if (stg == ENV_RELEASE) {
-                        env -= rel_step;
-                        if (env <= 1e-5f) { v->kind = VOICE_OFF; break; }
-                    }
-                    phase += inc;
-                    if (phase >= 1.0f) phase -= 1.0f;
-                    phase2 += inc2;
-                    if (phase2 >= 1.0f) phase2 -= 1.0f;
-
-                    float blep1 = 0.0f;
-                    if (phase < inc) { float t = phase * inv_inc; blep1 = t + t - t * t - 1.0f; }
-                    else if (phase > 1.0f - inc) { float t = (phase - 1.0f) * inv_inc; blep1 = t * t + t + t + 1.0f; }
-
-                    float blep2 = 0.0f;
-                    if (phase2 < inc2) { float t = phase2 * inv_inc2; blep2 = t + t - t * t - 1.0f; }
-                    else if (phase2 > 1.0f - inc2) { float t = (phase2 - 1.0f) * inv_inc2; blep2 = t * t + t + t + 1.0f; }
-
-                    float saw1 = (2.0f * phase - 1.0f) - blep1;
-                    float saw2 = (2.0f * phase2 - 1.0f) - blep2;
-                    float sl = (saw1 * 0.72f + saw2 * 0.38f) * 0.65f;
-                    float s_r = (saw2 * 0.72f + saw1 * 0.38f) * 0.65f;
-
-                    float v0 = 0.5f * (sl + s_r);
-                    float v3 = v0 - ic2;
-                    float v1 = a1 * ic1 + a2 * v3;
-                    float v2 = ic2 + a2 * ic1 + a3 * v3;
-                    ic1 = 2.0f * v1 - ic1;
-                    ic2 = 2.0f * v2 - ic2;
-
-                    float side = (sl - s_r) * 0.30f;
-                    bl[n] += (v2 + side) * env * vel_l;
-                    br[n] += (v2 - side) * env * vel_r;
-                }
-                v->phase2 = phase2;
-            } else if (v->waveform == 2u) {
-                /* Sine */
-                for (uint32_t n = 0; n < frames; n++) {
-                    if (stg == ENV_ATTACK) {
-                        env += atk_step;
-                        if (env >= sus_lvl) { env = sus_lvl; stg = ENV_SUSTAIN; }
-                    } else if (stg == ENV_RELEASE) {
-                        env -= rel_step;
-                        if (env <= 1e-5f) { v->kind = VOICE_OFF; break; }
-                    }
-                    phase += inc;
-                    if (phase >= 1.0f) phase -= 1.0f;
-                    float v0 = pocki_sinf(phase * POCKI_TWO_PI);
-                    float v3 = v0 - ic2;
-                    float v1 = a1 * ic1 + a2 * v3;
-                    float v2 = ic2 + a2 * ic1 + a3 * v3;
-                    ic1 = 2.0f * v1 - ic1;
-                    ic2 = 2.0f * v2 - ic2;
-                    bl[n] += v2 * env * vel_l;
-                    br[n] += v2 * env * vel_r;
-                }
-            } else if (v->waveform == 1u) {
-                /* PolyBLEP Square */
-                for (uint32_t n = 0; n < frames; n++) {
-                    if (stg == ENV_ATTACK) {
-                        env += atk_step;
-                        if (env >= sus_lvl) { env = sus_lvl; stg = ENV_SUSTAIN; }
-                    } else if (stg == ENV_RELEASE) {
-                        env -= rel_step;
-                        if (env <= 1e-5f) { v->kind = VOICE_OFF; break; }
-                    }
-                    phase += inc;
-                    if (phase >= 1.0f) phase -= 1.0f;
-                    float sq = (phase < 0.5f ? 1.0f : -1.0f)
-                             + pocki_polyblep(phase, inc)
-                             - pocki_polyblep(phase >= 0.5f ? phase - 0.5f : phase + 0.5f, inc);
-                    float v0 = sq * 0.7f;
-                    float v3 = v0 - ic2;
-                    float v1 = a1 * ic1 + a2 * v3;
-                    float v2 = ic2 + a2 * ic1 + a3 * v3;
-                    ic1 = 2.0f * v1 - ic1;
-                    ic2 = 2.0f * v2 - ic2;
-                    bl[n] += v2 * env * vel_l;
-                    br[n] += v2 * env * vel_r;
-                }
-            } else {
-                /* PolyBLEP Saw */
-                for (uint32_t n = 0; n < frames; n++) {
-                    if (stg == ENV_ATTACK) {
-                        env += atk_step;
-                        if (env >= sus_lvl) { env = sus_lvl; stg = ENV_SUSTAIN; }
-                    } else if (stg == ENV_RELEASE) {
-                        env -= rel_step;
-                        if (env <= 1e-5f) { v->kind = VOICE_OFF; break; }
-                    }
-                    phase += inc;
-                    if (phase >= 1.0f) phase -= 1.0f;
-                    float blep = 0.0f;
-                    if (phase < inc) { float t = phase * inv_inc; blep = t + t - t * t - 1.0f; }
-                    else if (phase > 1.0f - inc) { float t = (phase - 1.0f) * inv_inc; blep = t * t + t + t + 1.0f; }
-                    float v0 = ((2.0f * phase - 1.0f) - blep) * 0.75f;
-                    float v3 = v0 - ic2;
-                    float v1 = a1 * ic1 + a2 * v3;
-                    float v2 = ic2 + a2 * ic1 + a3 * v3;
-                    ic1 = 2.0f * v1 - ic1;
-                    ic2 = 2.0f * v2 - ic2;
-                    bl[n] += v2 * env * vel_l;
-                    br[n] += v2 * env * vel_r;
-                }
-            }
-
-            v->phase = phase;
-            v->env = env;
-            v->env_stage = stg;
-            v->filter.ic1eq = ic1;
-            v->filter.ic2eq = ic2;
+            pocki_sub_render_voice(v, bl, br, frames, sr, dt, fx_half_semis);
         } else {
-            /* VOICE_DRUM — incremental exponential multipliers (zero per-sample expf) */
+            /* VOICE_DRUM — N2 upgraded 909 kick / analog stereo snare / 6-osc metallic hat */
+            static const float hat_freqs[6] = { 3100.0f, 3950.0f, 4820.0f, 5610.0f, 6480.0f, 7400.0f };
             float t = v->drum_age;
             const float dur = v->drum_dur;
             const float vel_l = v->vel * v->pan_l;
@@ -1213,8 +795,11 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
             const float decay_mul = pocki_expf(-dt * v->drum_decay_k);
             float sweep_env = pocki_expf(-t * v->drum_sweep_k);
             const float sweep_mul = pocki_expf(-dt * v->drum_sweep_k);
-            float body_env = (v->drum_cat == 1u) ? pocki_expf(-t * 24.0f) : 0.0f;
-            const float body_mul = (v->drum_cat == 1u) ? pocki_expf(-dt * 24.0f) : 1.0f;
+            float h2_env = (v->drum_cat == 0u) ? pocki_expf(-t * 35.0f) : 0.0f;
+            const float h2_mul = (v->drum_cat == 0u) ? pocki_expf(-dt * 35.0f) : 1.0f;
+            float body_env = (v->drum_cat == 1u) ? pocki_expf(-t * 22.0f) : 0.0f;
+            const float body_mul = (v->drum_cat == 1u) ? pocki_expf(-dt * 22.0f) : 1.0f;
+            const float tone_boost = 0.5f + 0.5f * v->drum_tone;
 
             for (uint32_t n = 0; n < frames; n++) {
                 t += dt;
@@ -1224,36 +809,70 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
                 }
                 decay_env *= decay_mul;
                 sweep_env *= sweep_mul;
-                float s = 0.0f;
-                float fade = (dur - t) < 0.015f ? ((dur - t) * (1.0f / 0.015f)) : 1.0f;
+                float sl = 0.0f, sr_ = 0.0f;
+                float fade = (dur - t) < 0.012f ? ((dur - t) * (1.0f / 0.012f)) : 1.0f;
+
                 if (v->drum_cat == 0u) {
+                    /* 909 / 808 / gabber punch kick */
+                    h2_env *= h2_mul;
                     float f = v->drum_f1 + (v->drum_f0 - v->drum_f1) * sweep_env;
                     phase += pocki_clampf(f * dt, 0.0001f, 0.45f);
                     if (phase >= 1.0f) phase -= 1.0f;
-                    float body = pocki_sinf(phase * POCKI_TWO_PI) * decay_env;
-                    float click = (t < 0.003f) ? pocki_noise(&eng->rng) * 0.45f : 0.0f;
-                    s = pocki_tanhf((body * 1.4f + click) * 1.1f) * 0.85f;
+                    float ph2 = phase * 2.0f;
+                    if (ph2 >= 1.0f) ph2 -= 1.0f;
+                    float body = (pocki_sinf(phase * POCKI_TWO_PI)
+                                + 0.24f * pocki_sinf(ph2 * POCKI_TWO_PI) * h2_env) * decay_env;
+                    float click = 0.0f;
+                    if (t < 0.0038f) {
+                        float env_c = 1.0f - t * (1.0f / 0.0038f);
+                        click = (pocki_sinf(t * (POCKI_TWO_PI * 2400.0f)) * 0.65f
+                              + pocki_noise(&eng->rng) * 0.45f) * env_c * tone_boost;
+                    }
+                    float drive = (v->drum_idx == 5u) ? 2.6f : 1.32f;
+                    float s = pocki_tanhf((body * 1.55f + click) * drive) * 0.92f;
+                    sl = s; sr_ = s;
                 } else if (v->drum_cat == 1u) {
+                    /* Analog snare: triangle body + stereo SVF snare wire + crisp stick transient */
                     body_env *= body_mul;
                     float f = v->drum_f1 + (v->drum_f0 - v->drum_f1) * sweep_env;
                     phase += pocki_clampf(f * dt, 0.0001f, 0.45f);
                     if (phase >= 1.0f) phase -= 1.0f;
-                    float body = pocki_sinf(phase * POCKI_TWO_PI) * body_env * 0.6f;
-                    float wire = pocki_noise(&eng->rng) * decay_env * 0.7f;
-                    s = pocki_tanhf((body + wire) * 1.25f) * 0.8f;
+                    float tri = 4.0f * pocki_fabsf(phase - 0.5f) - 1.0f;
+                    float body = tri * body_env * 0.68f;
+                    float nzl = pocki_noise(&eng->rng);
+                    float nzr = pocki_noise(&eng->rng);
+                    float bpl = 0.0f, hpl = 0.0f, bpr = 0.0f, hpr = 0.0f;
+                    pocki_svf_step(&v->filter_l, nzl, NULL, &bpl, &hpl);
+                    pocki_svf_step(&v->filter_r, nzr, NULL, &bpr, &hpr);
+                    float wire_l = (bpl * 0.72f + hpl * 0.45f) * decay_env * (0.78f * tone_boost);
+                    float wire_r = (bpr * 0.72f + hpr * 0.45f) * decay_env * (0.78f * tone_boost);
+                    float snap = (t < 0.002f) ? (nzl * 0.45f) : 0.0f;
+                    sl  = pocki_tanhf((body + wire_l + snap) * 1.35f) * 0.88f;
+                    sr_ = pocki_tanhf((body + wire_r + snap) * 1.35f) * 0.88f;
                 } else if (v->drum_cat == 2u) {
-                    float nz = pocki_noise(&eng->rng);
-                    float hp = 0.0f;
-                    pocki_svf_step(&v->filter, nz, NULL, NULL, &hp);
-                    s = hp * decay_env * 0.75f;
+                    /* Metallic 6-oscillator square hat bank + noise -> resonant HPF SVF */
+                    float sq_sum = 0.0f;
+                    float ps = v->drum_f0 * dt;
+                    for (int k = 0; k < 6; k++) {
+                        float hp = v->hat_p[k] + hat_freqs[k] * ps;
+                        if (hp >= 1.0f) hp -= pocki_floorf(hp);
+                        v->hat_p[k] = hp;
+                        sq_sum += (hp < 0.5f ? 1.0f : -1.0f);
+                    }
+                    float metal = sq_sum * (1.0f / 6.0f) * 0.72f + pocki_noise(&eng->rng) * 0.42f;
+                    float hp_out = 0.0f;
+                    pocki_svf_step(&v->filter_l, metal, NULL, NULL, &hp_out);
+                    float s = pocki_tanhf(hp_out * 1.4f) * decay_env * 0.82f;
+                    sl = s; sr_ = s;
                 } else {
                     float f = v->drum_f1 + (v->drum_f0 - v->drum_f1) * sweep_env;
                     phase += pocki_clampf(f * dt, 0.0001f, 0.45f);
                     if (phase >= 1.0f) phase -= 1.0f;
-                    s = pocki_sinf(phase * POCKI_TWO_PI) * decay_env * 0.75f;
+                    float s = pocki_sinf(phase * POCKI_TWO_PI) * decay_env * 0.75f;
+                    sl = s; sr_ = s;
                 }
-                bl[n] += s * fade * vel_l;
-                br[n] += s * fade * vel_r;
+                bl[n] += sl  * fade * vel_l;
+                br[n] += sr_ * fade * vel_r;
             }
             v->drum_age = t;
             v->phase = phase;
@@ -1474,7 +1093,7 @@ void pocki_render(PockiEngine *eng, float *interleaved_lr, uint32_t frames) {
     while (tail != head) {
         PockiCmd c = eng->cmd_ring[tail & POCKI_CMD_MASK];
         tail++;
-        if (c.at_sample == 0u || c.at_sample <= eng->sample_pos) {
+        if (c.type == CMD_CANCEL_FUTURE || c.at_sample == 0u || c.at_sample <= eng->sample_pos) {
             exec_cmd(eng, &c);
         } else if (eng->pending_count < POCKI_PENDING_MAX) {
             eng->pending[eng->pending_count++] = c;
@@ -1512,6 +1131,23 @@ void pocki_render(PockiEngine *eng, float *interleaved_lr, uint32_t frames) {
 
     /* 3. Publish seqlock telemetry snapshot */
     pocki_publish_telemetry(eng);
+}
+
+void pocki_render_i16(PockiEngine *eng, int16_t *interleaved_lr, uint32_t frames) {
+    if (!eng || !interleaved_lr || frames == 0u) return;
+    float tmp[64 * 2];
+    uint32_t done = 0u;
+    while (done < frames) {
+        uint32_t n = frames - done;
+        if (n > 64u) n = 64u;
+        pocki_render(eng, tmp, n);
+        int16_t *dst = interleaved_lr + done * 2u;
+        for (uint32_t i = 0u; i < n * 2u; i++) {
+            float s = pocki_clampf(tmp[i], -1.0f, 1.0f);
+            dst[i] = (int16_t)(s * 32767.0f);
+        }
+        done += n;
+    }
 }
 
 /* --------------------------------------------------------------------------

@@ -74,6 +74,7 @@ int pocki_cmd_drum(PockiEngine *eng, uint64_t at_sample, uint8_t track,
                    float decay_mod, float tone);
 int pocki_cmd_choke_track(PockiEngine *eng, uint64_t at_sample, uint8_t track,
                           float fade_sec);
+int pocki_cmd_cancel_future(PockiEngine *eng, uint64_t after_sample);
 
 int pocki_cmd_track_mix(PockiEngine *eng, uint8_t track, float vol, float pan,
                         uint8_t muted, uint8_t pump_level);
@@ -83,6 +84,7 @@ int pocki_cmd_master(PockiEngine *eng, float vol, float fade, float bpm,
                      uint8_t playing, float beat_phase, uint8_t live_fx_mask);
 
 void pocki_render(PockiEngine *eng, float *interleaved_lr, uint32_t frames);
+void pocki_render_i16(PockiEngine *eng, int16_t *interleaved_lr, uint32_t frames);
 void pocki_read_telemetry(const PockiEngine *eng, PockiTelemetry *out);
 void pocki_record_xrun(PockiEngine *eng);
 void pocki_bench_setup(PockiEngine *eng);
@@ -273,16 +275,33 @@ end
 local NativeVoice = {}
 NativeVoice.__index = NativeVoice
 
+local function eventSampleOf(facade, explicit)
+    if explicit and explicit > 0 then return explicit end
+    local s = facade and facade._eventSample
+    return (s and s > 0) and s or 0
+end
+
 function NativeVoice:noteOff(dampTime)
     if self.released or self.dead then return end
+    local at = eventSampleOf(self._facade)
+    local d = dampTime or 0.0
+    if self._eng and self._lib then
+        self._lib.pocki_cmd_note_off(self._eng, at, self.id, d)
+    end
+    local curSample = self._backend and self._backend._lastSamplePos or 0
+    if at > 0 and at > curSample then
+        -- Scheduled future gate: keep visual mirror lit until the C note-off arrives
+        local delay = (at - curSample) / Config.SAMPLE_RATE
+        if not self._schedRelDelay or delay < self._schedRelDelay then
+            self._schedRelDelay = delay
+            self._schedDamp = d
+        end
+        return
+    end
     self.released = true
     self.releasedAt = self.age
-    local d = dampTime or 0.0
     if d > 0 and d < self.releaseTime then self.releaseTime = d end
     self.releaseFrom = self.env
-    if self._eng and self._lib then
-        self._lib.pocki_cmd_note_off(self._eng, 0, self.id, d)
-    end
 end
 
 function NativeVoice:damp(t)
@@ -290,11 +309,13 @@ function NativeVoice:damp(t)
 end
 
 function NativeVoice:resume()
-    if self.dead or not self.released then return end
+    if self.dead then return end
+    self._schedRelDelay = nil
+    if not self.released then return end
     self.released = false
     self.releasedAt = nil
     if self._eng and self._lib then
-        self._lib.pocki_cmd_voice_resume(self._eng, 0, self.id)
+        self._lib.pocki_cmd_voice_resume(self._eng, eventSampleOf(self._facade), self.id)
     end
 end
 
@@ -307,7 +328,7 @@ function NativeVoice:setPitch(semis, instant)
     self.targetSemis = semis
     if instant then self.semis = semis end
     if self._eng and self._lib then
-        self._lib.pocki_cmd_voice_pitch(self._eng, 0, self.id, semis, 0.0, instant and 1 or 0)
+        self._lib.pocki_cmd_voice_pitch(self._eng, eventSampleOf(self._facade), self.id, semis, 0.0, instant and 1 or 0)
     end
 end
 
@@ -315,7 +336,7 @@ function NativeVoice:setGlideRate(rate)
     if not rate or rate <= 0 then return end
     self.glideRate = rate
     if self._eng and self._lib then
-        self._lib.pocki_cmd_voice_pitch(self._eng, 0, self.id, NAN, rate, 0)
+        self._lib.pocki_cmd_voice_pitch(self._eng, eventSampleOf(self._facade), self.id, NAN, rate, 0)
     end
 end
 
@@ -324,7 +345,7 @@ function NativeVoice:setTone(bright, move)
     if move ~= nil then self.move = clamp(move, 0.0, 1.0) end
     if self._eng and self._lib then
         self._lib.pocki_cmd_voice_tone(
-            self._eng, 0, self.id,
+            self._eng, eventSampleOf(self._facade), self.id,
             bright ~= nil and self.bright or NAN,
             move ~= nil and self.move or NAN
         )
@@ -339,7 +360,7 @@ function NativeVoice:setWobble(rateHz, shape, depth, open)
     if self._eng and self._lib then
         local sh = type(shape) == "number" and shape or (WOBBLE_SHAPES[shape] or 0)
         self._lib.pocki_cmd_voice_wobble(
-            self._eng, 0, self.id,
+            self._eng, eventSampleOf(self._facade), self.id,
             rateHz or 0.0, sh, clamp(depth or 0.0, 0.0, 1.0), open and 1 or 0
         )
     end
@@ -349,6 +370,17 @@ function NativeVoice:update(dt)
     if self.dead then return end
     dt = dt or 0
     self.age = self.age + dt
+    if self._schedRelDelay and not self.released then
+        self._schedRelDelay = self._schedRelDelay - dt
+        if self._schedRelDelay <= 0 then
+            self._schedRelDelay = nil
+            self.released = true
+            self.releasedAt = self.age
+            local d = self._schedDamp or 0.0
+            if d > 0 and d < self.releaseTime then self.releaseTime = d end
+            self.releaseFrom = self.env
+        end
+    end
     -- Lightweight Lua-side visual mirror for Bass trace & Pad ribbons
     self.semis = self.semis + (self.targetSemis - self.semis) * math_min(1.0, self.glideRate * dt)
     if not self.released then
@@ -570,7 +602,7 @@ function BackendNative:noteOn(facade, patchId, semis, vel, opts)
     o.voice_budget = opts.voiceBudget or 0
     o.decay_mod    = opts.decay or 1.0
 
-    local atSample = opts.atSample or 0
+    local atSample = eventSampleOf(facade, opts.atSample)
     self._lib.pocki_cmd_note_on(
         self._eng, atSample, vid, trackSlot, patch.index,
         semis or 0.0, clamp(vel or 0.8, 0.0, 1.0), o
@@ -598,6 +630,8 @@ function BackendNative:noteOn(facade, patchId, semis, vel, opts)
         dead        = false,
         _eng        = self._eng,
         _lib        = self._lib,
+        _facade     = facade,
+        _backend    = self,
     }, NativeVoice)
 
     self._voices[#self._voices + 1] = v
@@ -613,11 +647,12 @@ function BackendNative:trigger(facade, soundName, pitchSemis, volume, decayMod, 
     if not self._eng then return nil end
     local trackSlot = (track and track.slot) or 0
     local vel = clamp((volume or 0.8), 0.0, 1.0)
+    local atSample = eventSampleOf(facade)
 
     local drum = Catalog.DRUM_BY_ID[soundName]
     if drum then
         self._lib.pocki_cmd_drum(
-            self._eng, 0, trackSlot, drum.index,
+            self._eng, atSample, trackSlot, drum.index,
             pitchSemis or 0.0, vel, decayMod or 1.0, tone or 1.0
         )
         return nil
@@ -632,10 +667,12 @@ function BackendNative:trigger(facade, soundName, pitchSemis, volume, decayMod, 
             attack = 0.003,
             release = (patch.release or 0.45) * (decayMod or 1.0),
             bright = tone or 0.7,
+            atSample = atSample,
         })
         if v then
             -- Schedule note-off in C after a short pluck impulse (25 ms)
-            local offAt = self._lastSamplePos + math.floor(Config.SAMPLE_RATE * 0.025)
+            local base = (atSample > 0) and atSample or self._lastSamplePos
+            local offAt = base + math.floor(Config.SAMPLE_RATE * 0.025)
             self._lib.pocki_cmd_note_off(self._eng, offAt, v.id, v.releaseTime)
             v.released = true
         end
@@ -648,17 +685,39 @@ function BackendNative:choke(_facade, _soundName)
     -- Hat choking is performed sample-accurately inside C CMD_DRUM
 end
 
-function BackendNative:chokeTrack(_facade, track, fadeSec)
+function BackendNative:chokeTrack(facade, track, fadeSec)
     if not self._eng then return end
     local slot = (type(track) == "table" and track.slot) or (type(track) == "number" and track) or 0
     if slot >= 1 and slot <= 4 then
-        self._lib.pocki_cmd_choke_track(self._eng, 0, slot, fadeSec or 0.02)
+        self._lib.pocki_cmd_choke_track(self._eng, eventSampleOf(facade), slot, fadeSec or 0.02)
         for _, v in ipairs(self._voices) do
             if v.trackSlot == slot and not v.released then
                 v.released = true
                 v.releaseTime = math_min(v.releaseTime, fadeSec or 0.02)
             end
         end
+    end
+end
+
+function BackendNative:getSamplePos()
+    if self._eng and self._telem then
+        self._lib.pocki_read_telemetry(self._eng, self._telem)
+        self._lastSamplePos = tonumber(self._telem.sample_pos)
+    end
+    return self._lastSamplePos or 0
+end
+
+function BackendNative:hasHardwareClock()
+    return self._eng ~= nil and (self._shimActive == "miniaudio" or self._shimActive == "queueable")
+end
+
+function BackendNative:supportsSampleTimestamps()
+    return self._eng ~= nil
+end
+
+function BackendNative:cancelFuture(_facade, afterSample)
+    if self._eng then
+        self._lib.pocki_cmd_cancel_future(self._eng, afterSample or 0)
     end
 end
 

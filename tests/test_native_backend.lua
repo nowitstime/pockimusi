@@ -222,4 +222,183 @@ return {
         S:selectBackend("love")
         if not ok then error(err, 0) end
     end },
+
+    -- ------------------------------------------------------------------
+    -- Phase N2: Sample-accurate timing bridge & 6-sound vertical slice
+    -- ------------------------------------------------------------------
+    { "Phase N2: Looper timestamps intra-frame events at 240 BPM with sample accuracy", function()
+        local M = H.fresh({ realSynth = true })
+        local S, L = M.Synth, M.Looper
+        local BN = require("src.synth.backend_native")
+        if not BN.isAvailable() then return end
+
+        local ok, err = pcall(function()
+            S:selectBackend("native")
+            H.truthy(BN:init(S, { headless = true, seed = 42 }), "native init")
+
+            L.bpm = 240 -- 1920 ticks/sec; 1/60s = 32 ticks
+            L.playing = true
+            L.tick = 0
+            L.prevTick = 0
+            L.lastClockTime = H.time
+            L.resetPending = true
+
+            local trk = L.tracks[1]
+            trk.events = {
+                { tick = 6,  len = 0, semis = 0, vel = 0.9, action = "B" },
+                { tick = 22, len = 0, semis = 7, vel = 0.9, action = "A" },
+            }
+
+            local seen = {}
+            H.time = H.time + (1 / 60)
+            L:update(1 / 60, function(kind, ev)
+                if kind == "on" then
+                    seen[#seen + 1] = { tick = ev.tick, sample = S._eventSample }
+                    -- Also push a no-attack note at the exact event sample for the first hit
+                    if ev.tick == 6 then
+                        S:noteOn("bass_saw", 0, 0.9, { track = trk, noAttack = true })
+                    end
+                end
+            end)
+
+            H.eq(#seen, 2, "both intra-frame 240 BPM events fired")
+            local expectedDelta = math.floor((16 / 1920) * 44100 + 0.5) -- 368 samples
+            local gotDelta = seen[2].sample - seen[1].sample
+            H.truthy(math.abs(gotDelta - expectedDelta) <= 1,
+                "exact sample spacing at 240 BPM (expected ~" .. expectedDelta .. ", got " .. gotDelta .. ")")
+
+            -- Verify the C core renders exact silence until seen[1].sample + 96 (limiter lookahead)
+            local total = seen[1].sample + 200
+            local buf = BN:render(nil, total)
+            local expectedOnset = seen[1].sample + 96
+            for i = 0, expectedOnset - 1 do
+                H.eq(buf[i * 2], 0.0, "silent before exact sample " .. expectedOnset)
+            end
+            local onset = math.max(math.abs(buf[expectedOnset * 2]), math.abs(buf[expectedOnset * 2 + 1]))
+            H.truthy(onset > 1e-4, "audio impulse landed at exact scheduled sample + lookahead")
+        end)
+
+        BN:shutdown()
+        S:selectBackend("love")
+        if not ok then error(err, 0) end
+    end },
+
+    { "Phase N2: Song boundaryTick mid-frame split & fxBeatRepeat cancelFuture", function()
+        local M = H.fresh({ realSynth = true })
+        local S, L = M.Synth, M.Looper
+        local BN = require("src.synth.backend_native")
+        if not BN.isAvailable() then return end
+
+        local ok, err = pcall(function()
+            S:selectBackend("native")
+            H.truthy(BN:init(S, { headless = true, seed = 43 }), "native init")
+
+            -- 1. Mid-frame boundaryTick switching 120 BPM (960 tps) -> 180 BPM (1440 tps)
+            L.bpm = 120
+            L.playing = true
+            L.tick = 0
+            L.lastClockTime = H.time
+            L.resetPending = true
+
+            local trk = L.tracks[1]
+            trk.events = { { tick = 4, len = 0, action = "B", tag = "pre" } }
+            L.boundaryTick = 10
+            L.boundaryHook = function()
+                L.bpm = 180
+                trk.events = { { tick = 6, len = 0, action = "A", tag = "post" } }
+                return 0
+            end
+
+            local stamps = {}
+            H.time = H.time + (1 / 60) -- 16 ticks @ 120 BPM -> 10 pre + 6 ticks (~9 @ 180 BPM) post
+            L:update(1 / 60, function(kind, ev)
+                if kind == "on" then stamps[ev.tag] = S._eventSample end
+            end)
+
+            H.truthy(stamps.pre and stamps.post, "both pre- and post-boundary notes fired")
+            local expectedGap = math.floor((6 / 960) * 44100 + 0.5) + math.floor((6 / 1440) * 44100 + 0.5)
+            local actualGap = stamps.post - stamps.pre
+            H.truthy(math.abs(actualGap - expectedGap) <= 2,
+                "boundary split preserved exact tempo-change sample gap (" .. actualGap .. " vs " .. expectedGap .. ")")
+
+            -- 2. fxBeatRepeat backward jump cancels stale queued future C events
+            S:panic()
+            BN:render(nil, 256)
+            -- Schedule a stale future note far ahead at sample + 2000 via Synth:schedule
+            S:schedule(2000 / 44100, function()
+                S:noteOn("lead_saw", 0, 0.9, { track = trk, noAttack = true })
+            end)
+            -- Trigger a stutter wrap right now inside Looper:update
+            S.fxBeatRepeat = true
+            L.bpm = 120
+            L.stutterAnchorTick = 0
+            L.tick = 115 -- 5 ticks before 1/16 window (120)
+            L.lastClockTime = H.time
+            trk.events = {}
+            H.time = H.time + (1 / 60) -- crosses 120 -> backward jump cancels stale future commands
+            L:update(1 / 60, function() end)
+
+            BN:render(nil, 3000)
+            local diag = BN:getDiagnostics()
+            H.eq(diag.activeVoices, 0, "fxBeatRepeat backward jump cancelled stale future note in C")
+            S.fxBeatRepeat = false
+        end)
+
+        BN:shutdown()
+        S:selectBackend("love")
+        if not ok then error(err, 0) end
+    end },
+
+    { "Phase N2: 6-sound vertical slice renders stereo unison & drums cleanly through Synth", function()
+        local M = H.fresh({ realSynth = true })
+        local S, L = M.Synth, M.Looper
+        local BN = require("src.synth.backend_native")
+        if not BN.isAvailable() then return end
+
+        local ok, err = pcall(function()
+            S:selectBackend("native")
+            H.truthy(BN:init(S, { headless = true, seed = 44 }), "native init")
+            local trk = L.tracks[1]
+
+            local function measureStereo(fn, blocks)
+                S:panic()
+                BN:render(nil, 256)
+                fn()
+                local pk, diff = 0.0, 0.0
+                for _ = 1, (blocks or 14) do
+                    local buf = BN:render(nil, 256)
+                    H.truthy(isFinite(buf, 256), "vertical slice finite")
+                    for i = 0, 255 do
+                        local l, r = buf[i * 2], buf[i * 2 + 1]
+                        local a = math.max(math.abs(l), math.abs(r))
+                        if a > pk then pk = a end
+                        local d = math.abs(l - r)
+                        if d > diff then diff = d end
+                    end
+                end
+                return pk, diff
+            end
+
+            local pkSaw = measureStereo(function() S:noteOn("bass_saw", 0, 0.9, { track = trk, bright = 0.7 }) end)
+            H.truthy(pkSaw > 0.05, "bass_saw audible")
+
+            local pkReese, wReese = measureStereo(function() S:noteOn("bass_reese", 0, 0.9, { track = trk, bright = 0.7, move = 0.6 }) end)
+            H.truthy(pkReese > 0.05 and wReese > 0.01, "bass_reese audible with true stereo width")
+
+            local pkLead, wLead = measureStereo(function() S:noteOn("lead_saw", 0, 0.9, { track = trk, bright = 0.7 }) end)
+            H.truthy(pkLead > 0.05 and wLead > 0.005, "lead_saw (Valves brass bloom) audible with stereo spread")
+
+            local pkPad, wPad = measureStereo(function() S:noteOn("pad_warm", 0, 0.9, { track = trk, bright = 0.7, move = 0.6 }) end, 36)
+            H.truthy(pkPad > 0.04 and wPad > 0.01, "pad_warm 4-osc unison audible with wide stereo")
+
+            for _, drumId in ipairs({ "kick_909", "snare_analog", "hat_closed" }) do
+                local pkD = measureStereo(function() S:trigger(drumId, 0, 0.95, 1.0, nil, 0.8, trk, 0.9) end)
+                H.truthy(pkD > 0.05, drumId .. " audible")
+            end
+        end)
+
+        BN:shutdown()
+        S:selectBackend("love")
+        if not ok then error(err, 0) end
+    end },
 }

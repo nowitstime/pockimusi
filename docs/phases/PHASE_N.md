@@ -10,7 +10,7 @@ Part of [ROADMAP.md](../ROADMAP.md). Implements [FUTURE_PLANS.md](../FUTURE_PLAN
 
 **Test benches:** the user's everyday benches are, in order, a **Windows desktop** (the main one) and an **Android laptop** (Snapdragon, `arm64`) running the plain `.love` in **LÖVE for Android**; the RG35XX Plus is the target handheld and the CPU floor. Every native step has to work on all three from the plain `.love` (the rolling "Latest build" only rebuilds `Pockimusi.love`), not just in the per-platform release zips.
 
-**Status:** N0 complete ✅ (591 tests green); N1 implemented — RG35XX Plus (~10% CPU, 0 xruns on `miniaudio` ALSA) & Android Snapdragon laptop (1–3% CPU on `QueueableSource`, libc-free `.so` extracted from `.love`) verified ✅; awaiting Windows desktop bench check & v1/v2 latency baseline; N2–N7 not started.
+**Status:** N0 complete ✅ · N1 complete on RG35XX (~10% CPU, 0 xruns on `miniaudio` ALSA) & Android Snapdragon laptop (1–3% CPU, `JIT: OFF`, `QueueableSource`) ✅ · N2 implemented (sample-accurate clock bridge + `voice_sub.c` 6-sound vertical slice) — awaiting 📱 RG35XX speaker ear gate & Windows desktop check; N3–N7 not started.
 
 **Gate after N2:** N1–N2 are the decision point. If the N2 slice doesn't sound and feel clearly better than v1 on the RG35XX speaker, stop there: keep whatever stands on its own (the sample-accurate timing work, the latency numbers) and rethink before starting N3–N7.
 
@@ -289,22 +289,23 @@ Retire the #1 risk (real-time audio stability, latency, and cross-compilation on
 Solve timing precision *and* prove the musical leap on the RG35XX speaker before scaling to all 34 patches and 40 drums.
 
 **Sample-accurate bridge:**
-- [ ] Drive [`Looper:update`](../../pockimusi/src/looper.lua#L721-L794) from the native engine's monotonic `sample_pos` (falling back to `love.timer.getTime()` when on v1) with a small lookahead window (e.g. `1 block + 1 frame`, ~20–25 ms).
-- [ ] Update [`Looper:fireRange`](../../pockimusi/src/looper.lua#L798-L862) to pass `sampleOffset` (exact integer sample computed from `(evTick - prevTick) / ticksPerSample`) through `noteHandler` into `Synth:noteOn` / `noteOff` / `trigger`.
-- [ ] Live button presses pass `at_sample = 0` (immediate at next block start).
-- [ ] Replace 60 Hz `Synth:schedule(delay, fn)` audio triggers (flam main hit, WILD late-hit jitter, drum ratchets, strum string gaps, auto-gate `noteOff` in Harp/Strum/Lane/Preview) with timestamped `at_sample = baseSample + round(delay * SR)` commands.
-- [ ] Verify edge cases:
-  - Song mode `boundaryTick` mid-frame split (tempo/loop length changes seamlessly at the exact boundary sample)
-  - `fxBeatRepeat` backward jump (cancels stale queued future commands beyond the stutter anchor)
-  - `fxHalfSpeed` (0.5× clock rate + smooth −7 semitone pitch shift)
-  - `Breaks:advance` and `Lead` arp / `Roller` repeats timestamping hits within each frame cleanly.
-- [ ] Lua `Voice` proxy mirrors lightweight smoothed pitch/envelope state for stage views (`Bass` trace, `Pad` ribbons) without locking the audio thread.
+- [x] Drive [`Looper:update`](../../pockimusi/src/looper.lua#L755-L886) from the native engine's monotonic `sample_pos` (falling back to `love.timer.getTime()` when on v1 or headless tests) with a `1 block + 1 frame` lookahead window (~22 ms).
+- [x] Update [`Looper:fireRange`](../../pockimusi/src/looper.lua#L890-L967) to pass exact per-event sample timestamps via [`Synth:withTimestamp`](../../pockimusi/src/synth/init.lua#L190-L197) into `noteOn` / `noteOff` / `trigger` / `chokeTrack` (including metronome clicks).
+- [x] Live button presses pass `at_sample = 0` (immediate at next block start).
+- [x] Upgrade [`Synth:schedule`](../../pockimusi/src/synth/init.lua#L222-L231) on `backend_native` so non-cancellable audio delays (flam main hit, WILD late-hit jitter, drum ratchets, auto-gate `noteOff` in Harp/Strum/Lane/Preview) schedule exact C timestamps `at_sample = baseSample + round(delay * SR)` (keeping `cancellable = true` in `strum.lua` for live stroke cancellation).
+- [x] Verified edge cases (covered by [`tests/test_native_backend.lua`](../../tests/test_native_backend.lua) & [`native/tests/test_dsp.c`](../../native/tests/test_dsp.c)):
+  - Song mode `boundaryTick` mid-frame split (exact `boundarySample` handoff across tempo/pattern switches)
+  - `fxBeatRepeat` backward jump (cancels stale queued future commands via [`pocki_cmd_cancel_future`](../../native/include/pockidsp.h#L122))
+  - `fxHalfSpeed` (0.5× clock rate + −7 semitone pitch shift)
+  - `Breaks:advance` (forward, reverse, stutter, 1/32 snare roll), `Lead:updateArp`, and `Roller:updateRoll` timestamping intra-frame hits via `Looper:sampleAtOffsetTicks`
+  - Android `JIT: OFF` fast path: added [`pocki_render_i16`](../../native/include/pockidsp.h#L135) so [`audio_thread.lua`](../../pockimusi/src/synth/audio_thread.lua) renders directly to `SoundData` `int16_t*` in one FFI call.
+- [x] Lua `NativeVoice` proxy mirrors lightweight smoothed pitch/envelope state (including delayed visual release for future-scheduled gates) for stage views (`Bass` trace, `Pad` ribbons) without locking the audio thread.
 
 **6-sound musical vertical slice (early speaker validation):**
-- [ ] Implement `voice_sub.c` (PolyBLEP osc + sub + unison + resonant SVF + amp/filter ADSR + pitch env), basic `tone` SVF + tempo-synced stereo `echo` + lookahead master limiter in C.
-- [ ] **`TEST: ENGINE v1 / v2` menu switch** (sets the backend through `Config.AUDIO_BACKEND`, saved like the other test looks) so the same session can be compared by ear on the device. Patches v2 doesn't have yet play through v1 or show as unavailable on v2, but they never crash. Stays until v2 is the signed-off default (N3).
-- [ ] Wire 6 representative sounds end-to-end: `bass_saw`, `bass_reese`, `lead_saw` (plus a prototype brass preset for `Valves`), `pad_warm`, `kick_909`, `snare_analog` / `hat_closed`.
-- [ ] **📱 RG35XX Plus speaker check:** jam on Drums + Bass + Pad + Wobble + Valves at 120 BPM and 174 BPM. Confirm that stereo width, resonant filters, master limiter, and sample-accurate timing genuinely eliminate the "boss music" flatness and jitter before investing in N3.
+- [x] Implement [`native/src/voice_sub.c`](../../native/src/voice_sub.c) + [`native/src/pocki_internal.h`](../../native/src/pocki_internal.h) (PolyBLEP saw/square/sine + phase-locked `-1 oct` sub + 2/4-osc fixed-cent stereo unison + true stereo L/R resonant Cytomic ZDF SVF + independent Amp/Filter ADSR + velocity-to-cutoff + pitch envelope + wobble LFO + warm saturation) alongside track SVF, stereo ping-pong echo, shared hall reverb, and lookahead brickwall limiter.
+- [x] **`TEST: AUDIO V2` menu switch** (`AUDIO ENGINE`: `V1 LOVE` / `V2 NATIVE`, `AUDIO SHIM`: `MINIAUDIO` / `QUEUEABLE`, `AUDIO BENCH`) persisted in `display.txt` so the same session can be compared by ear on device.
+- [x] Wired all 6 representative showcase sounds end-to-end (plus siblings): `bass_saw` (saw + square sub + resonant filter snap), `bass_reese` (wide stereo detuned Reese over solid mono sine sub + wobble SVF), `lead_saw` (dual-saw with velocity-sensitive brass filter bloom for `Lead` & `Valves`), `pad_warm` (4-osc stereo ensemble with slow-bloom stereo SVF), `kick_909` (215→50 Hz fast sweep + 2nd harmonic punch + beater click), `snare_analog` (triangle body + stereo SVF snare wire), and `hat_closed` (6-osc metallic square bank + resonant HPF).
+- [ ] **📱 RG35XX Plus speaker check (Decision Gate):** jam on Drums + Bass + Pad + Wobble + Valves at 120 BPM and 174 BPM on the updated `Pockimusi.love`. Confirm that stereo width, resonant filters, master limiter, and sample-accurate timing clearly beat v1 before investing in N3.
 
 ---
 

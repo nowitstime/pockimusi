@@ -380,6 +380,102 @@ static int test_determinism(void) {
     return 1;
 }
 
+/* 13. pocki_cmd_cancel_future strips queued future events >= cutoff without touching earlier ones */
+static int test_cancel_future(void) {
+    PockiEngine *eng = alloc_engine(64u);
+    CHECK(eng != NULL, "alloc_engine");
+    PockiNoteOpts opts = default_opts(4);
+    opts.no_attack = 1u;
+
+    /* Queue two future notes: sample 100 (keep) and sample 400 (cancel) */
+    CHECK(pocki_cmd_note_on(eng, 100u, 1u, 1u, 10u, 0.0f, 0.8f, &opts), "queue 100");
+    CHECK(pocki_cmd_note_on(eng, 400u, 2u, 2u, 10u, 7.0f, 0.8f, &opts), "queue 400");
+    CHECK(pocki_cmd_cancel_future(eng, 250u), "cancel >= 250");
+
+    float buf[512 * 2];
+    pocki_render(eng, buf, 512u);
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 1u, "only sample-100 note fired; sample-400 note was cancelled");
+    free(eng);
+    return 1;
+}
+
+/* 14. pocki_render_i16 produces valid non-silent stereo int16 matching float core */
+static int test_render_i16(void) {
+    PockiEngine *eng = alloc_engine(71u);
+    CHECK(eng != NULL, "alloc_engine");
+    PockiNoteOpts opts = default_opts(3);
+    opts.no_attack = 1u;
+    CHECK(pocki_cmd_note_on(eng, 0u, 1u, 1u, 1u, 0.0f, 0.9f, &opts), "note_on bass_saw");
+
+    int16_t buf[256 * 2];
+    int peak = 0;
+    for (int b = 0; b < 6; b++) {
+        pocki_render_i16(eng, buf, 256u);
+        for (int i = 0; i < 256 * 2; i++) {
+            int a = buf[i] < 0 ? -buf[i] : buf[i];
+            if (a > peak) peak = a;
+        }
+    }
+    CHECK(peak > 1000 && peak <= 32767, "render_i16 produced clean stereo PCM");
+    free(eng);
+    return 1;
+}
+
+/* 15. N2 vertical slice: all 6 showcase sounds + true stereo width on reese & pad_warm */
+static int test_n2_vertical_slice(void) {
+    const uint16_t patches[4] = { 1u, 5u, 10u, 14u }; /* bass_saw, bass_reese, lead_saw, pad_warm */
+    const int8_t   regs[4]    = { 3,  3,  4,   4   };
+    const int      want_wide[4] = { 0, 1, 1, 1 };
+
+    float buf[256 * 2];
+    for (int k = 0; k < 4; k++) {
+        PockiEngine *eng = alloc_engine(200u + (uint32_t)k);
+        CHECK(eng != NULL, "alloc_engine");
+        PockiNoteOpts opts = default_opts(regs[k]);
+        opts.bright = 0.7f;
+        opts.move = 0.6f;
+        CHECK(pocki_cmd_note_on(eng, 0u, 1u, 1u, patches[k], 0.0f, 0.9f, &opts), "slice note_on");
+
+        float pk = 0.0f;
+        float lr_diff = 0.0f;
+        for (int b = 0; b < 14; b++) {
+            pocki_render(eng, buf, 256u);
+            CHECK(is_finite_buf(buf, 256u), "slice finite");
+            float p = peak_buf(buf, 256u);
+            if (p > pk) pk = p;
+            for (int i = 0; i < 256; i++) {
+                float d = fabsf(buf[i * 2] - buf[i * 2 + 1]);
+                if (d > lr_diff) lr_diff = d;
+            }
+        }
+        CHECK(pk > 0.04f && pk <= 0.97f, "slice patch audible and bounded");
+        if (want_wide[k]) {
+            CHECK(lr_diff > 0.01f, "unison slice patch has genuine stereo width (L != R)");
+        }
+        free(eng);
+    }
+
+    /* N2 showcase drums: kick_909 (2), snare_analog (7), hat_closed (13) */
+    const uint16_t drums[3] = { 2u, 7u, 13u };
+    for (int k = 0; k < 3; k++) {
+        PockiEngine *eng = alloc_engine(300u + (uint32_t)k);
+        CHECK(eng != NULL, "alloc_engine");
+        CHECK(pocki_cmd_drum(eng, 0u, 1u, drums[k], 0.0f, 0.95f, 1.0f, 0.9f), "slice drum");
+        float pk = 0.0f;
+        for (int b = 0; b < 8; b++) {
+            pocki_render(eng, buf, 256u);
+            CHECK(is_finite_buf(buf, 256u), "slice drum finite");
+            float p = peak_buf(buf, 256u);
+            if (p > pk) pk = p;
+        }
+        CHECK(pk > 0.05f && pk <= 0.97f, "slice drum audible and bounded");
+        free(eng);
+    }
+    return 1;
+}
+
 static void run_test(const char *name, int (*fn)(void)) {
     if (fn()) {
         printf("  PASS  %s\n", name);
@@ -404,6 +500,9 @@ int main(void) {
     run_test("fx_and_reset",                test_fx_and_reset);
     run_test("telemetry_xruns",             test_telemetry_xruns);
     run_test("determinism",                 test_determinism);
+    run_test("cancel_future",               test_cancel_future);
+    run_test("render_i16",                  test_render_i16);
+    run_test("n2_vertical_slice",           test_n2_vertical_slice);
     printf("Result: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

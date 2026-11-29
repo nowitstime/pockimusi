@@ -34,6 +34,10 @@ fn addCoreSources(b: *std.Build, mod: *std.Build.Module, include_host_miniaudio:
         .file = b.path("src/engine.c"),
         .flags = flags.items,
     });
+    mod.addCSourceFile(.{
+        .file = b.path("src/voice_sub.c"),
+        .flags = flags.items,
+    });
 
     if (include_host_miniaudio) {
         var hflags = std.ArrayList([]const u8).init(b.allocator);

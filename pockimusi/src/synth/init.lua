@@ -47,10 +47,11 @@ local Synth = {
     },
     pumpNow = { 1.0, 1.0, 1.0, 1.0 },
 
-    -- Frame-resolution scheduler for sub-hits and gates (upgraded to sample
-    -- timestamps in Phase N2)
+    -- Frame-resolution scheduler for v1 & cancellable strokes; sample-accurate
+    -- timestamp scope (`_eventSample`) for v2 native/web backends (Phase N2)
     clock = 0.0,
     scheduled = {},
+    _eventSample = 0,
 
     backend = nil,
     backendName = nil,
@@ -187,9 +188,52 @@ function Synth:syncState(looper)
 end
 
 -- ============================================================================
--- Scheduler (shared across backends until Phase N2 sample timestamps)
+-- Sample-Accurate Timestamp Scope & Scheduler (Phase N2)
 -- ============================================================================
-function Synth:schedule(delay, fn)
+function Synth:withTimestamp(atSample, fn)
+    local prev = self._eventSample
+    self._eventSample = atSample or 0
+    local ok, a, b, c = pcall(fn)
+    self._eventSample = prev
+    if not ok then error(a, 0) end
+    return a, b, c
+end
+
+function Synth:getSamplePos()
+    if self.backend and self.backend.getSamplePos then
+        return self.backend:getSamplePos(self)
+    end
+    return 0
+end
+
+function Synth:hasHardwareClock()
+    if self.backend and self.backend.hasHardwareClock then
+        return self.backend:hasHardwareClock(self)
+    end
+    return false
+end
+
+function Synth:supportsSampleTimestamps()
+    if self.backend and self.backend.supportsSampleTimestamps then
+        return self.backend:supportsSampleTimestamps(self)
+    end
+    return false
+end
+
+function Synth:cancelFuture(afterSample)
+    if self.backend and self.backend.cancelFuture then
+        return self.backend:cancelFuture(self, afterSample)
+    end
+end
+
+function Synth:schedule(delay, fn, cancellable)
+    if not cancellable and self:supportsSampleTimestamps() then
+        local base = (self._eventSample and self._eventSample > 0)
+            and self._eventSample
+            or (self:getSamplePos() + (Config.NATIVE_BLOCK_FRAMES or 256))
+        local target = base + math.floor(math.max(0.0, delay or 0.0) * Config.SAMPLE_RATE + 0.5)
+        return self:withTimestamp(target, fn)
+    end
     table.insert(self.scheduled, { at = self.clock + delay, fn = fn })
 end
 
