@@ -60,6 +60,8 @@ local Strum = {
     VEL = 0.85,               -- a stroke's level, shared between its strings
     GLIDE = 18.0,             -- bowed: how fast the strings follow the D-pad
     DAMP_RELEASE = 0.04,      -- seconds a damped voice takes to stop
+    RING = 1.6,               -- seconds a plucked string with a held layer
+                              -- (RHODES, PLUCK, KEYS...) rings before it fades
 
     -- Lab contract (lab/L0_FOUNDATION.md)
     LANES = { R1 = 1, L1 = 2 },
@@ -377,7 +379,13 @@ function Strum:startStroke(ev, state, track, notes, root)
             local v = Patches.noteOn(self, state, semis, vel, { track = track, glideRate = self.GLIDE })
             if v then
                 stroke.voices[#stroke.voices + 1] = { voice = v, idx = idx }
-                if rings then state.ringing[semis] = v end
+                if rings then
+                    state.ringing[semis] = v
+                    -- a plucked string is a hit: nothing will release it, so
+                    -- a patch with a held loop under its attack must fade on
+                    -- its own, or the loop drones on for ever (as the Harp)
+                    if v.loopSrc then Synth:schedule(self.RING, function() v:noteOff() end) end
+                end
             end
         end
         if i == 1 or gap <= 0 then go() else Synth:schedule((i - 1) * gap, go) end

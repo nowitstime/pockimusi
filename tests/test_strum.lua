@@ -342,6 +342,26 @@ return {
         H.eq(#t3.events, 0, "upstrokes erased")
     end },
 
+    { "a ringing patch with a held layer fades on its own: no drone after strumming", function()
+        local M, state, def, track = boot()
+        local S = M.Synth
+        for _, id in ipairs({ "pluck_rhodes", "lead_pluck", "bass_pluck", "lead_keys" }) do
+            state.patch = id
+            H.truthy(S.patches[id].rings and S.patches[id].loop, id .. " rings over a held loop")
+            strum("R1", { "B", "A" })                   -- root, 3rd, 5th
+            strum("L1", { "A", "X" })                   -- root, 5th, octave
+            H.truthy(heldVoices(S, track) > 0, id .. ": the strings ring")
+            H.play(def.RING + 0.2)
+            H.eq(heldVoices(S, track), 0, id .. ": every string has been let go")
+            H.play(1.0)
+            local alive = 0
+            for _, v in ipairs(S.sustainVoices) do
+                if v.track == track and v.alive then alive = alive + 1 end
+            end
+            H.eq(alive, 0, id .. ": nothing left sounding")
+        end
+    end },
+
     { "the lab view names the degree, the strings held and the last direction", function()
         local M, state, def = boot()
         H.hold("LEFT", "A", "X"); H.play(FRAME)
