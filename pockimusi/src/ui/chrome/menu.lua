@@ -3,7 +3,7 @@
 -- (part of src/ui/chrome.lua: adds methods to the Chrome table)
 --
 -- Everything under the top bar is covered by the top list, or by the
--- slot list A–H when saving or loading a pattern.
+-- slot list A–Z (a page of 8 at a time) when saving or loading a pattern.
 -- ============================================================================
 
 local Config   = require("src.config")
@@ -362,8 +362,13 @@ function Chrome:drawMenuSlots()
     frame(self, TITLES[Menu.page] or "PATTERNS", currentLabel())
     local rh, gap, top = 36, 4, Y + 52
     if plate(self) then rh, gap, top = 34, 4, Y + 58 end
-    for i, slot in ipairs(Patterns.SLOTS) do
-        local y = top + (i - 1) * (rh + gap)
+    -- one page of slots at a time: the page the cursor is on
+    local size = Patterns.PAGE_SIZE
+    local page = math.floor((Menu.slotRow - 1) / size) + 1
+    local first = (page - 1) * size
+    for i = first + 1, math.min(#Patterns.SLOTS, first + size) do
+        local slot = Patterns.SLOTS[i]
+        local y = top + (i - first - 1) * (rh + gap)
         local cur = (i == Menu.slotRow)
         local sum = Menu.slots[slot] or { empty = true }
         local isNow = (Session.patternSlot == slot)
@@ -425,7 +430,8 @@ function Chrome:drawMenuSlots()
             self:menuText(tag, xr - tw + 6, cy, self.fontTiny, C.BG)
         end
     end
-    footer(self, "UP / DOWN  SLOT     " .. (HINTS[Menu.page] or "B  CHOOSE") .. "     A  BACK     START  CLOSE")
+    footer(self, "UP / DOWN  SLOT   L1 / R1  " .. Patterns.pageLabel(page) .. "   "
+        .. (HINTS[Menu.page] or "B  CHOOSE") .. "   A  BACK")
 end
 
 function Chrome:drawMenu()

@@ -6,7 +6,7 @@ A gamepad-first 4-track groovebox, chord lane, and song arranger built in [LÖVE
 - **4 swappable instrument tracks + Track C chord lane** — 13 playable instruments across Rhythm (Drums, Hand Drums, Breaks), Bass (Bass, Roller, Wobble), Chords (Chord Harp, Strum), Texture (Pad), and Lead (Lead/Arp, Dial, Slide, Valves).
 - **Chord-follow harmony** — record or stamp progressions on Track C and have Bass, Pad, Lead, and others follow automatically.
 - **4 swappable per-track FX slots** — 10 OpenAL EFX effects (`TONE`, `HPF`, `RADIO`, `DRIVE`, `PUNCH`, `CHORUS`, `FLANGE`, `RING`, `ECHO`, `SPACE`) with moon-phase gauges.
-- **Song Mode & Pattern Slots A–H** — queue, cut, record mutes/FX/fades/overdubs, and arrange full songs without stopping the clock.
+- **Song Mode & Pattern Slots A–Z** — queue, cut, record mutes/FX/fades/overdubs, and arrange full songs without stopping the clock.
 - **Zero-sample procedural synth** — all drum kits and sustained pitched patches are synthesized on the fly in LuaJIT.
 
 ## Downloads & Try in Browser

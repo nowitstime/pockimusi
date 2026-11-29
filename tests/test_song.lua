@@ -238,6 +238,45 @@ return {
         H.truthy(M.Song.page, "still on S")
     end },
 
+    { "on S, D-pad + L1 / R1 turns the page of slots: A-H, I-P, Q-X, Y-Z", function()
+        local M = boot()
+        local L = M.Looper
+        M.Song:setOn(true); M.Song:goToPage()
+        H.eq(M.Song.slotPage, 1, "opens on A-H (the pattern playing)")
+        H.hold("UP"); H.play(0.05)
+        H.eq(M.Song.pointing, "A", "UP = A")
+        H.tap("R1")
+        H.eq(M.Song.pointing, "I", "page 2: UP = I")
+        H.eq(M.Synth.fadeGain, 1.0, "no fade while the D-pad is held")
+        H.tap("R1"); H.tap("R1")
+        H.eq(M.Song.pointing, "Y", "page 4: UP = Y")
+        H.release("UP"); H.hold("UP", "RIGHT"); H.play(0.05)
+        H.eq(M.Song.pointing, "Z", "UP + RIGHT = Z")
+        H.tap("B")
+        H.truthy(M.Song:isQueued("Z"), "Z queued")
+        H.release("UP", "RIGHT"); H.hold("RIGHT"); H.play(0.05)
+        H.eq(M.Song.pointing, nil, "page 4 has nothing to the RIGHT")
+        H.tap("B")
+        H.truthy(M.Song.page, "still on S, nothing happens")
+        H.tap("R1")
+        H.eq(M.Song.pointing, "C", "wraps round to A-H")
+        H.tap("L1")
+        H.eq(M.Song.pointing, nil, "and back")
+        H.release("RIGHT"); H.play(0.05)
+
+        -- a switch to Z, then S opens on Z's page
+        H.play(60 / L.bpm * 4 * L.bars + 0.2)
+        H.eq(M.Session.patternSlot, "Z", "switched to Z")
+        H.truthy(H.files["pattern_a.txt"], "A kept in its slot")
+        M.Song:leavePage(1); M.Song:goToPage()
+        H.eq(M.Song.slotPage, 4, "S opens on Y-Z")
+        local dpad, _, _, guide = require("src.ui.chrome"):songLabels()
+        H.eq(guide, "UP_RIGHT", "the playing pattern marked")
+        H.eq(dpad.UP, "y", "Y empty")
+        H.eq(dpad.RIGHT, nil, "no label where there is no slot")
+        H.play(0.2)                                     -- draws every frame without error
+    end },
+
     { "on S, D-pad + Y copies here (asking over a full slot), held X clears", function()
         local M = boot()
         M.Song:setOn(true); M.Song:goToPage()
