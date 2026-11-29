@@ -1,0 +1,452 @@
+# Phase N · Audio engine v2 — Working Plan
+
+Part of [ROADMAP.md](../ROADMAP.md). Implements [FUTURE_PLANS.md](../FUTURE_PLANS.md) §9 (Audio engine v2), unblocks Phase J `.wav` export, brings full effects to the Web build, and lays the portable DSP foundation for dedicated hardware ([FUTURE_PLANS.md](../FUTURE_PLANS.md) §10).
+
+**Goal:** replace LÖVE's pre-rendered mono sample pools and OpenAL EFX with a portable, zero-allocation **C99 real-time DSP engine** (`pockidsp`) driven from Lua via LuaJIT FFI on native platforms and via WebAssembly `AudioWorklet` in the browser — delivering sample-accurate timing, band-limited oscillators, resonant filters with envelopes, stereo mix & FX, audio-rate sidechain pump, a master limiter, true meters, and bit-exact `.wav` export.
+
+**North star:** Lua keeps owning everything musical and visual (all 13 instruments, `Looper`, `Harmony`, `Song`, UI, saves, onboarding). The native core is a **thin, deterministic, zero-dependency block renderer** (`pocki_render(engine, out_lr, frames)`). Every existing save file, patch ID, drum ID, and FX slot stays compatible.
+
+**Rule for every step:** one step = one or a few commits, app playable, all tests green. 📱 = check on the RG35XX Plus.
+
+**Status:** N0 complete ✅ (590 tests green); N1–N7 not started.
+
+---
+
+## 1. Decisions
+
+| Topic | Decision | Why |
+| :-- | :-- | :-- |
+| **Core language & toolchain** | **Portable C99**, cross-compiled with **`zig cc`** | LuaJIT `ffi.cdef` parses C headers natively; zero runtime baggage for Daisy Seed / Teensy 4.1 (§10); `zig cc` cross-compiles Linux `aarch64`/`x86_64`, Windows `x64`, macOS, and `wasm32-freestanding` from a single toolchain |
+| **Core boundary (Thin C)** | Lua keeps `Looper`, `Harmony`, `Song`, and all 13 instruments; C owns synthesis, audio-rate modulators (ADSR, glide, vibrato, wobble LFO, pump), FX, stereo mix, and limiter | Keeps workflow and instrument passes cheap to iterate in Lua ([FUTURE_PLANS.md](../FUTURE_PLANS.md) §1); zero duplicated sequencer logic; offline `.wav` export matches live play bit-for-bit |
+| **Pitched patches (34)** | **100% real-time synthesis** via 5 shared voice topologies + declarative C preset structs | Eliminates boot/pregen cost and static pitch-scaled loops; unlocks resonant filter envelopes, fixed-cent stereo unison, and universal `bright`/`move` modulation (including brass for `Valves` and all patches for `Wobble`) |
+| **Drum library (40)** | **Hybrid:** real-time synth voices for 24 electronic drums + built-in C **PCM one-shot player** for the 16 heavy acoustic break hits (pre-rendered once in C at startup into ~2 MB RAM) | Electronic drums get continuous velocity-to-filter/pitch variation; acoustic cymbals/rooms avoid 52-partial per-sample CPU spikes on H700/MCU; lays the exact foundation for Phase J user `.wav` sample loading |
+| **Audio output path (native)** | **Decide by RG35XX benchmark in N1:** compare `miniaudio.h` (direct OS RT callback) vs. LÖVE `QueueableSource` + `love.thread` | Core is pure `pocki_render()`; the I/O shim is ~150 LOC and swappable. Device testing settles latency, CFW compatibility (ALSA/Pulse/PipeWire), and dropout stability empirically |
+| **Web build (`love.js`)** | Compile the exact same C99 core to **`pockidsp.wasm`** (`wasm32-freestanding`) running in a Web Audio **`AudioWorklet`** (no `SharedArrayBuffer` / COOP-COEP headers required), bridged via [tools/web_theme.py](../../tools/web_theme.py) | Brings full Audio Engine v2 — all 10 FX, resonant filters, stereo, limiter — to GitHub Pages without forking `love.js` |
+| **v1 fallback** | Keep current v1 engine intact as `src/synth/backend_love.lua` behind a backend-agnostic `Synth` facade | Bare universal `Pockimusi.love` still boots anywhere without native libs; safe A/B comparison during development; zero breakage while N0–N6 land |
+| **Zero-alloc / MCU discipline** | Caller-owned fixed memory arena (`pocki_init(mem, bytes, sr)`), single-precision `float`, zero `malloc`/`free` after init, zero OS/libc/libm calls inside `native/src/` (self-contained `dsp_math.h`) | Zero audio-thread stalls; bit-identical math across `aarch64`, `x86_64`, `wasm32`, and Cortex-M7; ready for Daisy Seed / Teensy 4.1 (§10) |
+| **Save & catalog compatibility** | Keep all 34 patch IDs, 40 drum IDs, 10 FX IDs, register octaves, `rings`/`sustains` flags, choke groups, and `session.txt` / `pattern_*.txt` schema | Existing songs and patterns load unchanged; match perceived RMS levels against v1 via [tools/render.py](../../tools/render.py) |
+| **Stereo & mix bus** | Full stereo pipeline (44.1 kHz, `float32` internal): stereo unison/pan/FX, audio-rate `PUMP` sidechain, subtle master bus saturation + lookahead soft/brickwall limiter, true RMS + peak meters | Solves mono center mud and OpenAL hard-clipping; maximizes punch on the RG35XX built-in speaker |
+
+### Open questions to settle by measurement ❓
+
+| # | Question | Settled in |
+| :-- | :-- | :-- |
+| 1 | Native audio output: `miniaudio.h` vs. `QueueableSource` + `love.thread` on RG35XX Plus (muOS / Knulli / Stock)? | **N1** 📱 |
+| 2 | Reverb topology budget on H700: per-track FDN/Dattorro vs. shared stereo reverb send with per-track send levels? | **N4** 📱 |
+| 3 | Web JS→Lua telemetry path: `MEMFS` file poll vs. `Module` hook in `love.js` compatibility build? | **N6** |
+| 4 | New UI controls unlocked by v2 (`PAN` on Mix page, filter `RESO`, `ECHO` sync division, `Wobble` on all patches): ship in N7 or defer to the clarity/instrument passes? | **N7** |
+
+---
+
+## 2. Parallel Work Compatibility
+
+Onboarding (§5), UI clarity (§4), and instrument passes can run **concurrently** with Phase N as soon as **N0** lands:
+
+- **N0** freezes the Lua-side `Synth` & `Voice` contract (`src/synth/init.lua` + `src/synth/catalog.lua`). After N0, `native/` is completely isolated from `src/ui/`, `src/modes.lua`, `src/song.lua`, and `src/instruments/`.
+- **Rule for parallel Lua work after N0:** instruments and UI talk to audio *only* through `Synth` and `Voice` methods — never read `v.loopSrc`, `v.brightSrc`, `Synth.activeVoices`, `Synth.pools`, `Synth.sourceTone`, or `Synth.fxSupported`.
+- **New patches (e.g., the brass wave for `Valves` from [MUSICAL_PARTS.md](../MUSICAL_PARTS.md) §7.3):** once N3 lands, adding a patch is one declarative preset struct in `native/src/presets.c` + one metadata entry in `src/synth/catalog.lua` (optional stub in `synths_bank.lua` for v1 fallback).
+
+---
+
+## 3. Architecture Overview
+
+### Signal Flow
+
+```text
+  Lua (60 Hz UI / Input / Looper / Song / Harmony / 13 Instruments)
+    │
+    │  Timestamped commands (at_sample, voice_id, track, params...)
+    ▼
+  Lock-Free SPSC Ringbuffer (Native FFI)  ──or──  Batched postMessage (Web AudioWorklet)
+    │
+    ▼
+  ┌───────────────────────── native/pockidsp (C99, float32) ─────────────────────────┐
+  │                                                                                   │
+  │  Sample-Accurate Command Dispatcher (advances sample_pos per block/sub-block)     │
+  │     │                                                                             │
+  │     ├─► Voice Pool (32 stereo voices, zero-alloc, voice stealing)                 │
+  │     │     • voice_sub     PolyBLEP osc + sub + unison + resonant SVF + 2× ADSR   │
+  │     │     • voice_fm      2–3 op PM/FM + modal partials + reverse env            │
+  │     │     • voice_formant Harmonic/osc + dual parallel resonant formants + air   │
+  │     │     • voice_ks      Karplus-Strong delay line + damping filter             │
+  │     │     • voice_wave    4-bit 32-step wavetable + SVF                          │
+  │     │     • voice_drum    24 RT drum synths + 16 C-pre-rendered PCM one-shots    │
+  │     │     • Per-voice audio-rate glide, vibrato, drift, shimmer, wobble LFO      │
+  │     │                                                                             │
+  │     ├─► 4 Stereo Track Buses (Track 1..4 + aux click/preview bus)                 │
+  │     │     • 4 swappable FX slots: TONE / HPF / RADIO / DRIVE / PUNCH /           │
+  │     │       CHORUS / FLANGE / RING / ECHO (tempo-synced) / SPACE (stereo)        │
+  │     │     • Audio-rate sidechain PUMP (triggered by KICK on any other track)     │
+  │     │     • Track volume, stereo pan, mute ramp (click-free 5 ms)                │
+  │     │     • Track RMS & peak meter tap                                           │
+  │     │                                                                             │
+  │     └─► Master Bus                                                                │
+  │           • Stereo sum + Live FX: Resonant LP (R2+←), Real Bitcrush (R2+→),      │
+  │             Half-Speed pitch/clock (R2+↓), Beat Repeat (R2+↑)                    │
+  │           • Master volume × Song fadeGain (click-free smoothed)                  │
+  │           • Gentle bus saturation + lookahead brickwall limiter (-0.3 dBFS)      │
+  │           • Master L/R RMS & peak meter tap (atomic snapshot back to Lua)        │
+  └───────────────────────────────────────────────────────────────────────────────────┘
+    │
+    ├─► Native: miniaudio RT callback  (or LÖVE QueueableSource + love.thread)
+    ├─► Web:    pockidsp.wasm inside Web Audio AudioWorkletProcessor
+    ├─► Export: Offline deterministic loop → 16/24-bit stereo .wav
+    └─► MCU:    Direct DMA audio callback on Daisy Seed / Teensy 4.1 (§10)
+```
+
+### Repository Layout
+
+```text
+pockimusi/
+├── native/                          # Portable C99 DSP core (zero OS/libc/alloc deps)
+│   ├── include/
+│   │   └── pockidsp.h               # Public C ABI (shared by C, LuaJIT ffi.cdef, WASM)
+│   ├── src/
+│   │   ├── dsp_math.h               # Self-contained float sin/cos/exp2/tanh/PolyBLEP/SVF/PRNG
+│   │   ├── engine.c                 # Arena layout, SPSC queue, voice allocator, render loop
+│   │   ├── voice_sub.c              # Subtractive / unison topology
+│   │   ├── voice_fm.c               # FM / modal / reverse topology
+│   │   ├── voice_formant.c          # Formant / additive / drawbar organ topology
+│   │   ├── voice_ks.c               # Karplus-Strong physical string
+│   │   ├── voice_wave.c             # 4-bit wavetable topology
+│   │   ├── voice_drum.c             # 24 RT electronic drums + PCM one-shot player
+│   │   ├── drum_pcm_gen.c           # Startup C generator for the 16 acoustic break hits
+│   │   ├── presets.c                # Declarative table of 34 pitched patches + 40 drums
+│   │   ├── fx_track.c               # 10 per-track stereo FX blocks
+│   │   ├── bus_master.c             # Pan, audio-rate pump, live FX, saturation, limiter, meters
+│   │   ├── host_miniaudio.c         # Optional native audio device wrapper (miniaudio.h)
+│   │   └── wasm_exports.c           # Thin wasm32-freestanding entry points (ring + render)
+│   ├── third_party/
+│   │   └── miniaudio.h              # Single-header MIT-0 audio I/O (only if Path B wins N1)
+│   ├── tests/
+│   │   ├── test_dsp.c               # C unit tests: silence, NaN, bounds, timing, limiter, FX
+│   │   └── bench_dsp.c              # Worst-case polyphony + FX benchmark (run on RG35XX)
+│   └── build.zig                    # Host tests + cross-compile all native + wasm32 targets
+├── web/
+│   ├── pockidsp-worklet.js          # Web Audio AudioWorkletProcessor hosting pockidsp.wasm
+│   └── pockidsp-bridge.js           # Main-thread command forwarder, AudioContext unlock, WAV download
+├── pockimusi/
+│   ├── libs/                        # Gitignored dev-local builds; CI packs per-platform libs
+│   └── src/synth/
+│       ├── init.lua                 # Backend-agnostic Synth facade, clock sync, backend picker
+│       ├── catalog.lua              # Shared metadata (34 patches, 40 drums, 10 FX, pump levels)
+│       ├── backend_native.lua       # LuaJIT FFI loader, Voice proxy, command encoder, meters
+│       ├── audio_thread.lua         # LÖVE audio thread (only if QueueableSource wins N1)
+│       ├── backend_web.lua          # Web AudioWorklet command batcher (love.js)
+│       ├── backend_love.lua         # Existing v1 engine (fallback for bare .love / no-WASM)
+│       ├── voice.lua                # v1 voice engine (used only by backend_love)
+│       ├── synths_bank.lua          # v1 patch generators (used only by backend_love)
+│       ├── drums_bank.lua           # v1 drum generators (used only by backend_love)
+│       └── wav_export.lua           # Offline deterministic Loop & Song .wav writer
+└── tools/
+    ├── render.py                    # Extended with --engine=v1|v2|both for A/B WAV inspection
+    └── web_theme.py                 # Injects pockidsp-bridge.js + pockidsp-worklet.js + .wasm
+```
+
+### Stable C ABI (`native/include/pockidsp.h`)
+
+Flat, C99-only, zero callbacks into Lua, deterministic layout across 32/64-bit:
+
+```c
+typedef struct PockiEngine PockiEngine;
+
+typedef struct {
+    float attack_sec;     // < 0 = patch default
+    float release_sec;    // < 0 = patch default
+    float glide_from;     // NaN = none
+    float glide_rate;     // 1/sec
+    float bright;         // 0..1
+    float move;           // 0..1
+    uint8_t vibrato;      // 0/1
+    uint8_t no_attack;    // 0/1
+    int8_t  register_oct; // instrument register (e.g. 3 for Bass, 4 for Lead/Pad)
+    uint8_t voice_budget; // per-track stealing budget
+    float   decay_mod;    // one-shot length multiplier
+} PockiNoteOpts;
+
+typedef struct {
+    float track_rms[4];
+    float track_peak[4];
+    float master_rms_l, master_rms_r;
+    float master_peak_l, master_peak_r;
+    float limiter_gr;     // gain reduction 0..1 (for UI hot indicator)
+    float pump_now[4];    // current pump gain 0..1 (for tests & UI)
+    uint64_t sample_pos;  // authoritative audio clock
+    uint32_t active_voices;
+    uint32_t xruns;       // buffer underruns (diagnostics)
+} PockiTelemetry;
+
+// Lifecycle & memory (zero malloc inside core)
+size_t   pocki_mem_size(void);
+int      pocki_init(PockiEngine *eng, float sample_rate, uint32_t seed);
+void     pocki_reset(PockiEngine *eng);   // panic: silences voices + clears FX tails
+
+// Lock-free command queue (at_sample == 0 means ASAP / next block offset 0)
+int pocki_cmd_note_on(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,
+                      uint8_t track, uint16_t patch_idx, float semis, float vel,
+                      const PockiNoteOpts *opts);
+int pocki_cmd_note_off(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id, float damp_sec);
+int pocki_cmd_voice_resume(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id);
+int pocki_cmd_voice_pitch(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,
+                          float semis, float glide_rate, uint8_t instant);
+int pocki_cmd_voice_tone(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,
+                         float bright, float move);
+int pocki_cmd_voice_wobble(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,
+                           float rate_hz, uint8_t shape, float depth, uint8_t open);
+int pocki_cmd_drum(PockiEngine *eng, uint64_t at_sample, uint8_t track, uint16_t drum_idx,
+                   float semis, float vel, float decay_mod, float tone);
+int pocki_cmd_choke_track(PockiEngine *eng, uint64_t at_sample, uint8_t track, float fade_sec);
+
+// Mix, FX & transport state (pushed once per frame or on change)
+int pocki_cmd_track_mix(PockiEngine *eng, uint8_t track, float vol, float pan,
+                        uint8_t muted, uint8_t pump_level);
+int pocki_cmd_track_fx(PockiEngine *eng, uint8_t track, uint8_t slot,
+                       uint8_t fx_id, uint8_t on, float amount);
+int pocki_cmd_master(PockiEngine *eng, float vol, float fade, float bpm,
+                     uint8_t playing, float beat_phase, uint8_t live_fx_mask);
+
+// Audio rendering & telemetry
+void pocki_render(PockiEngine *eng, float *interleaved_lr, uint32_t frames);
+void pocki_read_telemetry(const PockiEngine *eng, PockiTelemetry *out);
+```
+
+---
+
+## 4. Order of Work
+
+| Step | What | Size | Depends on | Key Risk Retired / Deliverable |
+| :-- | :-- | :-- | :-- | :-- |
+| **N0** | **Synth facade hardening & dual-backend seam** | S | — | Seals all 6 Lua abstraction leaks; unblocks parallel onboarding/instrument work; all ~597 tests stay green |
+| **N1** | **C99 core skeleton, `zig cc` build & RG35XX audio I/O spike 📱** | M | N0 | **Retires #1 risk:** proves latency, CPU headroom, and `miniaudio` vs. `QueueableSource` on the real H700 |
+| **N2** | **Sample-accurate clock bridge & 6-sound musical vertical slice 📱** | M–L | N1 | Proves sample-accurate groove at 240 BPM and validates the sonic leap on the RG35XX speaker early |
+| **N3** | **All 5 synthesis topologies, 34 pitched patches & 40 hybrid drums** | XL | N2 | Full sound-pool parity + resonant filter envelopes + A/B listening in `tools/render.py` |
+| **N4** | **Per-track FX rack (10), stereo pan, audio-rate pump & master bus 📱** | L | N3 | Stereo width, tempo-synced echo, reverb, real bitcrush/LP, lookahead limiter, true meters |
+| **N5** | **Offline `.wav` export (loops & full songs)** | S–M | N4 | Deterministic bit-exact Loop & Song `.wav` export in the `SELECT + START` menu |
+| **N6** | **Web Audio Engine v2 (`pockidsp.wasm` + `AudioWorklet`)** | M | N4 | Full 10 FX, stereo, and limiter in the GitHub Pages browser version with zero `love.js` fork |
+| **N7** | **Cross-platform CI packaging, docs & optional v2 controls** | M | N5, N6 | Releases ship native libs for PortMaster, Linux/Steam Deck, Windows, macOS, and Web WASM |
+
+---
+
+## 5. Step-by-Step Plan
+
+### N0 · Synth Facade Hardening & Dual-Backend Seam ✅
+
+Pure Lua refactor. Zero audible change. Prepares the exact boundary that `backend_native.lua`, `backend_web.lua`, and `backend_love.lua` implement.
+
+**Six abstraction leaks sealed:**
+
+| # | Previous leak | Fix |
+| :-- | :-- | :-- |
+| 1 | `Wobble:applyTone` (`src/instruments/wobble.lua`) read `Synth.fxSupported`, wrote `Synth.sourceTone[src]`, accessed `v.loopSrc`/`v.brightSrc`, called `Synth:applyFilter` | Replaced with `v:setTone(b, nil, true)` and `v:setFilterTone(0.1 + 0.9 * b)` |
+| 2 | `Breaks:choke` (`src/instruments/breaks.lua`) iterated `Synth.activeVoices` | Replaced with `Synth:chokeTrack(track, 0.02)` |
+| 3 | `Strum`, `Patches.preview`, `Harp` inspected `v.loopSrc`, `v.alive`, `v.attack.maxLife` | Replaced with `v:isSustaining()` and `v:damp(releaseSec)` |
+| 4 | `Dial` and `Valves:correct` wrote `v.currentSemis` / `v.attack.currentSemis` | Replaced with `v:setPitch(semis, true)` |
+| 5 | `Pad`, `Bass`, `Slide`, `Valves`, `Strum` mutated `v.glideRate`, `v.bright`, `v.move` directly and read `v.currentSemis`, `v.targetSemis`, `v.releaseTime`, `v.brightNow`, `v.releasedAt`, `v:envelope()` | Replaced with `v:setGlideRate(r)`, `v:setTone(b, m, immediate)`, `v:getPitch()`, `v:getTargetPitch()`, `v:getReleaseTime()`, `v:getLevel()`, `v:getBright()`, `v:getMove()`, `v:isReleased()` |
+| 6 | `Modes`, `Song`, `Session`, and `Looper` mutated `Synth.fx*`, `Synth.masterVolume`, `Synth.fadeGain`, `track.volume`, `track.pump` without notifying `Synth` | Added `Synth:setMasterVolume`, `Synth:setFadeGain`, `Synth:setLiveFx`, plus per-frame diffed `Synth:syncState()` pushing changes to `backend:syncMix(...)` |
+
+**Module split:**
+- [x] Extract `src/synth/catalog.lua` holding canonical indexed metadata (`PATCHES` 34, `DRUMS` 40, `FX_CATALOG` 10, `PUMP_LEVELS`, `CHOKE_GROUP`/`CHOKEABLE`); `synths_bank.lua` and `drums_bank.lua` now consume it instead of duplicating metadata.
+- [x] Move v1 LÖVE/OpenAL engine to `src/synth/backend_love.lua` (`voice.lua`, `synths_bank.lua`, `drums_bank.lua` intact underneath).
+- [x] Make `src/synth/init.lua` a thin facade delegating to `Synth.backend` via `Config.AUDIO_BACKEND = "auto" | "native" | "web" | "love"`.
+- [x] Add `tests/test_synth_contract.lua` (6 contract tests covering `Catalog`, pluggable backend dispatch, `syncState` diffing, all `Voice` facade methods, `chokeTrack`, and a static guard ensuring no instrument file touches v1 internals).
+- [x] Full test suite passes (**590 passed, 0 failed**) and `Pockimusi.love` rebuilt cleanly (`python3 build.py`).
+
+---
+
+### N1 · C99 Core Skeleton, `zig cc` Build & RG35XX Audio I/O Spike 📱
+
+Retire the #1 risk (real-time audio stability, latency, and cross-compilation on the Allwinner H700) before building the synth library.
+
+- [ ] Create `native/include/pockidsp.h`, `native/src/dsp_math.h` (fast `float` `sin`/`cos`, `exp2`, `tanh`, PolyBLEP, SVF, xorshift32 PRNG — zero `libm` dependency), `native/src/engine.c` (fixed memory arena, power-of-two SPSC ringbuffer, 32-voice allocator, basic PolyBLEP saw/sine voice, stereo mixer, soft limiter, telemetry struct).
+- [ ] Create `native/build.zig` supporting:
+  - `zig build test` — compiles and runs `native/tests/test_dsp.c` (NaN/Inf checks, clipping ceiling, voice stealing, exact sample-offset impulse test)
+  - `zig build bench` — compiles `native/tests/bench_dsp.c` (worst-case 24 voices + 4× SVF + delay + reverb + limiter CPU timing)
+  - `zig build libs` — cross-compiles `libpockidsp.so` (`x86_64-linux-gnu.2.31`, `aarch64-linux-gnu.2.31`), `pockidsp.dll` (`x86_64-windows-gnu`), `libpockidsp.dylib` (`x86_64-macos` + `aarch64-macos`), and `pockidsp.wasm` (`wasm32-freestanding`)
+- [ ] Build `pockimusi/src/synth/backend_native.lua` (LuaJIT `ffi.load` search order: port `libs/` dir → executable dir → system; clean fallback to `backend_love.lua` on failure).
+- [ ] **Output path A/B spike:** implement BOTH thin shims (~150 LOC each):
+  - **Shim A (`audio_thread.lua`):** `t.modules.thread = true` in `conf.lua`, dedicated LuaJIT audio thread calling `pocki_render` into pre-allocated `SoundData` chunks feeding `love.audio.newQueueableSource(44100, 16, 2, N)` with `collectgarbage("stop")` on the audio thread.
+  - **Shim B (`host_miniaudio.c`):** `miniaudio.h` opening the OS playback device directly from C on an RT callback thread (`t.modules.audio = false` when native backend is active).
+- [ ] **📱 RG35XX Plus benchmark & go/no-go gate:**
+  - Run `bench_dsp` on the RG35XX Plus: worst-case load (24 voices + full FX) must stay **< 35% of one core** (< 350 ms to render 1.0 s of audio) even under default powersave/ondemand governor.
+  - Playtest Shim A vs. Shim B for 10 minutes with full 60 fps UI drawing: measure round-trip tap-to-sound latency, headphone plug/unplug behavior, PortMaster suspend/resume, and confirm **0 xruns**.
+  - Lock in the winning shim and delete the unused one.
+
+---
+
+### N2 · Sample-Accurate Timing Bridge & 6-Sound Musical Vertical Slice 📱
+
+Solve timing precision *and* prove the musical leap on the RG35XX speaker before scaling to all 34 patches and 40 drums.
+
+**Sample-accurate bridge:**
+- [ ] Drive [`Looper:update`](../../pockimusi/src/looper.lua#L721-L794) from the native engine's monotonic `sample_pos` (falling back to `love.timer.getTime()` when on v1) with a small lookahead window (e.g. `1 block + 1 frame`, ~20–25 ms).
+- [ ] Update [`Looper:fireRange`](../../pockimusi/src/looper.lua#L798-L862) to pass `sampleOffset` (exact integer sample computed from `(evTick - prevTick) / ticksPerSample`) through `noteHandler` into `Synth:noteOn` / `noteOff` / `trigger`.
+- [ ] Live button presses pass `at_sample = 0` (immediate at next block start).
+- [ ] Replace 60 Hz `Synth:schedule(delay, fn)` audio triggers (flam main hit, WILD late-hit jitter, drum ratchets, strum string gaps, auto-gate `noteOff` in Harp/Strum/Lane/Preview) with timestamped `at_sample = baseSample + round(delay * SR)` commands.
+- [ ] Verify edge cases:
+  - Song mode `boundaryTick` mid-frame split (tempo/loop length changes seamlessly at the exact boundary sample)
+  - `fxBeatRepeat` backward jump (cancels stale queued future commands beyond the stutter anchor)
+  - `fxHalfSpeed` (0.5× clock rate + smooth −7 semitone pitch shift)
+  - `Breaks:advance` and `Lead` arp / `Roller` repeats timestamping hits within each frame cleanly.
+- [ ] Lua `Voice` proxy mirrors lightweight smoothed pitch/envelope state for stage views (`Bass` trace, `Pad` ribbons) without locking the audio thread.
+
+**6-sound musical vertical slice (early speaker validation):**
+- [ ] Implement `voice_sub.c` (PolyBLEP osc + sub + unison + resonant SVF + amp/filter ADSR + pitch env), basic `tone` SVF + tempo-synced stereo `echo` + lookahead master limiter in C.
+- [ ] Wire 6 representative sounds end-to-end: `bass_saw`, `bass_reese`, `lead_saw` (plus a prototype brass preset for `Valves`), `pad_warm`, `kick_909`, `snare_analog` / `hat_closed`.
+- [ ] **📱 RG35XX Plus speaker check:** jam on Drums + Bass + Pad + Wobble + Valves at 120 BPM and 174 BPM. Confirm that stereo width, resonant filters, master limiter, and sample-accurate timing genuinely eliminate the "boss music" flatness and jitter before investing in N3.
+
+---
+
+### N3 · All 5 Synthesis Topologies, 34 Pitched Patches & 40 Hybrid Drums
+
+Scale the validated core to 100% sound-pool coverage with A/B verification against v1.
+
+- [ ] Implement the remaining 4 pitched topologies in C:
+  - `voice_sub.c` — finish unison stereo spread, PWM, noise layer, velocity-to-cutoff, pitch env, resonant LP/BP/HP SVF, wobble LFO hook.
+  - `voice_fm.c` — 2–3 operator phase modulation with feedback, per-op exponential decay, inharmonic ratios (bells/kalimba/gong), and reverse envelope mode (`odd_reverse`).
+  - `voice_formant.c` — harmonic/saw/FM excitation into 2–3 parallel resonant bandpass formant filters (`F1`, `F2`, `F3` morphable via `bright`) + filtered breath noise + drawbar additive mode.
+  - `voice_ks.c` — Karplus-Strong fractional-delay string with pick position & 1-pole damping (`pluck_nylon`, extensible to guitar/bowed strings).
+  - `voice_wave.c` — 32-step 4-bit wavetable with optional SVF (`odd_wave`).
+- [ ] Author declarative preset structs for all **34 pitched patches** in `native/src/presets.c` (mapping table in §6 below), preserving `octave`, `rings`, `sustains`, `overlap`, and `silent` semantics.
+- [ ] Implement `voice_drum.c`:
+  - **24 real-time electronic drums** with continuous velocity-to-filter-cutoff and subtle per-hit noise/pitch micro-variation (no 3× RAM duplication needed).
+  - **PCM one-shot player voice** (linear/Hermite pitch interpolation, velocity low-pass SVF, choke group support, decay envelope).
+- [ ] Implement `drum_pcm_gen.c`: port the **16 acoustic break drum generators** (`snare_funk`, `hat_acoustic`, `hat_half`, `hat_pedal`, `cym_ride_ac`, `cym_bell`, `tom_high`, `tom_low`, `bongo_high`, `bongo_low`, `perc_tamb`, `perc_sidestick`, `cym_crash_ac`, `kick_funk`, `fx_revsnare`, `fx_revcym`, plus `vintage()` room/tape chain) into C startup pre-render (~15 ms on H700, ~2 MB RAM as `int16_t` mono buffers). Keep 2–3 round-robin variants on snares/hats/tambourine/ride/bongos.
+- [ ] Implement choke groups (`hat` group: closed/tick/acoustic/pedal choke open/half) and `KICK`-category sidechain triggers inside C.
+- [ ] Extend [tools/render.py](../../tools/render.py) with `--engine=v1|v2|both`:
+  - Renders every patch, drum, and break through `libpockidsp` via Python `ctypes` / LuaJIT FFI.
+  - Prints automated RMS loudness & peak comparison table (v1 vs. v2) so mix balance stays consistent on existing saves.
+- [ ] **Bonus readiness:** add the initial **Brass** patch wave (`brass_trumpet`, `brass_horns`, `brass_muted`, `brass_stab` from [MUSICAL_PARTS.md](../MUSICAL_PARTS.md) §7.3) cleanly as 4 `voice_sub` presets for `Valves`!
+- [ ] Tests: C suite renders all 34 patches and 40 drums asserting non-silent, finite (no NaN/Inf), peak ≤ 0.98, clean release to silence; Lua contract suite passes on `backend_native`.
+
+---
+
+### N4 · Per-Track FX Rack (10), Stereo Pan, Audio-Rate Pump & Master Bus 📱
+
+Complete the full stereo mixing console and effects engine.
+
+**10 Per-Track FX (`native/src/fx_track.c`) — 4 swappable slots per track:**
+
+| FX ID | Group | v2 C99 DSP Implementation | Key Upgrade over v1 OpenAL EFX |
+| :-- | :-- | :-- | :-- |
+| `tone` | FILTER | 12/24 dB resonant SVF low-pass (200 Hz–18 kHz log sweep + musical resonance) | Real cutoff frequency + resonance |
+| `hpf` | FILTER | 12 dB resonant SVF high-pass (30 Hz–4 kHz + gentle bump) | Real frequency sweep, tightens low-end |
+| `radio` | FILTER | Band-pass SVF (300 Hz–3.2 kHz) + subtle asymmetric grit | Authentic lo-fi / telephone character |
+| `drive` | GRIT | 2× oversampled soft-clip / asymmetric `tanh` + tilt tone + auto-gain | Warm analog saturation without aliasing |
+| `punch` | GRIT | Feed-forward bus compressor (fast attack, musical release, makeup gain) | Real transient glue (OpenAL EFX compressor had no amount scaling) |
+| `chorus` | MOD | Dual-tap stereo modulated delay (quadrature LFOs, ±90° L/R) | Lush true stereo width |
+| `flange` | MOD | Short stereo modulated comb delay (0.3–6 ms) with feedback | Sweeping jet resonance |
+| `ring` | MOD | Sine carrier (60–900 Hz) × stereo signal + wet/dry + post-LP | Clean controllable metallic modulation |
+| `echo` | SPACE | **Tempo-synced stereo ping-pong delay** (1/8D or 3/16 L/R offset, damped LP feedback) | Locked to BPM instead of clashing ms values |
+| `space` | SPACE | Stereo FDN / Dattorro hall reverb with pre-delay and HF damping | Warm stereo space, tuned to H700 CPU budget |
+
+- [ ] **Stereo & Pan:** per-track constant-power pan (`-1..+1`), subtle natural stereo spread on unison synths and drum kits (hats/perc slightly off-center, kicks/sub dead center).
+- [ ] **Audio-rate Sidechain `PUMP`:** any `KICK`-category hit on track `k` restarts the pump envelope on all other tracks `j != k` at the exact hit sample; smooth quadratic recovery curve (`LIGHT`/`MEDIUM`/`HARD`) with automatic beat-clock fallback when no kick has played for 2 beats.
+- [ ] **Master Bus (`native/src/bus_master.c`):**
+  - `fxLowPass` (`R2 + ←`): smooth resonant master SVF LP sweep (18 kHz → 220 Hz with slight resonant bump).
+  - `fxBitcrush` (`R2 + →`): real sample-and-hold decimation + bit-depth quantization on the master bus (retires v1's pitch-quantize hack).
+  - `fxHalfSpeed` (`R2 + ↓`): smooth pitch drop (−7 semitones) synchronized with Looper 0.5× rate.
+  - `fxBeatRepeat` (`R2 + ↑`): works seamlessly with Looper stutter (with optional audio-buffer freeze/repeat tail).
+  - Gentle master soft-saturation + **lookahead brickwall limiter** (e.g. 2 ms lookahead, ceiling −0.3 dBFS, zero hard digital clipping).
+  - **True RMS & peak meters:** per-track + master L/R read lock-free into `Synth.meters` every frame (hot indicator tied to actual limiter gain reduction / ceiling).
+- [ ] `pocki_reset` (`START` double-tap panic) cleanly zeroes all delay lines, reverb tanks, and voice states without clicks.
+- [ ] **📱 RG35XX Plus check:** run all 4 tracks active with 4 FX slots each (including `echo` + `space`), heavy `PUMP`, and live `R2` sweeps at 60 fps. Confirm CPU < 50% of one core, 0 xruns, and clean loudness on the built-in speaker.
+
+---
+
+### N5 · Offline `.wav` Export (Loops & Songs)
+
+Because the DSP core is headless and deterministic, offline export needs **zero separate synthesis code**.
+
+- [ ] Create `pockimusi/src/synth/wav_export.lua`:
+  - Allocates a **second, isolated `PockiEngine`** (never disturbs live audio or leaks FX tails into the session).
+  - Snapshots the current session (or full Song) and steps `Song` + `Looper` + `Instruments:updateVoices` deterministically in fixed 128-sample slices (`dt = 128 / 44100`), stamping every event with exact sample offsets and calling `pocki_render()`.
+  - Supports two modes:
+    - **Loop export:** renders 2 passes and writes pass 2 (or 1 pass + reverb/delay tail) so reverb and echo wrap cleanly across the loop seam.
+    - **Song export:** renders the full recorded Song from bar 1 through `END` plus a 2-second reverb/echo ring-out tail (auto-trimmed once silent).
+  - Writes standard **16-bit PCM 44.1 kHz stereo `.wav`** (with option for 24-bit) to `exports/pockimusi_<slot>_<timestamp>.wav` inside the save/port folder.
+  - Runs chunked (~10 ms per frame via coroutine) so the UI stays responsive with a live export progress bar (`EXPORTING 42%...`).
+- [ ] Add `EXPORT LOOP WAV` and `EXPORT SONG WAV` (when a song exists) to the `SELECT + START` Menu (`src/menu.lua`).
+- [ ] Tests: export a 2-bar loop with drums + bass + pad + echo/reverb + pump; verify valid RIFF/WAVE header, exact expected sample count, non-silent stereo content, peak ≤ −0.3 dBFS, deterministic across two runs.
+
+---
+
+### N6 · Web Audio Engine v2 (`pockidsp.wasm` + `AudioWorklet`)
+
+Bring the **full** Audio Engine v2 (all 10 FX, stereo, resonant filters, limiter, sample-accurate timing) to the GitHub Pages browser build without forking `love.js` and without requiring `SharedArrayBuffer` / COOP-COEP headers.
+
+- [ ] Add `native/src/wasm_exports.c`: exports a static arena `PockiEngine` instance + linear-memory command buffer + `wasm_init(sr)`, `wasm_push_cmds(ptr, len)`, `wasm_render(out_l_ptr, out_r_ptr, frames)`, `wasm_telemetry_ptr()`.
+- [ ] Verify `zig cc -target wasm32-freestanding -O3 -fno-entry --export=...` produces a self-contained **~40–70 KB `pockidsp.wasm`** with zero WASI or JS math imports.
+- [ ] Create `web/pockidsp-worklet.js`:
+  - `AudioWorkletProcessor` instantiates `pockidsp.wasm` from the `ArrayBuffer` passed via `port.postMessage` on startup (works inside `AudioWorkletGlobalScope` with no `fetch`).
+  - Processes 128-sample browser audio blocks directly into `outputs[0][0]` (L) and `outputs[0][1]` (R) on the browser's real-time audio thread.
+  - Posts a compact `Float32Array` telemetry + `sample_pos` update back to the main thread every ~16 ms (~8 blocks).
+- [ ] Create `web/pockidsp-bridge.js` & update [tools/web_theme.py](../../tools/web_theme.py):
+  - Hooks browser user gesture (first key/click/gamepad event) to `audioCtx.resume()` and register `pockidsp-worklet.js` (handling Chrome, Firefox, Safari).
+  - Intercepts compact batched command frames emitted by `backend_web.lua` (e.g. `Module.print` prefix `@@PDSP:` — zero `eval`, ~0.05 ms/frame) and forwards them via `workletNode.port.postMessage`.
+  - Feeds telemetry (`sample_pos` + meters) back into Emscripten's in-memory `MEMFS` (read by `backend_web.lua` once per frame) — spike and measure latency/reliability in N6a.
+  - Supports browser `.wav` export via a Web Worker hosting `pockidsp.wasm` + Blob download link!
+- [ ] Create `pockimusi/src/synth/backend_web.lua`:
+  - Auto-selected when `love.system.getOS() == "Web"` and bridge handshake succeeds; falls back cleanly to `backend_love.lua` if `AudioWorklet` is unavailable.
+  - Batches all commands for a frame into one compact packet per `Synth:update(dt)`.
+- [ ] Test in Chrome, Firefox, and Safari (desktop + mobile) with keyboard and USB gamepad; verify all 10 FX, stereo, meters, and zero stutter.
+- [ ] Update [README.md](../../README.md) to remove the "Browser Audio: EFX disabled" caveat!
+
+---
+
+### N7 · Cross-Platform CI Packaging, Docs & Optional v2 Controls
+
+- [ ] Update [.github/workflows/ci.yml](../../.github/workflows/ci.yml):
+  - Install Zig, run `zig build test` (C unit tests), run `luajit tests/run.lua` (both `backend_love` and `backend_native`!).
+- [ ] Update [.github/workflows/release.yml](../../.github/workflows/release.yml):
+  - Cross-compile `native/` once and bundle the matching shared library into every platform package:
+    - **PortMaster (`Pockimusi-portmaster.zip`):** `pockimusi/libs/libpockidsp.so` (`aarch64-linux-gnu.2.31`), set library path in [Pockimusi.sh](../../Pockimusi.sh).
+    - **Linux / Steam Deck (`AppImage`):** bundle `libpockidsp.so` (`x86_64-linux-gnu.2.31`) inside the AppImage / next to runtime (update AppImage packaging step to unpack/repack cleanly with `libpockidsp.so` inside `usr/lib/`).
+    - **Windows (`Pockimusi-win64.zip`):** `pockidsp.dll` (`x86_64-windows-gnu`) beside `Pockimusi.exe`.
+    - **macOS (`Pockimusi-macos.zip`):** universal `libpockidsp.dylib` (`lipo` of `x86_64` + `arm64`) inside `Pockimusi.app/Contents/Frameworks/`.
+    - **Universal `Pockimusi.love`:** stays pure-Lua universal (auto-uses `backend_native` if a platform lib is beside it, otherwise cleanly falls back to `backend_love`).
+- [ ] Update [.github/workflows/web.yml](../../.github/workflows/web.yml):
+  - Compile `pockidsp.wasm` with Zig and copy `pockidsp.wasm`, `pockidsp-worklet.js`, `pockidsp-bridge.js` into `dist-web/`.
+- [ ] **Optional v2-unlocked UI rows (evaluate before adding — keep pages uncluttered per §4):**
+  - Mix page: per-track `PAN` (L/C/R).
+  - Track FX: `ECHO` sync division (`1/8`, `1/8D`, `1/4`, `3/16`), optional filter `RESO` feel.
+  - Wobble: lift `NEEDS_BRIGHT` restriction when on v2 so *every* pitched patch can wobble.
+- [ ] Update [SPEC.md](../SPEC.md) (§6, §9, §10), [ROADMAP.md](../ROADMAP.md), and [FUTURE_PLANS.md](../FUTURE_PLANS.md) (§9 points here).
+
+---
+
+## 6. Sound Library Mapping Reference
+
+### Pitched Patches (34 → 5 Topologies)
+
+Every sounding patch responds to `bright` (filter cutoff / FM index / formant morph) and `move` (stereo detune / drift / shimmer) in v2.
+
+| Topology | Patches (count) | Core DSP Recipe |
+| :-- | :-- | :-- |
+| **`voice_sub`** (Subtractive / Unison) | **16:** `bass_saw`, `bass_sub`, `bass_pluck`, `bass_808`, `bass_reese`, `bass_dnbsub`, `bass_hoover`, `lead_square`, `lead_saw`, `lead_pluck`, `lead_supersaw`, `pad_warm`, `pad_drone`, `pad_strings`, `pad_atmos`, `odd_swarm` *(+ future Brass wave)* | 1–5 PolyBLEP oscillators (saw/pulse/tri/sine, fixed-cent detune, stereo spread) + sub osc + click/air noise → resonant SVF LP/BP/HP with filter ADSR & velocity sensitivity → amp ADSR + pitch drop/dip env (`808`, `hoover`) + soft drive |
+| **`voice_fm`** (2–3 Op FM / Modal) | **7:** `lead_keys`, `pad_bell`, `harp`, `pluck_rhodes`, `pluck_kalimba`, `odd_gong`, `odd_reverse` | Phase-modulated carrier + 1–2 modulators with independent index decay envelopes; modal inharmonic mode for `kalimba`/`gong`; reverse time-envelope (`r = dur - t`) for `odd_reverse` |
+| **`voice_formant`** (Formant / Additive / Organ) | **8:** `bass_neuro`, `pad_choir`, `pad_vox`, `odd_talk`, `odd_throat`, `pluck_stab`, `odd_shepard`, `odd_just` | FM/saw/harmonic excitation → 2–3 parallel resonant bandpass formant filters (`F1`/`F2` morphed by `bright` or attack env for `neuro`/`vox`/`talk`/`throat`) + breath noise; additive ratio mode for `stab`/`shepard`/`just` |
+| **`voice_ks`** (Karplus-Strong) | **1:** `pluck_nylon` | Noise-burst excitation into fractional-delay ring buffer + 1-pole loop damping + body EQ |
+| **`voice_wave`** (4-bit Wavetable) | **1:** `odd_wave` | 32-step 4-bit quantized wavetable oscillator + optional SVF |
+| **No-op** | **1:** `silent` | No voice spawned (harmony-only track) |
+
+### Drum & Percussion Sounds (40 → Hybrid RT + PCM)
+
+| Strategy | Sounds (count) | Notes |
+| :-- | :-- | :-- |
+| **Real-time drum synths (`voice_drum.c`)** | **24:** `kick_808`, `kick_909`, `kick_lofi`, `kick_acoustic`, `kick_gabber`, `snare_analog`, `snare_tight`, `snare_lofi`, `snare_gated`, `snare_brush`, `hat_closed`, `hat_tick`, `hat_open`, `cym_ride`, `cym_crash`, `clap_studio`, `perc_snap`, `perc_shaker`, `perc_wood`, `perc_tom`, `perc_conga`, `perc_cowbell`, `perc_agogo`, `fx_zap` | Pitch-sweep sine/tri bodies, 6-osc metallic square bank, multi-burst clap env, SVF noise shaping, continuous velocity-to-brightness & subtle per-hit noise/pitch variation |
+| **C-pre-rendered PCM one-shots (`drum_pcm_gen.c`)** | **16:** `kick_funk`, `snare_funk`, `hat_acoustic`, `hat_half`, `hat_pedal`, `cym_ride_ac`, `cym_bell`, `cym_crash_ac`, `tom_high`, `tom_low`, `bongo_high`, `bongo_low`, `perc_tamb`, `perc_sidestick`, `fx_revsnare`, `fx_revcym` | Rendered once at C startup (~15 ms, ~2 MB RAM as `int16_t` with 2–3 noise variants on snares/hats/ride/bongos/tambourine), played through the PCM voice with pitch shift, velocity SVF, and hat choke |
+
+---
+
+## 7. Hardware (§10) Readiness & Out of Scope
+
+**Enforced throughout Phase N so Daisy Seed / Teensy 4.1 (§10) stays cheap:**
+- Zero heap allocation after `pocki_init` (exact memory footprint known at compile time via `pocki_mem_size()`).
+- Configurable profile macros (`POCKI_MAX_VOICES`, `POCKI_ENABLE_PCM_DRUMS`, `POCKI_REVERB_SIZE`) so an SRAM-constrained MCU can shrink delay buffers without touching DSP code.
+- Zero OS headers (`<pthread.h>`, `<stdio.h>`, `<stdlib.h>`, `<math.h>`) inside `native/src/` core files.
+
+**Explicitly out of scope for Phase N (follow-ons):**
+- User `.wav` sample browser / importer / sample-chop instrument (Phase J — unblocked by N3's PCM voice).
+- MIDI out / USB clock sync ([FUTURE_PLANS.md](../FUTURE_PLANS.md) §11).
+- Dedicated MCU board bring-up ([FUTURE_PLANS.md](../FUTURE_PLANS.md) §10).
+- Deleting `backend_love.lua` (kept as a lightweight safety net until v2 native + Web are battle-tested across a full release cycle).
