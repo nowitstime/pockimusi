@@ -144,7 +144,7 @@ The list shows six rows at a time and scrolls with the cursor (marks show when t
 | `A` | Grid for the active track (1/4 → 1/8 → 1/16 → 1/12T → FREE) |
 | `Y` + `UP / DOWN` | Swing for the active track, 50–75 % in 2 % steps |
 | `X` | Metronome click on / off |
-| `START` tap | Play / pause; double tap = reset playhead to 1.1 and silence everything still ringing (stuck notes, echo and reverb tails) |
+| `START` tap | Play / pause; double tap = reset playhead to 1.1 and silence everything still ringing (stuck notes, echo and reverb tails); it keeps playing if it was playing and waits there paused if it was paused |
 
 The D-pad holds the musical choices (key, scale), the shoulders the tempo. BPM, key, scale and bars are global. Grid and swing belong to the active track and are drawn in its colour. 
 
@@ -439,7 +439,7 @@ Event = {
   - **Go to** another slot: the loop on screen is kept in its slot first, so nothing is lost; no confirm. An empty slot starts a new pattern with the same instruments, sounds, tempo and key, and no notes.
   - **Copy** the loop on screen into another slot (the current pattern stays); over a full slot `B` asks and a second `B` copies.
   - **Clear** a slot (asks first). The slot on screen can't be cleared.
-- **Slots A–H**, one file each (`pattern_a.txt` … `pattern_h.txt`, next to the autosaves): `{slot="A",saved=<os.time>,session={...}}`. The list shows each slot's tempo, key, when it was saved, its instruments and a **little tape deck** in a small inset frame. `NOW` marks the slot on screen.
+- **Slots A–Z** in pages of 8 (A–H, I–P, Q–X, Y–Z; L1 / R1 turn the page in the list), one file each (`pattern_a.txt` … `pattern_z.txt`, next to the autosaves): `{slot="A",saved=<os.time>,session={...}}`. The list shows each slot's tempo, key, when it was saved, its instruments and a **little tape deck** in a small inset frame. `NOW` marks the slot on screen.
 - Later ❓: names, export the loop to `.wav`.
 
 ### 10.2 Song mode ✅ (details: [PHASE_M.md](PHASE_M.md), code `src/song.lua`, `src/ui/chrome/song.lua`)
@@ -447,7 +447,7 @@ Event = {
 Turn it on in the menu (`SONG MODE`, saved with the session). The instrument pages don't change; song mode adds one page (**S**), one strip and one red badge.
 
 - **Reaching S:** in song mode a `SELECT` tap on any track goes back to S, and on S it goes to track C (the one track the face buttons don't reach); a quick `SELECT + START` tap also goes to S. Song mode off, `SELECT` cycles 1 → 2 → 3 → 4 → C as before.
-- **S** is a page like the others in the song's aurora colour (`Config.COLORS.SONG`): the compass shows patterns A–H (lower case = empty, a number = its place in the queue, the playing one marked), the face diamond the four tracks, the middle NOW → NEXT, "in N beats", the bar progress and this pattern's chords.
+- **S** is a page like the others in the song's aurora colour (`Config.COLORS.SONG`): the compass shows a page of 8 patterns (A–H, I–P, Q–X, Y–Z; D-pad held + L1 / R1 turns the page, and S opens on the playing pattern's page) (lower case = empty, a number = its place in the queue, the playing one marked), the face diamond the four tracks, the middle NOW → NEXT, "in N beats", the bar progress and this pattern's chords.
 
 | On S | Clock running | Clock stopped (writing) |
 | :-- | :-- | :-- |

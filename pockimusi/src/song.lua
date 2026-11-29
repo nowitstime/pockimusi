@@ -1,7 +1,7 @@
 -- ============================================================================
 -- src/song.lua — Song mode (PHASE_M): switching patterns while playing
 --
--- The patterns are the living slots A–H (src/patterns.lua). This module
+-- The patterns are the living slots A–Z (src/patterns.lua). This module
 -- switches between them without stopping the clock:
 --
 --   queue   one or more slots, played in order, each switching in at the end
@@ -13,6 +13,7 @@
 -- The S page (reached with SELECT taps after track C, or a quick SELECT +
 -- START tap from anywhere) is where you perform it:
 --   D-pad held + B / A / Y / X   queue / cut / copy here / hold: clear
+--   D-pad held + L1 / R1         the page of slots: A-H, I-P, Q-X, Y-Z
 --   face alone                   go to that track (B 1, A 2, Y 3, X 4)
 --   L1 / R1                      fade out / in (R2 + L1 / R1 on any page)
 -- In song mode a mute (R2 + face) lands on the next bar.
@@ -74,11 +75,33 @@ local Song = {
     FILE = "song.txt",
 }
 
--- The D-pad directions and the slots they point at
-Song.DIR_SLOT = { UP = "A", UP_RIGHT = "B", RIGHT = "C", DOWN_RIGHT = "D",
-                  DOWN = "E", DOWN_LEFT = "F", LEFT = "G", UP_LEFT = "H" }
-Song.SLOT_DIR = {}
-for d, s in pairs(Song.DIR_SLOT) do Song.SLOT_DIR[s] = d end
+-- The D-pad directions, clockwise from UP: each points at one slot of the
+-- page showing (page 1: UP = A ... UP_LEFT = H; page 2: UP = I ...)
+Song.DIRS = { "UP", "UP_RIGHT", "RIGHT", "DOWN_RIGHT", "DOWN", "DOWN_LEFT", "LEFT", "UP_LEFT" }
+Song.DIR_INDEX = {}
+for i, d in ipairs(Song.DIRS) do Song.DIR_INDEX[d] = i end
+Song.slotPage = 1     -- the page of slots the compass shows
+
+-- The slot a direction points at on the page showing (nil: none, as on the
+-- last page's empty points)
+function Song:slotAt(dir)
+    local i = dir and self.DIR_INDEX[dir]
+    return i and Patterns.pageSlot(self.slotPage, i) or nil
+end
+
+-- The direction that points at `slot`, if it is on the page showing
+function Song:dirOf(slot)
+    local i = Patterns.indexOf(slot)
+    if not i or Patterns.pageOf(slot) ~= self.slotPage then return nil end
+    return self.DIRS[(i - 1) % Patterns.PAGE_SIZE + 1]
+end
+
+-- Show another page of slots (wraps round)
+function Song:stepSlotPage(delta)
+    self.slotPage = ((self.slotPage - 1 + delta) % Patterns.PAGES) + 1
+    Looper:showToast("PATTERNS " .. Patterns.pageLabel(self.slotPage)
+        .. string.format("  (PAGE %d OF %d)", self.slotPage, Patterns.PAGES))
+end
 local FACE_TRACK = { B = 1, A = 2, Y = 3, X = 4 }
 
 local function log(msg)
@@ -230,6 +253,8 @@ function Song:goToPage()
     if not self.page then
         require("src.instruments"):releaseAll()
         self:refreshSummaries()
+        -- the compass opens on the page of the pattern playing
+        if Session.patternSlot then self.slotPage = Patterns.pageOf(Session.patternSlot) end
     end
     self.page = true
     Looper:showToast("S: SONG - HOLD THE D-PAD FOR PATTERNS")
@@ -388,17 +413,26 @@ end
 
 -- The S page's buttons (called by Modes while the page owns the controls)
 function Song:updatePage(dt)
-    local slot = self.DIR_SLOT[Input:get8WayDirection()]
+    local dir = Input:get8WayDirection()
+    if dir == "NEUTRAL" then dir = nil end
+    -- D-pad held: L1 / R1 turn the page of slots (instead of fading)
+    if dir and (Input.pressed.L1 or Input.pressed.R1) and not (Input.pressed.L1 and Input.pressed.R1) then
+        self:stepSlotPage(Input.pressed.L1 and -1 or 1)
+    end
+    local slot = self:slotAt(dir)
     if slot ~= self.pointing then self.copyConfirm, self.clearHold = nil, 0.0 end
     self.pointing = slot
 
     local writing = self:writing()
-    if writing then
+    if dir then
+        -- the shoulders belong to the page turn while the D-pad is held
+    elseif writing then
         if Input.pressed.L1 then self:moveCursor(-1) end
         if Input.pressed.R1 then self:moveCursor(1) end
     elseif Input.down.L1 and not Input.down.R1 then self.fadeDir = -1
     elseif Input.down.R1 and not Input.down.L1 then self.fadeDir = 1 end
 
+    if dir and not slot then return end       -- an empty point on the last page
     if not slot then
         for btn, t in pairs(FACE_TRACK) do
             if Input.pressed[btn] then return self:leavePage(t) end

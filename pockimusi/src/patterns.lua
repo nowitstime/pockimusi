@@ -1,12 +1,12 @@
 -- ============================================================================
--- src/patterns.lua — Pattern slots A–H: save the loop you have, try another
+-- src/patterns.lua — Pattern slots A–Z: save the loop you have, try another
 --
 -- A pattern is the whole session as it is now (Session.snapshot): the four
 -- tracks with their instruments, sounds, effects and notes, track C's chords,
 -- tempo, key and scale. That is also what a scene in song mode will be
 -- (FUTURE_PLANS §8.1), so these slots become the song's building blocks.
 --
--- Each slot is its own file, pattern_a.txt .. pattern_h.txt, next to the
+-- Each slot is its own file, pattern_a.txt .. pattern_z.txt, next to the
 -- autosave files:  {slot="A",saved=<os.time>,session={...}}
 -- Writing one slot can never spoil another. The autosave keeps working as
 -- before: it is always the loop on screen, whichever slot it came from.
@@ -17,9 +17,37 @@ local Session = require("src.session")
 local Looper  = require("src.looper")
 
 local Patterns = {
-    SLOTS = { "A", "B", "C", "D", "E", "F", "G", "H" },
+    SLOTS = {},        -- "A" .. "Z"
+    PAGE_SIZE = 8,     -- slots per page: one per D-pad direction (A-H, I-P, Q-X, Y-Z)
     writes = {},       -- slot -> how many times its file was written this run
 }
+for i = 1, 26 do Patterns.SLOTS[i] = string.char(64 + i) end
+Patterns.PAGES = math.ceil(#Patterns.SLOTS / Patterns.PAGE_SIZE)
+
+-- Pages of slots: page p holds slots (p - 1) * 8 + 1 .. p * 8 (the last one
+-- fewer). pageOf("J") = 2; pageSlot(2, 1) = "I"; pageLabel(2) = "I-P"
+function Patterns.indexOf(slot)
+    for i, s in ipairs(Patterns.SLOTS) do
+        if s == slot then return i end
+    end
+    return nil
+end
+
+function Patterns.pageOf(slot)
+    local i = Patterns.indexOf(slot)
+    return i and math.floor((i - 1) / Patterns.PAGE_SIZE) + 1 or 1
+end
+
+function Patterns.pageSlot(page, n)
+    if n < 1 or n > Patterns.PAGE_SIZE then return nil end
+    return Patterns.SLOTS[(page - 1) * Patterns.PAGE_SIZE + n]
+end
+
+function Patterns.pageLabel(page)
+    local first = Patterns.pageSlot(page, 1)
+    local last = Patterns.SLOTS[math.min(#Patterns.SLOTS, page * Patterns.PAGE_SIZE)]
+    return first == last and first or (first .. "-" .. last)
+end
 
 local function log(msg)
     print("[Pockimusi] " .. msg)

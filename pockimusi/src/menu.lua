@@ -11,7 +11,7 @@
 --   START         close
 --
 -- Items:
---   GO TO PATTERN switch to slot A–H; the loop on screen is kept in its own
+--   GO TO PATTERN switch to slot A–Z (a page of 8 at a time, L1 / R1 turn it); the loop on screen is kept in its own
 --                 slot first (living slots, src/patterns.lua). An empty slot
 --                 starts a new pattern with the same setup
 --   COPY PATTERN  the loop on screen into another slot (asks if it's full)
@@ -195,6 +195,15 @@ local function updateSlots(menu)
     local n = #Patterns.SLOTS
     if Input.repeated.UP or Input.repeated.DOWN then
         menu.slotRow = wrap(menu.slotRow + (Input.repeated.UP and -1 or 1), n)
+        menu.confirm = nil
+    end
+    -- L1 / R1: the page before / after, on the same row of it
+    if (Input.pressed.L1 or Input.pressed.R1) and not (Input.pressed.L1 and Input.pressed.R1) then
+        local size = Patterns.PAGE_SIZE
+        local page = math.floor((menu.slotRow - 1) / size)
+        local pages = Patterns.PAGES
+        page = (page + (Input.pressed.L1 and -1 or 1)) % pages
+        menu.slotRow = math.min(n, page * size + (menu.slotRow - 1) % size + 1)
         menu.confirm = nil
     end
     if Input.pressed.A then

@@ -11,6 +11,7 @@ local Session  = require("src.session")
 local Theory   = require("src.theory")
 local Harmony  = require("src.harmony")
 local Song     = require("src.song")
+local Patterns = require("src.patterns")
 
 local math_floor = math.floor
 
@@ -21,7 +22,9 @@ return function(Chrome)
 -- while the D-pad is held. Returns dpad, face, activeMap, guideDir.
 function Chrome:songLabels()
     local dpad, face, active = {}, {}, {}
-    for slot, dir in pairs(Song.SLOT_DIR) do
+    for _, dir in ipairs(Song.DIRS) do
+        local slot = Song:slotAt(dir)
+        if not slot then break end              -- the last page's empty points
         local sum = Song.summaries[slot]
         local empty = (not sum or sum.empty) and slot ~= Session.patternSlot
         local label = empty and slot:lower() or slot
@@ -46,7 +49,7 @@ function Chrome:songLabels()
             active[btn] = t and t.muted or false
         end
     end
-    local guide = Session.patternSlot and Song.SLOT_DIR[Session.patternSlot] or nil
+    local guide = Session.patternSlot and Song:dirOf(Session.patternSlot) or nil
     return dpad, face, active, guide
 end
 
@@ -66,7 +69,7 @@ function Chrome:drawSongView(accent)
     if Song.pointing then
         local slot = Song.pointing
         local sum = Song.summaries[slot] or { empty = true }
-        centre("POINTING AT", self.fontTiny, 92, C.MUTED)
+        centre("PATTERNS " .. Patterns.pageLabel(Song.slotPage) .. "  -  L1 / R1 MORE", self.fontTiny, 92, C.MUTED)
         centre(slot, f, 106, C.TEXT)
         if slot == Session.patternSlot then
             centre("PLAYING NOW", self.fontSmall, 170, accent)

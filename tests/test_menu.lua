@@ -1,4 +1,4 @@
--- The menu (hold SELECT + START) and pattern slots A–H
+-- The menu (hold SELECT + START) and pattern slots A–Z
 local H = require("helpers")
 
 local function boot(keep)
@@ -45,6 +45,32 @@ local function goToSlot(M, slot)
 end
 
 return {
+    { "26 pattern slots, A-Z, a page of 8 at a time: L1 / R1 turn it", function()
+        local M = boot()
+        H.eq(#M.Patterns.SLOTS, 26, "A-Z")
+        H.eq(M.Patterns.SLOTS[26], "Z", "ends on Z")
+        H.eq(M.Patterns.pageLabel(4), "Y-Z", "the last page")
+        openMenu()
+        goTo(M, "GOTO"); H.tap("B")
+        H.eq(M.Patterns.SLOTS[M.Menu.slotRow], "A", "on A")
+        H.tap("DOWN"); H.tap("R1")
+        H.eq(M.Patterns.SLOTS[M.Menu.slotRow], "J", "same row, next page")
+        H.tap("R1"); H.tap("R1")
+        H.eq(M.Patterns.SLOTS[M.Menu.slotRow], "Z", "the last page has two")
+        H.tap("R1")
+        H.eq(M.Patterns.SLOTS[M.Menu.slotRow], "B", "wraps round")
+        H.tap("UP"); H.tap("UP")
+        H.eq(M.Patterns.SLOTS[M.Menu.slotRow], "Z", "UP from A wraps to Z")
+        H.play(0.1)                                     -- the list draws
+        H.tap("B"); H.play(0.1)
+        H.eq(M.Session.patternSlot, "Z", "now on Z")
+        H.truthy(H.files["pattern_z.txt"], "Z written")
+        local snap = M.Session.snapshot()
+        M.Session.patternSlot = nil
+        M.Session.restore(snap)
+        H.eq(M.Session.patternSlot, "Z", "Z survives a save and load")
+    end },
+
     { "holding SELECT + START a moment opens the menu", function()
         local M = boot()
         H.hold("SELECT", "START"); H.play(0.15)
