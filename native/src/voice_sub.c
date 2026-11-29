@@ -275,8 +275,9 @@ void pocki_sub_init_voice(PockiVoice *v, const PockiCmd *c, float sr, uint32_t *
     v->cutoff_base  = p.cutoff_base;
     v->bright_oct   = p.bright_oct;
     v->fenv_oct     = p.fenv_oct;
+    const float decay_mod = (c->f7 > 0.0f) ? pocki_clampf(c->f7, 0.1f, 4.0f) : 1.0f;
     v->fenv_atk     = pocki_maxf(p.fenv_atk, 0.001f);
-    v->fenv_dec     = pocki_maxf(p.fenv_dec, 0.01f);
+    v->fenv_dec     = pocki_maxf(p.fenv_dec * decay_mod, 0.01f);
     v->fenv_sus     = p.fenv_sus;
     v->fenv_val     = 0.0f;
     v->fenv_stage   = 0u;
@@ -298,8 +299,8 @@ void pocki_sub_init_voice(PockiVoice *v, const PockiCmd *c, float sr, uint32_t *
     v->glide_rate   = c->f5 > 0.0f ? c->f5 : 18.0f;
 
     v->attack_sec  = c->f2 >= 0.0f ? pocki_maxf(c->f2, 0.002f) : p.amp_atk;
-    v->decay_sec   = p.amp_dec;
-    v->release_sec = c->f3 >= 0.0f ? pocki_maxf(c->f3, 0.01f) : p.amp_rel;
+    v->decay_sec   = p.amp_dec * decay_mod;
+    v->release_sec = c->f3 >= 0.0f ? pocki_maxf(c->f3, 0.01f) : pocki_maxf(p.amp_rel * decay_mod, 0.01f);
     v->sustain_lvl = p.amp_sus;
     v->env_stage   = ENV_ATTACK;
     v->env         = 0.0f;
@@ -507,8 +508,8 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
             br[n] += or_ * env * gain_r;
         }
         v->phase2 = ph2; v->phase3 = ph3; v->phase4 = ph4;
-        v->filter_r.ic1eq = ic1_r;
-        v->filter_r.ic2eq = ic2_r;
+        v->filter_r.ic1eq = pocki_flush_zero(ic1_r);
+        v->filter_r.ic2eq = pocki_flush_zero(ic2_r);
 
     } else if (v->osc_mode == SUB_OSC_UNISON2) {
         /* Stereo detuned 2-saw unison + optional centered sub (bass_reese, lead_saw/Valves) */
@@ -572,8 +573,8 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
             br[n] += or_ * env * gain_r;
         }
         v->phase2 = ph2;
-        v->filter_r.ic1eq = ic1_r;
-        v->filter_r.ic2eq = ic2_r;
+        v->filter_r.ic1eq = pocki_flush_zero(ic1_r);
+        v->filter_r.ic2eq = pocki_flush_zero(ic2_r);
 
     } else if (v->osc_mode == SUB_OSC_SINE) {
         /* Sine + optional sub (bass_sub, bass_808, bass_dnbsub) */
@@ -659,6 +660,6 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
     v->sub_phase = sub_p;
     v->env       = env;
     v->env_stage = stg;
-    v->filter_l.ic1eq = ic1_l;
-    v->filter_l.ic2eq = ic2_l;
+    v->filter_l.ic1eq = pocki_flush_zero(ic1_l);
+    v->filter_l.ic2eq = pocki_flush_zero(ic2_l);
 }

@@ -93,6 +93,7 @@ typedef struct {
     uint64_t sample_pos;  /* authoritative audio clock (rendered frames) */
     uint32_t active_voices;
     uint32_t xruns;       /* audio buffer underruns (diagnostics) */
+    uint32_t cmd_drops;   /* dropped commands if SPSC ring or pending queue overflowed */
 } PockiTelemetry;
 
 /* Lifecycle & memory (zero malloc inside core) */
@@ -143,6 +144,7 @@ POCKI_API void pocki_bench_setup(PockiEngine *eng);
 POCKI_API int  pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames);
 POCKI_API void pocki_host_stop(void);
 POCKI_API int  pocki_host_is_running(void);
+POCKI_API int  pocki_host_poll(void);
 POCKI_API const char *pocki_host_backend_name(void);
 
 #ifdef __cplusplus

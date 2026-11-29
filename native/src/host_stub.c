@@ -18,6 +18,10 @@ int pocki_host_is_running(void) {
     return 0;
 }
 
+int pocki_host_poll(void) {
+    return 0;
+}
+
 const char *pocki_host_backend_name(void) {
     return "unavailable";
 }

@@ -69,6 +69,7 @@ enum {
 
 typedef struct {
     uint64_t at_sample;
+    uint64_t seq;          /* render-thread arrival order for strict FIFO at equal at_sample */
     uint32_t voice_id;
     uint16_t idx;          /* patch_idx or drum_idx */
     uint8_t  type;
@@ -84,6 +85,7 @@ typedef struct {
     float    f4;
     float    f5;
     float    f6;
+    float    f7;           /* decay_mod */
 } PockiCmd;
 
 /* --------------------------------------------------------------------------
@@ -285,14 +287,16 @@ struct PockiEngine {
     _Atomic uint_least32_t cmd_tail;
     PockiCmd cmd_ring[POCKI_CMD_QUEUE_SIZE];
 
-    /* Render-thread-only pending queue for future-timestamped events */
+    /* Render-thread-only sorted pending queue for future-timestamped events */
     PockiCmd pending[POCKI_PENDING_MAX];
     uint32_t pending_count;
+    uint64_t cmd_seq;
 
     /* Lock-free seqlock telemetry */
     _Atomic uint_least32_t telem_seq;
     PockiTelemetry telem_buf;
     _Atomic uint_least32_t xruns;
+    _Atomic uint_least32_t cmd_drops;
 
     /* Master & transport state */
     float   master_vol_target;

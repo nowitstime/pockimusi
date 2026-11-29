@@ -27,6 +27,11 @@ static inline float pocki_fabsf(float x) {
     v.u &= 0x7fffffffu;
     return v.f;
 }
+/* Portable flush-to-zero for recursive DSP states (prevents x86_64/WASM
+ * subnormal CPU blow-up during silent tails without arch-specific FPU flags). */
+static inline float pocki_flush_zero(float x) {
+    return (pocki_fabsf(x) < 1e-15f) ? 0.0f : x;
+}
 static inline int pocki_isnanf(float x) {
     return x != x;
 }
@@ -169,8 +174,8 @@ static inline void pocki_svf_step(PockiSVF *f, float v0,
     float v3 = v0 - f->ic2eq;
     float v1 = f->a1 * f->ic1eq + f->a2 * v3;
     float v2 = f->ic2eq + f->a2 * f->ic1eq + f->a3 * v3;
-    f->ic1eq = 2.0f * v1 - f->ic1eq;
-    f->ic2eq = 2.0f * v2 - f->ic2eq;
+    f->ic1eq = pocki_flush_zero(2.0f * v1 - f->ic1eq);
+    f->ic2eq = pocki_flush_zero(2.0f * v2 - f->ic2eq);
     if (out_lp) *out_lp = v2;
     if (out_bp) *out_bp = v1;
     if (out_hp) *out_hp = v0 - f->k * v1 - v2;

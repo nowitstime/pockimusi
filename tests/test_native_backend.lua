@@ -117,15 +117,25 @@ return {
             H.eq(#S.patchOrder, 34, "native backend installs all 34 patches")
             H.eq(#S.drumCatalog, 40, "native backend installs all 40 drums")
 
-            -- Sync mix & track FX
+            -- Sync mix & REAL Looper track FX shape (track.fx.slots / track.fx.on / track.fx[id])
             local trk1 = L.tracks[1]
             local trk2 = L.tracks[2]
             trk2.pump = 4
-            trk1.fx = { "tone", "drive", "echo", "space" }
-            trk1.fxActive = { tone = true, drive = false, echo = true, space = true }
-            trk1.fxAmount = { tone = 0.2, drive = 0.2, echo = 0.4, space = 0.4 }
-            S:configureTrackFx(trk1)
+            L:toggleTrackFx(1, "X")       -- TONE on
+            L:adjustTrackFx(1, "X", -0.3) -- 20%
+            L:toggleTrackFx(1, "A")       -- ECHO on
+            L:adjustTrackFx(1, "A", 0.2)  -- 70%
+            L:toggleTrackFx(1, "B")       -- SPACE on
+            L:adjustTrackFx(1, "B", 0.3)  -- 80%
             S:syncState(L)
+
+            -- Verify Track FX (echo + space) actually produce a ringing tail in C
+            S:trigger("snare_analog", 0, 0.95, 0.4, nil, 0.8, trk1, 1.0)
+            for _ = 1, 30 do BN:render(nil, 256) end -- ~174 ms (past dry snare decay)
+            local tailBuf = BN:render(nil, 256)
+            H.truthy(peakOf(tailBuf, 256) > 0.002, "real Looper Track FX (echo+space) rang out in C")
+            S:panic()
+            BN:render(nil, 512)
 
             -- Pitched note lifecycle + full N0 Voice facade methods
             local v = S:noteOn("bass_reese", 0, 0.9, { track = trk1, bright = 0.8, move = 0.4 })
@@ -171,15 +181,47 @@ return {
             local afterPanic = BN:render(nil, 512)
             H.eq(peakOf(afterPanic, 512), 0.0, "panic cleared all voices & FX tails to digital silence")
 
-            -- On-device benchmark API
+            -- On-device benchmark API (including silent-tail denormal check)
             local bench = S:runAudioBench(0.25, 256)
             H.truthy(bench.ok, "runAudioBench succeeded")
             H.truthy(bench.activeVoices >= 24, "benchmark exercised >= 24 voices")
             H.truthy(bench.cpuPct > 0 and bench.cpuPct < 35.0, "benchmark passed <35% gate")
+            H.truthy(bench.denormalOk, "silent tail passed denormal check")
             H.truthy(bench.pass, "bench.pass is true")
         end)
 
         BN:shutdown()
+        S:selectBackend("love")
+        if not ok then error(err, 0) end
+    end },
+
+    { "When love.audio is nil and native fails to load, Synth falls back to silent backend without crashing", function()
+        local M = H.fresh({ realSynth = true })
+        local S = M.Synth
+        local origAudio = love.audio
+        local origNative = package.loaded["src.synth.backend_native"]
+        local origPreload = package.preload["src.synth.backend_native"]
+
+        local ok, err = pcall(function()
+            love.audio = nil
+            package.loaded["src.synth.backend_native"] = {
+                name = "native",
+                isAvailable = function() return false end,
+                getLastError = function() return "mock dlopen failure" end,
+            }
+            local chosen = S:selectBackend("native")
+            H.eq(chosen, "silent", "selected safe silent backend instead of crashing in backend_love")
+            H.truthy(S.bootWarning and S.bootWarning:find("AUDIO V2 FAILED", 1, true), "bootWarning populated")
+            S:init()
+            H.eq(#S.patchOrder, 34, "silent backend still populates patch catalog for UI/Menu")
+            H.eq(S:noteOn("bass_saw", 0, 0.8), nil, "silent noteOn is safe no-op")
+            S:update(1 / 60)
+            S:panic()
+        end)
+
+        love.audio = origAudio
+        package.loaded["src.synth.backend_native"] = origNative
+        package.preload["src.synth.backend_native"] = origPreload
         S:selectBackend("love")
         if not ok then error(err, 0) end
     end },

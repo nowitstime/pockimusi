@@ -7,6 +7,7 @@
  * reset tail clearing, seqlock telemetry, and bit-exact determinism.
  */
 
+#define _POSIX_C_SOURCE 199309L
 #include "pockidsp.h"
 #include "../src/dsp_math.h"
 
@@ -14,6 +15,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+static double test_now_sec(void) {
+#if defined(CLOCK_MONOTONIC)
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+#else
+    return (double)clock() / (double)CLOCKS_PER_SEC;
+#endif
+}
 
 #define SR 44100.0f
 #define LIMITER_LOOKAHEAD 96
@@ -476,6 +488,101 @@ static int test_n2_vertical_slice(void) {
     return 1;
 }
 
+/* 16. Denormal protection: 60s silent tail decays to exact 0.0 with zero CPU blow-up */
+static int test_denormal_silent_tail(void) {
+    PockiEngine *eng = alloc_engine(401u);
+    CHECK(eng != NULL, "alloc_engine");
+    pocki_bench_setup(eng);
+
+    float buf[256 * 2];
+    const uint32_t blocks_2s = (uint32_t)((2.0f * SR) / 256.0f);
+    double t0 = test_now_sec();
+    for (uint32_t b = 0; b < blocks_2s; b++) pocki_render(eng, buf, 256u);
+    double active_per_s = (test_now_sec() - t0) / 2.0;
+
+    /* Release all 24 voices */
+    for (uint32_t vid = 1u; vid <= 24u; vid++) {
+        CHECK(pocki_cmd_note_off(eng, 0u, vid, 0.0f), "release bench voice");
+    }
+
+    /* Render 55s to let reverb/echo tails fully decay, then time final 5s (60s total) */
+    const uint32_t blocks_55s = (uint32_t)((55.0f * SR) / 256.0f);
+    const uint32_t blocks_5s  = (uint32_t)((5.0f * SR) / 256.0f);
+    for (uint32_t b = 0; b < blocks_55s; b++) pocki_render(eng, buf, 256u);
+
+    double t1 = test_now_sec();
+    float tail_pk = 0.0f;
+    for (uint32_t b = 0; b < blocks_5s; b++) {
+        pocki_render(eng, buf, 256u);
+        float p = peak_buf(buf, 256u);
+        if (p > tail_pk) tail_pk = p;
+    }
+    double silent_per_s = (test_now_sec() - t1) / 5.0;
+
+    CHECK(tail_pk == 0.0f, "silent tail decayed to exact 0.0 (no lingering subnormals)");
+    CHECK(silent_per_s <= active_per_s * 1.25 + 0.002,
+          "silent tail cost stayed <= active 24-voice cost (no denormal blow-up)");
+    free(eng);
+    return 1;
+}
+
+/* 17. Pending queue strict FIFO order at equal timestamps + due pending before new immediate */
+static int test_pending_fifo_order(void) {
+    PockiEngine *eng = alloc_engine(402u);
+    CHECK(eng != NULL, "alloc_engine");
+    PockiNoteOpts opts = default_opts(4);
+    opts.no_attack = 1u;
+    opts.release_sec = 0.01f;
+
+    /* Case A: note_on then note_off queued at the exact same future sample 128 -> note_off wins cleanly */
+    CHECK(pocki_cmd_note_on(eng, 128u, 1u, 1u, 10u, 0.0f, 0.9f, &opts), "on @ 128");
+    CHECK(pocki_cmd_note_off(eng, 128u, 1u, 0.005f), "off @ 128");
+
+    /* Case A2: 3 commands A,B,C at identical sample 128 (on, off, on) -> swap-remove would run A,C,B
+     * leaving voice 3 OFF; strict FIFO runs A,B,C leaving voice 3 sounding! */
+    CHECK(pocki_cmd_note_on(eng, 128u, 3u, 1u, 10u, 4.0f, 0.9f, &opts), "A: on v3 @ 128");
+    CHECK(pocki_cmd_note_off(eng, 128u, 3u, 0.005f), "B: off v3 @ 128");
+    CHECK(pocki_cmd_note_on(eng, 128u, 3u, 1u, 10u, 4.0f, 0.9f, &opts), "C: on v3 @ 128");
+
+    /* Case B: pending note_on queued for sample 256, then later immediate note_off (at_sample=0)
+     * pushed right when sample_pos == 256 -> pending note_on runs FIRST, then immediate note_off! */
+    CHECK(pocki_cmd_note_on(eng, 256u, 2u, 2u, 10u, 7.0f, 0.9f, &opts), "pending on @ 256");
+
+    float buf[256 * 2];
+    pocki_render(eng, buf, 256u); /* sample_pos is now 256; v1 released @ 128, v3 still active */
+    CHECK(pocki_cmd_note_off(eng, 0u, 2u, 0.005f), "immediate off @ sample 256");
+
+    for (int i = 0; i < 6; i++) pocki_render(eng, buf, 256u);
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 1u, "strict FIFO: v1 & v2 released, v3 (A,B,C) still active");
+    CHECK(pocki_cmd_note_off(eng, 0u, 3u, 0.005f), "release v3");
+    for (int i = 0; i < 6; i++) pocki_render(eng, buf, 256u);
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 0u, "v3 released cleanly");
+    free(eng);
+    return 1;
+}
+
+/* 18. Command drop telemetry when SPSC ring overflows */
+static int test_cmd_drops_telemetry(void) {
+    PockiEngine *eng = alloc_engine(403u);
+    CHECK(eng != NULL, "alloc_engine");
+    int ok_count = 0, drop_count = 0;
+    for (int i = 0; i < 520; i++) {
+        if (pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u)) ok_count++;
+        else drop_count++;
+    }
+    CHECK(ok_count == 512 && drop_count == 8, "512 ring capacity and 8 drops reported");
+    float buf[64 * 2];
+    pocki_render(eng, buf, 64u);
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.cmd_drops == 8u, "telemetry.cmd_drops recorded 8 dropped commands");
+    free(eng);
+    return 1;
+}
+
 static void run_test(const char *name, int (*fn)(void)) {
     if (fn()) {
         printf("  PASS  %s\n", name);
@@ -503,6 +610,9 @@ int main(void) {
     run_test("cancel_future",               test_cancel_future);
     run_test("render_i16",                  test_render_i16);
     run_test("n2_vertical_slice",           test_n2_vertical_slice);
+    run_test("denormal_silent_tail",        test_denormal_silent_tail);
+    run_test("pending_fifo_order",          test_pending_fifo_order);
+    run_test("cmd_drops_telemetry",         test_cmd_drops_telemetry);
     printf("Result: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

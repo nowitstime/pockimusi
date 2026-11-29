@@ -47,6 +47,11 @@ function love.load()
     Patterns.ensureSlot()      -- and always lives in a pattern slot
     Song:load()                -- the song (song mode)
     Synth:startPregen()        -- the other sounds, a little each frame
+    if Synth.bootWarning then
+        Looper:showToast(Synth.bootWarning)
+        Looper.toastTimer = 6.0
+        print("[Pockimusi] WARNING: " .. Synth.bootWarning)
+    end
     -- Boot cost, to the PortMaster log (log.txt) on the device
     print(string.format("[Pockimusi] loaded in %.2fs", love.timer.getTime() - t0))
 end

@@ -51,6 +51,7 @@ typedef struct {
     uint64_t sample_pos;
     uint32_t active_voices;
     uint32_t xruns;
+    uint32_t cmd_drops;
 } PockiTelemetry;
 
 size_t pocki_mem_size(void);
@@ -92,6 +93,7 @@ void pocki_bench_setup(PockiEngine *eng);
 int  pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames);
 void pocki_host_stop(void);
 int  pocki_host_is_running(void);
+int  pocki_host_poll(void);
 const char *pocki_host_backend_name(void);
 ]]
 end
@@ -438,7 +440,12 @@ local BackendNative = {
     _lastSamplePos = 0,
     _lastActiveVoices = 0,
     _lastXruns = 0,
+    _lastCmdDrops = 0,
 }
+
+function BackendNative.getLastError()
+    return BackendNative._lastError or lastLoadError
+end
 
 function BackendNative.isAvailable()
     local lib = loadNativeLib()
@@ -568,6 +575,10 @@ function BackendNative:init(facade, opts)
         end
     end
 
+    if self._shimActive == "none" then
+        facade.bootWarning = "AUDIO V2 SHIM FAILED (" .. tostring(self._lastError or "unknown") .. ") - CHECK AUDIO SHIM IN MENU"
+    end
+
     if print then
         print(string.format("[Pockimusi] native audio core ready (%s, shim=%s, arena=%d bytes)",
             tostring(path), self._shimActive, sz))
@@ -670,11 +681,12 @@ function BackendNative:trigger(facade, soundName, pitchSemis, volume, decayMod, 
             atSample = atSample,
         })
         if v then
-            -- Schedule note-off in C after a short pluck impulse (25 ms)
-            local base = (atSample > 0) and atSample or self._lastSamplePos
+            -- Schedule note-off in C after a short pluck impulse (25 ms) using fresh audio clock
+            local base = (atSample > 0) and atSample or (self:getSamplePos() + (Config.NATIVE_BLOCK_FRAMES or 256))
             local offAt = base + math.floor(Config.SAMPLE_RATE * 0.025)
             self._lib.pocki_cmd_note_off(self._eng, offAt, v.id, v.releaseTime)
-            v.released = true
+            v._schedRelDelay = 0.025
+            v._schedDamp = v.releaseTime
         end
         return v
     end
@@ -728,17 +740,21 @@ function BackendNative:startPregen() end
 function BackendNative:stopPregen() end
 function BackendNative:stepPregen() end
 
+local FX_SLOT_BUTTONS  = { "X", "Y", "A", "B" }
+local DEFAULT_FX_SLOTS = { X = "tone", Y = "drive", A = "echo", B = "space" }
+
 function BackendNative:configureTrackFx(_facade, track)
     if not (self._eng and track and track.slot) then return end
-    local fx = track.fx or {}
-    local active = track.fxActive or {}
-    local amt = track.fxAmount or {}
+    local fx = track.fx
+    if not fx then return end
+    local slots = fx.slots or DEFAULT_FX_SLOTS
+    local onMap = fx.on or {}
     for s = 1, 4 do
-        local id = fx[s]
+        local id = slots[FX_SLOT_BUTTONS[s]]
         local def = id and Catalog.FX_BY_ID[id]
         local fxIdx = def and def.index or 0
-        local on = (id and active[id]) and 1 or 0
-        local a = (id and amt[id]) or 0.5
+        local on = (id and onMap[id]) and 1 or 0
+        local a = (id and fx[id]) or 0.5
         self._lib.pocki_cmd_track_fx(self._eng, track.slot, s - 1, fxIdx, on, a)
     end
 end
@@ -753,9 +769,9 @@ function BackendNative:syncMix(_facade, state)
 
     local Looper = package.loaded["src.looper"]
     local beatPhase = 0.0
-    if Looper and Looper.playing and Looper.loopLength and Looper.loopLength > 0 then
-        local beatLen = 60.0 / math_max(30.0, state.bpm or 115.0)
-        beatPhase = ((Looper.playhead or 0.0) % beatLen) / beatLen
+    if Looper and Looper.playing then
+        local ppqn = Looper.PPQN or 480
+        beatPhase = ((Looper.tick or 0.0) % ppqn) / ppqn
     end
 
     self._lib.pocki_cmd_master(
@@ -786,6 +802,13 @@ end
 function BackendNative:update(facade, dt)
     facade:runScheduled()
 
+    -- Poll miniaudio device restart flag (handles headphone reroute / suspend recovery safely)
+    if self._lib and self._shimActive == "miniaudio" then
+        if self._lib.pocki_host_poll() == 1 and print then
+            print("[Pockimusi] miniaudio recovered from device stop/reroute")
+        end
+    end
+
     -- Advance Lua-side visual mirrors and reap finished voices
     for i = #self._voices, 1, -1 do
         local v = self._voices[i]
@@ -800,6 +823,7 @@ function BackendNative:update(facade, dt)
         self._lastSamplePos    = tonumber(t.sample_pos)
         self._lastActiveVoices = tonumber(t.active_voices)
         self._lastXruns        = tonumber(t.xruns)
+        self._lastCmdDrops     = tonumber(t.cmd_drops)
 
         local holdDecay = math_max(0, (dt or 0.016) * 0.75)
         for slot = 1, 4 do
@@ -888,12 +912,40 @@ function BackendNative.runBench(audioSecs, blockFrames)
 
     local telem = ffi.new("PockiTelemetry")
     lib.pocki_read_telemetry(eng, telem)
+
+    -- Silent-tail denormal check: release all 24 voices, drain 10s, measure 0.5s
+    for vid = 1, 24 do
+        lib.pocki_cmd_note_off(eng, 0, vid, 0.0)
+    end
+    local drainBlocks = math.max(1, math.floor((10.0 * sr) / blockFrames))
+    for _ = 1, drainBlocks do
+        lib.pocki_render(eng, buf, blockFrames)
+    end
+    local silentBlocks = math.max(1, math.floor((0.5 * sr) / blockFrames))
+    local silentSecs   = (silentBlocks * blockFrames) / sr
+    local ts0 = getTime and getTime() or nil
+    local cs0 = os and os.clock and os.clock() or 0
+    for _ = 1, silentBlocks do
+        lib.pocki_render(eng, buf, blockFrames)
+    end
+    local silentElapsed = (ts0 and (getTime() - ts0)) or 0
+    if silentElapsed <= 0 and os and os.clock then
+        silentElapsed = os.clock() - cs0
+    end
+    local silentPeak = 0.0
+    for i = 0, blockFrames * 2 - 1 do
+        local a = math.abs(buf[i])
+        if a > silentPeak then silentPeak = a end
+    end
     local _keep = arena[0] -- anchor GC arena until all FFI calls complete
     local _ = _keep
 
-    local cpuPct   = (elapsed / actualSecs) * 100.0
-    local renderMs = (elapsed / actualSecs) * 1000.0
-    local hostName = "none"
+    local cpuPct       = (elapsed / actualSecs) * 100.0
+    local renderMs     = (elapsed / actualSecs) * 1000.0
+    local silentMs     = (silentElapsed / silentSecs) * 1000.0
+    local silentCpuPct = (silentElapsed / silentSecs) * 100.0
+    local denormalOk   = (silentMs <= renderMs * 1.25 + 5.0)
+    local hostName     = "none"
     if BackendNative._shimActive == "miniaudio" then
         hostName = ffi.string(lib.pocki_host_backend_name())
     elseif BackendNative._shimActive == "queueable" then
@@ -904,6 +956,10 @@ function BackendNative.runBench(audioSecs, blockFrames)
         ok           = true,
         cpuPct       = cpuPct,
         renderMs     = renderMs,
+        silentMs     = silentMs,
+        silentCpuPct = silentCpuPct,
+        silentPeak   = silentPeak,
+        denormalOk   = denormalOk,
         xRealtime    = actualSecs / math_max(1e-6, elapsed),
         audioSecs    = actualSecs,
         blockFrames  = blockFrames,
@@ -912,11 +968,12 @@ function BackendNative.runBench(audioSecs, blockFrames)
         peakL        = tonumber(telem.master_peak_l),
         peakR        = tonumber(telem.master_peak_r),
         limiterGr    = tonumber(telem.limiter_gr),
-        pass         = cpuPct < 35.0,
+        pass         = (cpuPct < 35.0) and denormalOk,
         libPath      = path,
         shim         = BackendNative._shimActive,
         hostBackend  = hostName,
         xruns        = BackendNative._lastXruns,
+        cmdDrops     = BackendNative._lastCmdDrops,
     }
 end
 
@@ -947,6 +1004,7 @@ function BackendNative:getDiagnostics()
         samplePos    = self._lastSamplePos,
         activeVoices = self._lastActiveVoices,
         xruns        = self._lastXruns,
+        cmdDrops     = self._lastCmdDrops,
         lastError    = self._lastError or lastLoadError,
     }
 end

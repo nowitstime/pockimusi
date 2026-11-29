@@ -33,7 +33,10 @@ static int pocki_push_cmd(PockiEngine *eng, const PockiCmd *cmd) {
     if (!eng) return 0;
     uint32_t head = atomic_load_explicit(&eng->cmd_head, memory_order_relaxed);
     uint32_t tail = atomic_load_explicit(&eng->cmd_tail, memory_order_acquire);
-    if ((head - tail) >= POCKI_CMD_QUEUE_SIZE) return 0;
+    if ((head - tail) >= POCKI_CMD_QUEUE_SIZE) {
+        atomic_fetch_add_explicit(&eng->cmd_drops, 1u, memory_order_relaxed);
+        return 0;
+    }
     eng->cmd_ring[head & POCKI_CMD_MASK] = *cmd;
     atomic_store_explicit(&eng->cmd_head, head + 1u, memory_order_release);
     return 1;
@@ -120,6 +123,7 @@ static void pocki_publish_telemetry(PockiEngine *eng) {
     snap.sample_pos = eng->sample_pos;
     snap.active_voices = active;
     snap.xruns = atomic_load_explicit(&eng->xruns, memory_order_relaxed);
+    snap.cmd_drops = atomic_load_explicit(&eng->cmd_drops, memory_order_relaxed);
 
     uint32_t seq = atomic_load_explicit(&eng->telem_seq, memory_order_relaxed);
     atomic_store_explicit(&eng->telem_seq, seq + 1u, memory_order_release);
@@ -140,6 +144,8 @@ int pocki_init(PockiEngine *eng, float sample_rate, uint32_t seed) {
     atomic_init(&eng->cmd_tail, 0u);
     atomic_init(&eng->telem_seq, 0u);
     atomic_init(&eng->xruns, 0u);
+    atomic_init(&eng->cmd_drops, 0u);
+    eng->cmd_seq = 0u;
     pocki_init_dsp_state(eng);
     pocki_publish_telemetry(eng);
     return 1;
@@ -194,6 +200,7 @@ int pocki_cmd_note_on(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,
         cmd.f4 = opts->glide_from;
         cmd.f5 = opts->glide_rate;
         cmd.f6 = pocki_clampf(opts->bright, 0.0f, 1.0f);
+        cmd.f7 = opts->decay_mod > 0.0f ? opts->decay_mod : 1.0f;
         /* Pack move into u8_a (0..255) to keep PockiCmd compact */
         cmd.u8_a = (uint8_t)(pocki_clampf(opts->move, 0.0f, 1.0f) * 255.0f + 0.5f);
         cmd.u8_b = (uint8_t)((opts->vibrato ? 1u : 0u) | (opts->no_attack ? 2u : 0u));
@@ -205,6 +212,7 @@ int pocki_cmd_note_on(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,
         cmd.f4 = 0.0f / 0.0f; /* NaN = no glide */
         cmd.f5 = 18.0f;
         cmd.f6 = 0.5f;
+        cmd.f7 = 1.0f;
         cmd.u8_a = 0u;
         cmd.u8_b = 0u;
         cmd.u8_c = 0u;
@@ -622,13 +630,13 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
     }
     case CMD_CANCEL_FUTURE: {
         uint64_t cut = c->at_sample;
-        for (uint32_t i = 0u; i < eng->pending_count; ) {
-            if (eng->pending[i].at_sample >= cut) {
-                eng->pending[i] = eng->pending[--eng->pending_count];
-            } else {
-                i++;
+        uint32_t out_i = 0u;
+        for (uint32_t i = 0u; i < eng->pending_count; i++) {
+            if (eng->pending[i].at_sample < cut) {
+                eng->pending[out_i++] = eng->pending[i];
             }
         }
+        eng->pending_count = out_i;
         break;
     }
     case CMD_TRACK_MIX: {
@@ -675,8 +683,9 @@ static inline float comb_step(float *buf, uint32_t len, uint32_t *idx, float *lp
                               float in, float fb, float damp) {
     uint32_t i = *idx;
     float y = buf[i];
-    *lp = y * (1.0f - damp) + (*lp) * damp;
-    buf[i] = in + (*lp) * fb;
+    float lpv = pocki_flush_zero(y * (1.0f - damp) + (*lp) * damp);
+    *lp = lpv;
+    buf[i] = pocki_flush_zero(in + lpv * fb);
     if (++i >= len) i = 0u;
     *idx = i;
     return y;
@@ -686,7 +695,7 @@ static inline float allpass_step(float *buf, uint32_t len, uint32_t *idx, float 
     uint32_t i = *idx;
     float d = buf[i];
     float y = -in + d;
-    buf[i] = in + d * 0.5f;
+    buf[i] = pocki_flush_zero(in + d * 0.5f);
     if (++i >= len) i = 0u;
     *idx = i;
     return y;
@@ -735,10 +744,11 @@ static void limiter_step(PockiLimiter *lim, float in_l, float in_r, float *out_l
         lim->env = target_gain; /* instant attack */
     } else {
         lim->env += (target_gain - lim->env) * 0.0004f; /* ~60 ms release @ 44.1 kHz */
+        if (pocki_fabsf(1.0f - lim->env) < 1e-7f) lim->env = 1.0f;
     }
     lim->last_gr = 1.0f - lim->env;
-    *out_l = pocki_clampf(dl * lim->env, -ceiling, ceiling);
-    *out_r = pocki_clampf(dr * lim->env, -ceiling, ceiling);
+    *out_l = pocki_flush_zero(pocki_clampf(dl * lim->env, -ceiling, ceiling));
+    *out_r = pocki_flush_zero(pocki_clampf(dr * lim->env, -ceiling, ceiling));
 }
 
 /* --------------------------------------------------------------------------
@@ -970,10 +980,10 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
                 uint32_t rpr = (wp >= echo_d_r) ? (wp - echo_d_r) : (wp + POCKI_ECHO_MAX_SAMPLES - echo_d_r);
                 float dl = ec->l[rpl];
                 float dr = ec->r[rpr];
-                elp_l += (dl - elp_l) * 0.45f;
-                elp_r += (dr - elp_r) * 0.45f;
-                ec->l[wp] = xl + elp_r * echo_fb;
-                ec->r[wp] = xr + elp_l * echo_fb;
+                elp_l = pocki_flush_zero(elp_l + (dl - elp_l) * 0.45f);
+                elp_r = pocki_flush_zero(elp_r + (dr - elp_r) * 0.45f);
+                ec->l[wp] = pocki_flush_zero(xl + elp_r * echo_fb);
+                ec->r[wp] = pocki_flush_zero(xr + elp_l * echo_fb);
                 if (++wp >= POCKI_ECHO_MAX_SAMPLES) wp = 0u;
                 xl += dl * echo_wt;
                 xr += dr * echo_wt;
@@ -1003,8 +1013,8 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
         ec->lp_r = elp_r;
 
         float rms = pocki_sqrtf(sq * inv_n);
-        b->rms_env  = pocki_maxf(rms, b->rms_env * fall);
-        b->peak_env = pocki_maxf(pk, b->peak_env * fall);
+        b->rms_env  = pocki_flush_zero(pocki_maxf(rms, b->rms_env * fall));
+        b->peak_env = pocki_flush_zero(pocki_maxf(pk, b->peak_env * fall));
     }
 
     /* ----------------------------------------------------------------------
@@ -1073,63 +1083,107 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
     eng->fade_now = mfade;
     float ml = pocki_sqrtf(m_sq_l * inv_n);
     float mr = pocki_sqrtf(m_sq_r * inv_n);
-    eng->master_rms_l  = pocki_maxf(ml, eng->master_rms_l * fall);
-    eng->master_rms_r  = pocki_maxf(mr, eng->master_rms_r * fall);
-    eng->master_peak_l = pocki_maxf(m_pk_l, eng->master_peak_l * fall);
-    eng->master_peak_r = pocki_maxf(m_pk_r, eng->master_peak_r * fall);
+    eng->master_rms_l  = pocki_flush_zero(pocki_maxf(ml, eng->master_rms_l * fall));
+    eng->master_rms_r  = pocki_flush_zero(pocki_maxf(mr, eng->master_rms_r * fall));
+    eng->master_peak_l = pocki_flush_zero(pocki_maxf(m_pk_l, eng->master_peak_l * fall));
+    eng->master_peak_r = pocki_flush_zero(pocki_maxf(m_pk_r, eng->master_peak_r * fall));
 
     eng->sample_pos += frames;
 }
 
+/* Insert command into sorted pending[] ordered by (at_sample ASC, seq ASC).
+ * Guarantees strict FIFO among commands due at the same sample. */
+static void pending_insert(PockiEngine *eng, const PockiCmd *cmd) {
+    if (eng->pending_count >= POCKI_PENDING_MAX) {
+        atomic_fetch_add_explicit(&eng->cmd_drops, 1u, memory_order_relaxed);
+        /* Never drop an already-due immediate command (e.g. note_off) */
+        if (cmd->at_sample <= eng->sample_pos) {
+            exec_cmd(eng, cmd);
+        }
+        return;
+    }
+    uint32_t pos = eng->pending_count++;
+    while (pos > 0u) {
+        const PockiCmd *prev = &eng->pending[pos - 1u];
+        if (prev->at_sample < cmd->at_sample ||
+            (prev->at_sample == cmd->at_sample && prev->seq <= cmd->seq)) {
+            break;
+        }
+        eng->pending[pos] = *prev;
+        pos--;
+    }
+    eng->pending[pos] = *cmd;
+}
+
+static void exec_due_pending(PockiEngine *eng) {
+    uint32_t consumed = 0u;
+    while (consumed < eng->pending_count &&
+           eng->pending[consumed].at_sample <= eng->sample_pos) {
+        PockiCmd due = eng->pending[consumed++];
+        exec_cmd(eng, &due);
+        if (due.type == CMD_RESET) {
+            /* CMD_RESET cleared pending_count to 0 */
+            return;
+        }
+    }
+    if (consumed > 0u) {
+        uint32_t rem = eng->pending_count - consumed;
+        for (uint32_t i = 0u; i < rem; i++) {
+            eng->pending[i] = eng->pending[consumed + i];
+        }
+        eng->pending_count = rem;
+    }
+}
+
 /* --------------------------------------------------------------------------
- * Public Audio Render Entry Point (Sample-Accurate Dispatcher)
+ * Public Audio Render Entry Point (Sample-Accurate FIFO Dispatcher)
  * -------------------------------------------------------------------------- */
 void pocki_render(PockiEngine *eng, float *interleaved_lr, uint32_t frames) {
     if (!eng || !interleaved_lr || frames == 0u) return;
 
-    /* 1. Drain lock-free SPSC queue into render-thread pending array */
+    /* 1. Execute already-due pending commands BEFORE newly drained immediate
+     *    ones so an earlier-scheduled note_on always precedes a later note_off. */
+    exec_due_pending(eng);
+
+    /* 2. Drain lock-free SPSC queue: since step 1 already executed all earlier-due
+     *    pending commands, any newly drained immediate/past command executes now in
+     *    strict FIFO order without consuming pending[] slots; strictly future
+     *    commands insert into sorted pending[] by (at_sample, seq). */
     uint32_t head = atomic_load_explicit(&eng->cmd_head, memory_order_acquire);
     uint32_t tail = atomic_load_explicit(&eng->cmd_tail, memory_order_relaxed);
     while (tail != head) {
         PockiCmd c = eng->cmd_ring[tail & POCKI_CMD_MASK];
         tail++;
-        if (c.type == CMD_CANCEL_FUTURE || c.at_sample == 0u || c.at_sample <= eng->sample_pos) {
+        c.seq = ++eng->cmd_seq;
+        if (c.type == CMD_CANCEL_FUTURE || c.type == CMD_RESET ||
+            c.at_sample == 0u || c.at_sample <= eng->sample_pos) {
             exec_cmd(eng, &c);
-        } else if (eng->pending_count < POCKI_PENDING_MAX) {
-            eng->pending[eng->pending_count++] = c;
+        } else {
+            pending_insert(eng, &c);
         }
     }
     atomic_store_explicit(&eng->cmd_tail, tail, memory_order_release);
 
-    /* 2. Render block, slicing at exact timestamps of any pending commands */
+    /* 3. Render block, slicing at exact timestamps of sorted pending[] */
     uint64_t block_end = eng->sample_pos + frames;
     uint32_t rendered = 0u;
     while (rendered < frames) {
-        /* Execute anything due right now */
-        for (uint32_t i = 0u; i < eng->pending_count; ) {
-            if (eng->pending[i].at_sample <= eng->sample_pos) {
-                PockiCmd due = eng->pending[i];
-                eng->pending[i] = eng->pending[--eng->pending_count];
-                exec_cmd(eng, &due);
-            } else {
-                i++;
-            }
-        }
+        exec_due_pending(eng);
 
-        /* Find earliest pending command inside (sample_pos, block_end) */
+        /* pending[0] is always the earliest future timestamp */
         uint64_t next_stop = block_end;
-        for (uint32_t i = 0u; i < eng->pending_count; i++) {
-            uint64_t ts = eng->pending[i].at_sample;
-            if (ts > eng->sample_pos && ts < next_stop) next_stop = ts;
+        if (eng->pending_count > 0u && eng->pending[0].at_sample < next_stop) {
+            next_stop = eng->pending[0].at_sample;
         }
 
         uint32_t span = (uint32_t)(next_stop - eng->sample_pos);
+        if (span == 0u) continue;
         if (span > 64u) span = 64u; /* cap control-rate sub-block to <= 1.45 ms */
         render_span(eng, interleaved_lr + rendered * 2u, span);
         rendered += span;
     }
 
-    /* 3. Publish seqlock telemetry snapshot */
+    /* 4. Publish seqlock telemetry snapshot */
     pocki_publish_telemetry(eng);
 }
 

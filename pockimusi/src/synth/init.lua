@@ -55,8 +55,30 @@ local Synth = {
 
     backend = nil,
     backendName = nil,
+    bootWarning = nil,
     _syncCache = nil,
 }
+
+-- Safe silent no-op backend used ONLY when love.audio was disabled for Shim B
+-- and the native library failed to load (prevents boot crash loops so the user
+-- can still open the Menu and switch AUDIO ENGINE back to V1 LOVE).
+local SilentBackend = { name = "silent" }
+function SilentBackend:install(facade)
+    facade.patches = {}
+    facade.patchOrder = {}
+    for i, id in ipairs(Catalog.PATCH_ORDER) do
+        facade.patches[id] = Catalog.clonePatch(id)
+        facade.patchOrder[i] = id
+    end
+    facade.drumCatalog = Catalog.cloneDrums()
+    facade.KICK_SOUNDS = Catalog.KICK_SOUNDS
+end
+function SilentBackend:init(facade) self:install(facade) end
+function SilentBackend:update(facade) facade:runScheduled() end
+function SilentBackend:panic() end
+function SilentBackend:noteOn() return nil end
+function SilentBackend:trigger() return nil end
+function SilentBackend:shutdown() end
 
 function Synth:isFilterFx(id)
     return Catalog.isFilterFx(id)
@@ -83,19 +105,37 @@ end
 
 function Synth:selectBackend(want)
     want = want or Config.AUDIO_BACKEND or "auto"
+    self.bootWarning = nil
     local chosen
+    local nativeErr = nil
     if want == "auto" then
         -- Per Phase N rollout plan: keep "auto" on v1 (backend_love) until
         -- Phase N3 per-group ear sign-off. Select "native" explicitly or via
         -- Menu -> TEST: AUDIO V2 to exercise Audio Engine v2.
-        chosen = require("src.synth.backend_love")
+        chosen = (not love or love.audio) and require("src.synth.backend_love") or nil
     elseif want == "native" then
         chosen = tryLoadBackend("src.synth.backend_native")
+        if not chosen then
+            local okM, mod = pcall(require, "src.synth.backend_native")
+            nativeErr = (okM and type(mod) == "table" and mod.getLastError and mod.getLastError())
+                or "libpockidsp failed to load"
+        end
     elseif want == "web" then
         chosen = tryLoadBackend("src.synth.backend_web")
     end
     if not chosen then
-        chosen = require("src.synth.backend_love")
+        if love and not love.audio then
+            -- Never select backend_love when conf.lua disabled t.modules.audio
+            -- (would crash on love.audio.newSource every boot until display.txt is deleted)
+            chosen = SilentBackend
+            self.bootWarning = "AUDIO V2 FAILED: " .. tostring(nativeErr or "native unavailable")
+                .. " - SWITCH AUDIO ENGINE IN MENU"
+        else
+            chosen = require("src.synth.backend_love")
+            if nativeErr then
+                self.bootWarning = "AUDIO V2 FAILED (" .. tostring(nativeErr) .. ") - USING V1"
+            end
+        end
     end
     return self:setBackend(chosen, chosen.name)
 end
@@ -167,6 +207,7 @@ function Synth:syncState(looper)
         dirty = true
     end
 
+    local FX_BTNS = { "X", "Y", "A", "B" }
     local tracks = Looper and Looper.tracks
     for slot = 1, 4 do
         local trk = tracks and tracks[slot]
@@ -178,6 +219,30 @@ function Synth:syncState(looper)
         if ct.volume ~= vol or ct.pan ~= pan or ct.muted ~= muted or ct.pump ~= pump then
             ct.volume, ct.pan, ct.muted, ct.pump = vol, pan, muted, pump
             dirty = true
+        end
+
+        -- Diff per-track FX slots, on/off switches, and amounts so session loads
+        -- and pattern switches always sync Track FX into native/web backends.
+        local fx = trk and trk.fx
+        if fx and backend.configureTrackFx then
+            local fxDirty = false
+            local slots = fx.slots
+            local onMap = fx.on
+            ct.fxSig = ct.fxSig or {}
+            for s = 1, 4 do
+                local btn = FX_BTNS[s]
+                local id = (slots and slots[btn]) or ""
+                local on = (onMap and id ~= "" and onMap[id]) and 1 or 0
+                local amt = (id ~= "" and fx[id]) or 0.5
+                local sig = id .. ":" .. on .. ":" .. amt
+                if ct.fxSig[s] ~= sig then
+                    ct.fxSig[s] = sig
+                    fxDirty = true
+                end
+            end
+            if fxDirty then
+                backend:configureTrackFx(self, trk)
+            end
         end
     end
 
