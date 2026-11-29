@@ -12,6 +12,7 @@ local Config  = require("src.config")
 local Catalog = require("src.synth.catalog")
 
 local clamp = Config.clamp
+local FX_BTNS = { "X", "Y", "A", "B" }
 
 local Synth = {
     Catalog = Catalog,
@@ -189,7 +190,10 @@ function Synth:syncState(looper)
     local Looper = looper or package.loaded["src.looper"]
     local c = self._syncCache
     if not c then
-        c = { tracks = { {}, {}, {}, {} } }
+        c = { tracks = {} }
+        for slot = 1, 4 do
+            c.tracks[slot] = { fx = { {}, {}, {}, {} } }
+        end
         self._syncCache = c
     end
 
@@ -207,7 +211,6 @@ function Synth:syncState(looper)
         dirty = true
     end
 
-    local FX_BTNS = { "X", "Y", "A", "B" }
     local tracks = Looper and Looper.tracks
     for slot = 1, 4 do
         local trk = tracks and tracks[slot]
@@ -221,22 +224,23 @@ function Synth:syncState(looper)
             dirty = true
         end
 
-        -- Diff per-track FX slots, on/off switches, and amounts so session loads
-        -- and pattern switches always sync Track FX into native/web backends.
+        -- Diff per-track FX slots, on/off switches, and amounts directly
+        -- (zero string/table allocations per frame) so session loads and
+        -- pattern switches always sync Track FX into native/web backends.
         local fx = trk and trk.fx
         if fx and backend.configureTrackFx then
             local fxDirty = false
             local slots = fx.slots
             local onMap = fx.on
-            ct.fxSig = ct.fxSig or {}
+            local cfx = ct.fx
             for s = 1, 4 do
                 local btn = FX_BTNS[s]
                 local id = (slots and slots[btn]) or ""
-                local on = (onMap and id ~= "" and onMap[id]) and 1 or 0
+                local on = (onMap and id ~= "" and onMap[id]) and true or false
                 local amt = (id ~= "" and fx[id]) or 0.5
-                local sig = id .. ":" .. on .. ":" .. amt
-                if ct.fxSig[s] ~= sig then
-                    ct.fxSig[s] = sig
+                local cs = cfx[s]
+                if cs.id ~= id or cs.on ~= on or cs.amt ~= amt then
+                    cs.id, cs.on, cs.amt = id, on, amt
                     fxDirty = true
                 end
             end

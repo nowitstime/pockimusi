@@ -448,6 +448,58 @@ static void refresh_track_fx_cache(PockiEngine *eng, PockiTrackBus *b) {
     }
 }
 
+static int is_voice_cmd(uint8_t type) {
+    return type == CMD_NOTE_ON || type == CMD_NOTE_OFF || type == CMD_VOICE_RESUME ||
+           type == CMD_VOICE_PITCH || type == CMD_VOICE_TONE || type == CMD_VOICE_WOBBLE;
+}
+
+static void cancel_pending_voice(PockiEngine *eng, uint32_t voice_id) {
+    if (voice_id == 0u) return;
+    uint32_t out_i = 0u;
+    for (uint32_t i = 0u; i < eng->pending_count; i++) {
+        const PockiCmd *p = &eng->pending[i];
+        if (is_voice_cmd(p->type) && p->voice_id == voice_id) continue;
+        eng->pending[out_i++] = *p;
+    }
+    eng->pending_count = out_i;
+}
+
+/* Cancel pending sound-starting commands (NOTE_ON, DRUM) at/after `cut`
+ * (optionally restricted to `bus`), plus any per-voice commands targeting a
+ * voice whose NOTE_ON was just cancelled. Preserves NOTE_OFF / CHOKE /
+ * automation for already-sounding or pre-cut voices so gates never hang. */
+static void cancel_pending_starts(PockiEngine *eng, uint64_t cut, int filter_bus, uint8_t bus) {
+    uint32_t cancelled_ids[POCKI_PENDING_MAX];
+    uint32_t cancelled_n = 0u;
+    for (uint32_t i = 0u; i < eng->pending_count; i++) {
+        const PockiCmd *p = &eng->pending[i];
+        if (p->at_sample >= cut && p->type == CMD_NOTE_ON && p->voice_id != 0u &&
+            (!filter_bus || track_to_bus(p->track) == bus)) {
+            cancelled_ids[cancelled_n++] = p->voice_id;
+        }
+    }
+    uint32_t out_i = 0u;
+    for (uint32_t i = 0u; i < eng->pending_count; i++) {
+        const PockiCmd *p = &eng->pending[i];
+        int drop = 0;
+        if (p->at_sample >= cut) {
+            if ((p->type == CMD_NOTE_ON || p->type == CMD_DRUM) &&
+                (!filter_bus || track_to_bus(p->track) == bus)) {
+                drop = 1;
+            } else if (is_voice_cmd(p->type) && p->voice_id != 0u) {
+                for (uint32_t k = 0u; k < cancelled_n; k++) {
+                    if (cancelled_ids[k] == p->voice_id) {
+                        drop = 1;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!drop) eng->pending[out_i++] = *p;
+    }
+    eng->pending_count = out_i;
+}
+
 static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
     switch (c->type) {
     case CMD_RESET: {
@@ -476,12 +528,19 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
     }
     case CMD_NOTE_OFF: {
         PockiVoice *v = find_voice(eng, c->voice_id);
-        if (v && v->env_stage != ENV_RELEASE) {
-            v->env_stage = ENV_RELEASE;
-            v->release_from = v->env;
-            if (c->f0 > 0.0f && c->f0 < v->release_sec) {
-                v->release_sec = pocki_maxf(c->f0, 0.005f);
+        if (v) {
+            if (v->env_stage != ENV_RELEASE) {
+                v->env_stage = ENV_RELEASE;
+                v->release_from = v->env;
+                if (c->f0 > 0.0f && c->f0 < v->release_sec) {
+                    v->release_sec = pocki_maxf(c->f0, 0.005f);
+                }
             }
+        } else if (c->voice_id != 0u) {
+            /* Voice hasn't started yet (pending future NOTE_ON): cancel it and
+             * its queued per-voice automation so stopping/muting never leaves
+             * a stuck note. */
+            cancel_pending_voice(eng, c->voice_id);
         }
         break;
     }
@@ -626,17 +685,11 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
                 v->drum_dur = pocki_minf(v->drum_dur, v->drum_age + c->f0);
             }
         }
+        cancel_pending_starts(eng, 0u, 1, bus);
         break;
     }
     case CMD_CANCEL_FUTURE: {
-        uint64_t cut = c->at_sample;
-        uint32_t out_i = 0u;
-        for (uint32_t i = 0u; i < eng->pending_count; i++) {
-            if (eng->pending[i].at_sample < cut) {
-                eng->pending[out_i++] = eng->pending[i];
-            }
-        }
-        eng->pending_count = out_i;
+        cancel_pending_starts(eng, c->at_sample, 0, 0u);
         break;
     }
     case CMD_TRACK_MIX: {
@@ -1116,22 +1169,17 @@ static void pending_insert(PockiEngine *eng, const PockiCmd *cmd) {
 }
 
 static void exec_due_pending(PockiEngine *eng) {
-    uint32_t consumed = 0u;
-    while (consumed < eng->pending_count &&
-           eng->pending[consumed].at_sample <= eng->sample_pos) {
-        PockiCmd due = eng->pending[consumed++];
-        exec_cmd(eng, &due);
-        if (due.type == CMD_RESET) {
-            /* CMD_RESET cleared pending_count to 0 */
-            return;
-        }
-    }
-    if (consumed > 0u) {
-        uint32_t rem = eng->pending_count - consumed;
+    /* Pop pending[0] BEFORE calling exec_cmd so commands that mutate pending[]
+     * (CMD_RESET, CMD_NOTE_OFF cancelling a future NOTE_ON, CMD_CANCEL_FUTURE,
+     * CMD_CHOKE_TRACK) always see a consistent sorted queue. */
+    while (eng->pending_count > 0u &&
+           eng->pending[0].at_sample <= eng->sample_pos) {
+        PockiCmd due = eng->pending[0];
+        uint32_t rem = --eng->pending_count;
         for (uint32_t i = 0u; i < rem; i++) {
-            eng->pending[i] = eng->pending[consumed + i];
+            eng->pending[i] = eng->pending[i + 1u];
         }
-        eng->pending_count = rem;
+        exec_cmd(eng, &due);
     }
 }
 

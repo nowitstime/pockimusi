@@ -34,6 +34,8 @@ jobs:
           cp native/zig-out/libs/linux-x86_64/libpockidsp.so pockimusi/libs/linux-x86_64/libpockidsp.so
 
       - name: Run Lua test suite
+        env:
+          POCKIDSP_REQUIRED: "1"
         run: luajit tests/run.lua
 
       - name: Build self-contained Pockimusi.love (with native libs)

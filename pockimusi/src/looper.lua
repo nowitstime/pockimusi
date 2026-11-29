@@ -25,6 +25,7 @@ local Looper = {
     lastClockTime = nil,
     lastAudioSample = nil,    -- monotonic audio clock sample_pos (Phase N2)
     frameBaseSample = 0,      -- lookahead sample corresponding to frameStartTick
+    _nextBaseSample = nil,    -- continuous fractional sample anchor carried across frames
     frameStartTick = 0.0,
     frameSecPerTick = 0.0,
     frameTicks = 0.0,
@@ -410,6 +411,7 @@ end
 function Looper:seek(phase)
     self.tick = (phase % 1.0) * self:getLoopTicks()
     self.prevTick = self.tick
+    self._nextBaseSample = nil
     self:syncPhase()
 end
 
@@ -418,6 +420,7 @@ function Looper:resetPlayhead()
     self.tick, self.prevTick = 0.0, 0.0
     self.pass = 0
     self.resetPending = true
+    self._nextBaseSample = nil
     self:syncPhase()
 end
 
@@ -723,6 +726,10 @@ function Looper:setPlaying(on)
     self.playing = on
     if not on then
         self.frameBaseSample = 0
+        self._nextBaseSample = nil
+        if Synth:supportsSampleTimestamps() then
+            Synth:cancelFuture(Synth:getSamplePos())
+        end
         self:silenceAll()
     end
 end
@@ -738,7 +745,7 @@ function Looper:sampleAtTick(tick, prev, loop)
     if basePrev < 0 then basePrev = 0 end
     local dtTicks = (tick - basePrev) % loop
     if dtTicks > loop * 0.5 then dtTicks = 0 end
-    return base + math_floor(dtTicks * self.frameSecPerTick * Config.SAMPLE_RATE + 0.5)
+    return math_floor(base + dtTicks * self.frameSecPerTick * Config.SAMPLE_RATE + 0.5)
 end
 
 -- Exact C audio sample timestamp for a tick offset from the current frame start
@@ -747,7 +754,7 @@ function Looper:sampleAtOffsetTicks(dtTicks, baseOverride)
     if not Synth:supportsSampleTimestamps() then return 0 end
     local base = baseOverride or self.frameBaseSample
     if not base or base <= 0 or (self.frameSecPerTick or 0) <= 0 then return 0 end
-    return base + math_floor(math_max(0.0, dtTicks or 0.0) * self.frameSecPerTick * Config.SAMPLE_RATE + 0.5)
+    return math_floor(base + math_max(0.0, dtTicks or 0.0) * self.frameSecPerTick * Config.SAMPLE_RATE + 0.5)
 end
 
 function Looper:update(dt, handler)
@@ -773,6 +780,7 @@ function Looper:update(dt, handler)
 
     if not self.playing then
         self.frameBaseSample = 0
+        self._nextBaseSample = nil
         self.frameTicks = 0.0
         return
     end
@@ -787,22 +795,41 @@ function Looper:update(dt, handler)
     if self.resetPending then
         self.prevTick = self.tick - 1e-6        -- so events on tick 0 / step.start fire
         self.resetPending = false
+        self._nextBaseSample = nil
     end
 
-    -- Establish lookahead sample window for sample-accurate C scheduling:
-    -- 1 render block + 1 frame lookahead (~22 ms live; 1 block in headless tests)
+    -- Establish a continuous sample-accurate timeline across frame boundaries.
+    -- Fixed lookahead (1 block + 24 ms on live audio clock) keeps frameBaseSample
+    -- > 1 block ahead of curSample at 50/60/144 fps while carrying _nextBaseSample
+    -- seamlessly from frame to frame so block-quantized clock steps cause 0 jitter.
     if Synth:supportsSampleTimestamps() then
         local curSample = Synth:getSamplePos()
         local blockF = Config.NATIVE_BLOCK_FRAMES or 256
-        local lookahead = Synth:hasHardwareClock()
-            and (blockF + math_floor(math_min(math_max(elapsed, 0.016), 0.032) * SR + 0.5))
-            or blockF
-        self.frameBaseSample = curSample + lookahead
+        local secPerTick = 1.0 / (tps * rate)
+        local frameSamples = advance * secPerTick * SR
+        local hasHw = Synth:hasHardwareClock()
+        local lookahead = hasHw and (blockF + math_floor(0.024 * SR + 0.5)) or blockF
+        local target = hasHw and math_max(1, curSample + lookahead - frameSamples) or (curSample + lookahead)
+        local nb = self._nextBaseSample
+        if hasHw then
+            if nb and math_abs(nb - target) <= 2 * blockF then
+                self.frameBaseSample = nb
+            else
+                self.frameBaseSample = target
+            end
+        else
+            if nb and nb >= curSample then
+                self.frameBaseSample = nb
+            else
+                self.frameBaseSample = target
+            end
+        end
         self.frameStartTick  = self.prevTick < 0 and 0 or self.prevTick
-        self.frameSecPerTick = 1.0 / (tps * rate)
+        self.frameSecPerTick = secPerTick
         self.frameTicks      = advance
     else
         self.frameBaseSample = 0
+        self._nextBaseSample = nil
         self.frameSecPerTick = 0.0
         self.frameTicks      = advance
     end
@@ -817,7 +844,7 @@ function Looper:update(dt, handler)
         local remain = (self.tick + advance - b) * oldSecPerTick     -- seconds left
         self:fireRange(self.prevTick, math_max(self.prevTick, b - 1e-6), handler)
         local boundarySample = (self.frameBaseSample > 0)
-            and (self.frameBaseSample + math_floor(preTicks * oldSecPerTick * SR + 0.5))
+            and (self.frameBaseSample + preTicks * oldSecPerTick * SR)
             or 0
         local hook = self.boundaryHook
         self.boundaryTick, self.boundaryHook = nil, nil
@@ -842,8 +869,8 @@ function Looper:update(dt, handler)
         if nextTick >= anchor + window then
             if self.frameBaseSample > 0 then
                 local toWrap = math_max(0.0, (anchor + window) - (self.prevTick < 0 and 0 or self.prevTick))
-                local jumpSample = self.frameBaseSample + math_floor(toWrap * self.frameSecPerTick * SR + 0.5)
-                Synth:cancelFuture(jumpSample)
+                local jumpSample = self.frameBaseSample + toWrap * self.frameSecPerTick * SR
+                Synth:cancelFuture(math_floor(jumpSample + 0.5))
                 self.frameBaseSample = jumpSample
                 self.frameStartTick  = anchor
             end
@@ -864,6 +891,7 @@ function Looper:update(dt, handler)
     -- A long hitch or suspend: keep time, but don't fire a burst of old events
     if elapsed > self.GAP_LIMIT then
         self.prevTick = self.tick
+        self._nextBaseSample = nil
     end
 
     local prevBeat = self.currentBeat
@@ -878,6 +906,13 @@ function Looper:update(dt, handler)
     end
 
     self:fireRange(self.prevTick, self.tick, handler)
+
+    -- Advance the continuous sample anchor for the next frame
+    if Synth:supportsSampleTimestamps() and self.frameBaseSample > 0 and elapsed <= self.GAP_LIMIT then
+        self._nextBaseSample = self.frameBaseSample + self.frameTicks * self.frameSecPerTick * SR
+    else
+        self._nextBaseSample = nil
+    end
 end
 
 -- Play every event the playhead crosses in (prev, cur] (wrapping past the

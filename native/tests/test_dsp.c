@@ -583,6 +583,88 @@ static int test_cmd_drops_telemetry(void) {
     return 1;
 }
 
+/* 19. Immediate note_off cancels a future pending note_on (no stuck note on stop/mute) */
+static int test_note_off_cancels_pending_note_on(void) {
+    PockiEngine *eng = alloc_engine(404u);
+    CHECK(eng != NULL, "alloc_engine");
+    PockiNoteOpts opts = default_opts(4);
+    opts.no_attack = 1u;
+    opts.release_sec = 0.05f;
+
+    /* Schedule pad_warm (patch 19) 900 samples ahead + queued pitch automation, then immediate note_off */
+    CHECK(pocki_cmd_note_on(eng, 900u, 11u, 1u, 19u, 0.0f, 0.9f, &opts), "future note_on @ 900");
+    CHECK(pocki_cmd_voice_pitch(eng, 950u, 11u, 7.0f, 18.0f, 0u), "future pitch @ 950");
+
+    /* Render 1 block (256 < 900) so the future note_on sits in pending[] */
+    float buf[256 * 2];
+    pocki_render(eng, buf, 256u);
+
+    /* Now stop / release immediately (at_sample = 0) while note_on is still pending */
+    CHECK(pocki_cmd_note_off(eng, 0u, 11u, 0.0f), "immediate note_off");
+
+    /* Also test both pushed in the same block (before draining) */
+    CHECK(pocki_cmd_note_on(eng, 1200u, 12u, 1u, 19u, 4.0f, 0.9f, &opts), "same-block future note_on");
+    CHECK(pocki_cmd_note_off(eng, 0u, 12u, 0.0f), "same-block immediate note_off");
+
+    /* Render 1 second -> neither voice may ever sound or remain active */
+    float max_pk = 0.0f;
+    for (int i = 0; i < 180; i++) {
+        pocki_render(eng, buf, 256u);
+        float p = peak_buf(buf, 256u);
+        if (p > max_pk) max_pk = p;
+    }
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 0u, "zero stuck voices after immediate note_off of pending note_on");
+    CHECK(max_pk == 0.0f, "cancelled pending note_ons never produced audio");
+    free(eng);
+    return 1;
+}
+
+/* 20. cancel_future preserves future NOTE_OFF of active/pre-cut voices while dropping NOTE_ON/DRUM */
+static int test_cancel_future_preserves_note_offs(void) {
+    PockiEngine *eng = alloc_engine(405u);
+    CHECK(eng != NULL, "alloc_engine");
+    PockiNoteOpts opts = default_opts(4);
+    opts.no_attack = 1u;
+    opts.release_sec = 0.01f;
+
+    /* Voice 1: note_on @ 100 (pre-cut), note_off @ 5000 (post-cut) -> MUST still release! */
+    CHECK(pocki_cmd_note_on(eng, 100u, 1u, 1u, 19u, 0.0f, 0.9f, &opts), "v1 on @ 100");
+    CHECK(pocki_cmd_note_off(eng, 5000u, 1u, 0.01f), "v1 off @ 5000");
+
+    /* Voice 2: already sounding now, note_off @ 6000 (post-cut) -> MUST still release! */
+    CHECK(pocki_cmd_note_on(eng, 0u, 2u, 1u, 10u, 7.0f, 0.9f, &opts), "v2 on @ 0");
+    CHECK(pocki_cmd_note_off(eng, 6000u, 2u, 0.01f), "v2 off @ 6000");
+
+    /* Voice 3 & Drum: scheduled AFTER cut (3000) -> MUST be cancelled! */
+    CHECK(pocki_cmd_note_on(eng, 3000u, 3u, 2u, 10u, 12.0f, 0.9f, &opts), "v3 on @ 3000");
+    CHECK(pocki_cmd_note_off(eng, 8000u, 3u, 0.01f), "v3 off @ 8000");
+    CHECK(pocki_cmd_drum(eng, 3500u, 1u, 2u, 0.0f, 0.9f, 1.0f, 1.0f), "drum @ 3500");
+
+    /* Cancel future starts >= 2000 */
+    CHECK(pocki_cmd_cancel_future(eng, 2000u), "cancel_future @ 2000");
+
+    /* Render to sample 1024: v1 (started @ 100) and v2 (started @ 0) must both be active */
+    float buf[256 * 2];
+    for (int i = 0; i < 4; i++) pocki_render(eng, buf, 256u);
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 2u, "v1 and v2 sounding before cut");
+
+    /* Render past 3500 to sample 4096: v3 (@3000) and drum (@3500) must NOT have started */
+    for (int i = 0; i < 12; i++) pocki_render(eng, buf, 256u);
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 2u, "v3 and drum after cut were cancelled (still only v1 & v2)");
+
+    /* Render past 6000 + release: v1 (@5000) and v2 (@6000) must BOTH have released cleanly */
+    for (int i = 0; i < 32; i++) pocki_render(eng, buf, 256u);
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 0u, "v1 and v2 released at scheduled NOTE_OFF with zero stuck notes");
+    free(eng);
+    return 1;
+}
+
 static void run_test(const char *name, int (*fn)(void)) {
     if (fn()) {
         printf("  PASS  %s\n", name);
@@ -613,6 +695,8 @@ int main(void) {
     run_test("denormal_silent_tail",        test_denormal_silent_tail);
     run_test("pending_fifo_order",          test_pending_fifo_order);
     run_test("cmd_drops_telemetry",         test_cmd_drops_telemetry);
+    run_test("note_off_cancels_pending",    test_note_off_cancels_pending_note_on);
+    run_test("cancel_future_keeps_offs",    test_cancel_future_preserves_note_offs);
     printf("Result: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

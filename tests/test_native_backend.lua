@@ -19,6 +19,16 @@ local function isFinite(buf, frames)
     return true
 end
 
+local function requireNativeOrSkip(BN, label)
+    if BN.isAvailable() then return true end
+    local req = os and os.getenv and os.getenv("POCKIDSP_REQUIRED")
+    if req == "1" or req == "true" then
+        error("POCKIDSP_REQUIRED=1 but libpockidsp unavailable: " .. tostring(BN.getLastError()), 0)
+    end
+    io.write("  SKIP  " .. label .. " (libpockidsp not staged; set POCKIDSP_REQUIRED=1 to fail)\n")
+    return false
+end
+
 return {
     -- ------------------------------------------------------------------
     -- Rollout safety: "auto" stays on v1 until Phase N3 ear sign-off
@@ -103,10 +113,7 @@ return {
         local M = H.fresh({ realSynth = true })
         local S, L = M.Synth, M.Looper
         local BN = require("src.synth.backend_native")
-        if not BN.isAvailable() then
-            -- Skip FFI execution cleanly when native library hasn't been compiled
-            return
-        end
+        if not requireNativeOrSkip(BN, "BackendNative headless render") then return end
 
         local ok, err = pcall(function()
             local chosen = S:selectBackend("native")
@@ -241,7 +248,7 @@ return {
         local M = H.loadMain()
         local S = M.Synth
         local BN = require("src.synth.backend_native")
-        if not BN.isAvailable() then return end
+        if not requireNativeOrSkip(BN, "NativeVoice instrument sweep") then return end
 
         local ok, err = pcall(function()
             S:selectBackend("native")
@@ -272,7 +279,7 @@ return {
         local M = H.fresh({ realSynth = true })
         local S, L = M.Synth, M.Looper
         local BN = require("src.synth.backend_native")
-        if not BN.isAvailable() then return end
+        if not requireNativeOrSkip(BN, "Phase N2 intra-frame timing") then return end
 
         local ok, err = pcall(function()
             S:selectBackend("native")
@@ -338,7 +345,7 @@ return {
         local M = H.fresh({ realSynth = true })
         local S, L = M.Synth, M.Looper
         local BN = require("src.synth.backend_native")
-        if not BN.isAvailable() then return end
+        if not requireNativeOrSkip(BN, "Phase N2 boundary split & cancelFuture") then return end
 
         local ok, err = pcall(function()
             S:selectBackend("native")
@@ -404,7 +411,7 @@ return {
         local M = H.fresh({ realSynth = true })
         local S, L = M.Synth, M.Looper
         local BN = require("src.synth.backend_native")
-        if not BN.isAvailable() then return end
+        if not requireNativeOrSkip(BN, "Phase N2 6-sound vertical slice") then return end
 
         local ok, err = pcall(function()
             S:selectBackend("native")
@@ -446,6 +453,162 @@ return {
                 local pkD = measureStereo(function() S:trigger(drumId, 0, 0.95, 1.0, nil, 0.8, trk, 0.9) end)
                 H.truthy(pkD > 0.05, drumId .. " audible")
             end
+        end)
+
+        BN:shutdown()
+        S:selectBackend("love")
+        if not ok then error(err, 0) end
+    end },
+
+    { "Phase N2: multi-frame block-quantized hardware clock maintains exact 16th-note gaps at 50/60/144 fps", function()
+        local M = H.fresh({ realSynth = true })
+        local S, L = M.Synth, M.Looper
+        local BN = require("src.synth.backend_native")
+        if not requireNativeOrSkip(BN, "Phase N2 cross-frame hardware clock timing") then return end
+
+        local ok, err = pcall(function()
+            S:selectBackend("native")
+            H.truthy(BN:init(S, { headless = true, seed = 45 }), "native init")
+
+            local prevShim = BN._shimActive
+            BN._shimActive = "miniaudio" -- enable Synth:hasHardwareClock() == true
+
+            local SR = 44100
+            local blockF = 256
+            -- 16th notes across 2 bars (32 steps @ 120 BPM; exact gap = 5512.5 samples)
+            local trk = L.tracks[1]
+            trk.events = {}
+            for step = 0, 31 do
+                trk.events[#trk.events + 1] = { tick = step * 120, len = 0, semis = 0, vel = 0.9, action = "B" }
+            end
+
+            for _, fps in ipairs({ 50, 60, 144 }) do
+                L.bpm = 120
+                L.bars = 2
+                L.playing = true
+                L:resetPlayhead()
+                L.lastAudioSample = BN:getSamplePos()
+
+                local stamps = {}
+                local wallSec = 0.0
+                local renderedSec = 0.0
+                local dt = 1.0 / fps
+                local totalFrames = math.floor(3.0 * fps)
+
+                for _ = 1, totalFrames do
+                    wallSec = wallSec + dt
+                    -- Advance hardware audio clock in discrete 256-sample blocks
+                    while renderedSec + (blockF / SR) <= wallSec + 1e-9 do
+                        BN:render(nil, blockF)
+                        renderedSec = renderedSec + (blockF / SR)
+                    end
+                    local curNow = BN:getSamplePos()
+                    L:update(dt, function(kind)
+                        if kind == "on" then
+                            local at = S._eventSample
+                            H.truthy(at > curNow,
+                                string.format("%d fps: scheduled sample %d must be > curSample %d", fps, at, curNow))
+                            stamps[#stamps + 1] = at
+                        end
+                    end)
+                end
+
+                H.truthy(#stamps >= 22, fps .. " fps: fired >= 22 consecutive 16th notes (got " .. #stamps .. ")")
+                -- Every individual 16th-note gap must be exact (5512.5 -> 5512 or 5513, max error <= 1 sample!)
+                -- and cumulative drift over 20+ notes must stay <= 1 sample!
+                local first = stamps[1]
+                for i = 2, #stamps do
+                    local expectedCum = first + math.floor((i - 1) * 5512.5 + 0.5)
+                    local cumErr = math.abs(stamps[i] - expectedCum)
+                    H.truthy(cumErr <= 1,
+                        string.format("%d fps note #%d cumulative sample drift %d > 1 (got %d vs %d)",
+                            fps, i, cumErr, stamps[i], expectedCum))
+                end
+            end
+
+            -- Also test irregular frame jitter + bursty 512-sample Shim A updates (10..24 ms frames)
+            L.bpm = 120
+            L.bars = 2
+            L.playing = true
+            L:resetPlayhead()
+            L.lastAudioSample = BN:getSamplePos()
+            local jitterDts = { 0.011, 0.023, 0.014, 0.021, 0.016, 0.019, 0.012, 0.024 }
+            local jStamps = {}
+            local wallSec, renderedSec = 0.0, 0.0
+            for f = 1, 180 do
+                local dt = jitterDts[((f - 1) % #jitterDts) + 1]
+                wallSec = wallSec + dt
+                -- Render in bursty 512-sample (2-block) chunks
+                while renderedSec + (512 / SR) <= wallSec + 1e-9 do
+                    BN:render(nil, 256)
+                    BN:render(nil, 256)
+                    renderedSec = renderedSec + (512 / SR)
+                end
+                L:update(dt, function(kind)
+                    if kind == "on" then jStamps[#jStamps + 1] = S._eventSample end
+                end)
+            end
+            H.truthy(#jStamps >= 22, "jittery Shim A burst test fired >= 22 notes (got " .. #jStamps .. ")")
+            for i = 2, #jStamps do
+                local expectedCum = jStamps[1] + math.floor((i - 1) * 5512.5 + 0.5)
+                local cumErr = math.abs(jStamps[i] - expectedCum)
+                H.truthy(cumErr <= 1,
+                    string.format("jittery burst note #%d cumulative drift %d > 1", i, cumErr))
+            end
+
+            BN._shimActive = prevShim
+        end)
+
+        BN:shutdown()
+        S:selectBackend("love")
+        if not ok then error(err, 0) end
+    end },
+
+    { "Phase N2: stopping / immediate noteOff cancels pending noteOn & cancelFuture preserves noteOffs", function()
+        local M = H.fresh({ realSynth = true })
+        local S, L = M.Synth, M.Looper
+        local BN = require("src.synth.backend_native")
+        if not requireNativeOrSkip(BN, "Phase N2 stop & cancelFuture stuck-note guards") then return end
+
+        local ok, err = pcall(function()
+            S:selectBackend("native")
+            H.truthy(BN:init(S, { headless = true, seed = 46 }), "native init")
+            local trk = L.tracks[1]
+
+            -- Repro 2: noteOn scheduled 900 samples ahead, then immediate v:noteOff() (stop/mute/erase)
+            local now = BN:getSamplePos()
+            local vPending
+            S:withTimestamp(now + 900, function()
+                vPending = S:noteOn("pad_warm", 0, 0.9, { track = trk })
+            end)
+            H.truthy(vPending, "pending noteOn returned voice")
+            BN:render(nil, 256) -- drain into pending[] (still before now+900)
+            vPending:noteOff()  -- immediate noteOff while noteOn is still pending
+            for _ = 1, 520 do BN:render(nil, 256) end -- ~3.0 s
+            H.eq(BN:getDiagnostics().activeVoices, 0, "immediate noteOff cancelled pending pad_warm (0 stuck voices)")
+
+            -- Also verify Looper:setPlaying(false) cancels pending future notes
+            now = BN:getSamplePos()
+            S:withTimestamp(now + 900, function()
+                S:noteOn("pad_warm", 4, 0.9, { track = trk })
+            end)
+            BN:render(nil, 256)
+            L:setPlaying(false)
+            for _ = 1, 520 do BN:render(nil, 256) end -- ~3.0 s
+            H.eq(BN:getDiagnostics().activeVoices, 0, "Looper:setPlaying(false) cancelled pending future noteOn")
+
+            -- Repro 3: noteOn @ now+100, noteOff @ now+5000, cancelFuture(now+2000) -> noteOff preserved!
+            now = BN:getSamplePos()
+            local vGated
+            S:withTimestamp(now + 100, function()
+                vGated = S:noteOn("pad_warm", 0, 0.9, { track = trk, release = 0.02 })
+            end)
+            S:withTimestamp(now + 5000, function()
+                vGated:noteOff()
+            end)
+            S:cancelFuture(now + 2000)
+            for _ = 1, 520 do BN:render(nil, 256) end -- ~3.0 s
+            H.eq(BN:getDiagnostics().activeVoices, 0, "cancelFuture preserved scheduled noteOff (0 stuck voices)")
         end)
 
         BN:shutdown()
