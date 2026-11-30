@@ -1045,7 +1045,7 @@ function BackendNative.runBench(audioSecs, blockFrames, scene)
     }
 end
 
--- Allocate an isolated headless PockiEngine for offline rendering (Sound Check)
+-- Allocate an isolated headless PockiEngine for offline rendering (Sound Check, WAV Export)
 -- without disturbing any active audio shim or duplicating FFI declarations.
 function BackendNative.createOfflineEngine(seed)
     local lib, path = loadNativeLib()
@@ -1054,6 +1054,33 @@ function BackendNative.createOfflineEngine(seed)
     local arena, eng = allocAlignedEngine(sz)
     lib.pocki_init(eng, Config.SAMPLE_RATE, seed or 1337)
     return lib, eng, arena, path
+end
+
+-- Allocate an isolated headless BackendNative instance wrapping its own
+-- PockiEngine arena, voice pool, and telemetry struct (for Phase N5 WAV Export).
+function BackendNative.newOfflineBackend(seed)
+    local lib, eng, arena, pathOrErr = BackendNative.createOfflineEngine(seed)
+    if not lib then return nil, pathOrErr end
+    local b = setmetatable({
+        name              = "native",
+        _lib              = lib,
+        _libPath          = pathOrErr,
+        _arena            = arena,
+        _eng              = eng,
+        _telem            = ffi.new("PockiTelemetry"),
+        _optsBuf          = ffi.new("PockiNoteOpts"),
+        _nextVoiceId      = 1,
+        _voices           = {},
+        _shimActive       = "headless",
+        _thread           = nil,
+        _lastError        = nil,
+        _memBytes         = tonumber(lib.pocki_mem_size()),
+        _lastSamplePos    = 0,
+        _lastActiveVoices = 0,
+        _lastXruns        = 0,
+        _lastCmdDrops     = 0,
+    }, { __index = BackendNative })
+    return b, pathOrErr
 end
 
 function BackendNative:getDiagnostics()

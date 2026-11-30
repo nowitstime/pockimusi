@@ -113,6 +113,7 @@ function H.installLove()
             read = function(name) return H.files[name] end,
             getInfo = function(name) return H.files[name] and { type = "file", size = #H.files[name] } or nil end,
             remove = function(name) H.files[name] = nil return true end,
+            createDirectory = noop,
             getSaveDirectory = function() return "/fake/save" end,
         },
         window = { setTitle = noop },

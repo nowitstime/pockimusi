@@ -915,6 +915,39 @@ function Looper:update(dt, handler)
     end
 end
 
+-- Deterministic sample-accurate step for offline WAV rendering (Phase N5).
+-- Advances by exact `dt` at `baseSample` without touching wall-clock timers,
+-- GAP_LIMIT, click/count-in, or live stutter state.
+function Looper:stepOffline(dt, baseSample, handler, targetTick, targetPass)
+    handler = handler or self.noteHandler
+    local loop = self:getLoopTicks()
+    local tps = self:getTicksPerSecond()
+    local advance = dt * tps
+
+    self.prevTick = self.tick
+    if self.resetPending then
+        self.prevTick = self.tick - 1e-6
+        self.resetPending = false
+    end
+
+    self.frameBaseSample = baseSample
+    self.frameStartTick  = self.prevTick < 0 and 0 or self.prevTick
+    self.frameSecPerTick = 1.0 / tps
+    self.frameTicks      = advance
+
+    if targetTick ~= nil then
+        if targetPass ~= nil then self.pass = targetPass end
+        self.tick = targetTick % loop
+    else
+        local nextTick = self.tick + advance
+        if nextTick >= loop then self.pass = self.pass + math_floor(nextTick / loop) end
+        self.tick = nextTick % loop
+    end
+
+    self:syncPhase()
+    self:fireRange(self.prevTick, self.tick, handler)
+end
+
 -- Play every event the playhead crosses in (prev, cur] (wrapping past the
 -- loop end when cur < prev)
 function Looper:fireRange(prev, cur, handler)

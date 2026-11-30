@@ -10,7 +10,7 @@ Part of [ROADMAP.md](../ROADMAP.md). Implements [FUTURE_PLANS.md](../FUTURE_PLAN
 
 **Test benches:** the user's everyday benches are, in order, a **Windows desktop** (the main one) and an **Android laptop** (Snapdragon, `arm64`) running the plain `.love` in **LÖVE for Android**; the RG35XX Plus is the target handheld and the CPU floor. Every native step has to work on all three from the plain `.love` (the rolling "Latest build" only rebuilds `Pockimusi.love`), not just in the per-platform release zips.
 
-**Status:** N0–N3 complete ✅ (all 81 sounds ear-checked on desktop headphones via `SOUND CHECK` and signed off) · **N4 code complete** (all 10 per-track FX in `fx_track.c`, smooth stereo pan, audio-rate `PUMP` with beat fallback, shared stereo hall reverb + master live FX + true 2 ms lookahead limiter in `bus_master.c`, worst-case 10-FX bench 3.2% core / 31× RT, all 7 targets + `Pockimusi.love` rebuilt) — ready for 📱 RG35XX full-FX check; N5–N7 next.
+**Status:** N0–N4 complete ✅ · **N5 Loop `.wav` Export complete** (`src/synth/wav_export.lua` isolated offline `PockiEngine`, 128-sample deterministic stepping with 96-sample limiter latency compensation, Seamless Loop 2-pass wrap & Loop + auto-trimmed Tail modes, 16-bit & 24-bit 44.1 kHz stereo PCM, chunked ~10 ms/frame coroutine progress UI in `EXPORT LOOP WAV` menu; Song `.wav` export deferred until Song Mode is finalized); N6–N7 next.
 
 **Gate after N2:** N1–N2 are the decision point. If the N2 slice doesn't sound and feel clearly better than v1 on the RG35XX speaker, stop there: keep whatever stands on its own (the sample-accurate timing work, the latency numbers) and rethink before starting N3–N7.
 
@@ -397,16 +397,17 @@ Complete the full stereo mixing console and effects engine.
 
 Because the DSP core is headless and deterministic, offline export needs **zero separate synthesis code**.
 
-- [ ] Create `pockimusi/src/synth/wav_export.lua`:
-  - Allocates a **second, isolated `PockiEngine`** (never disturbs live audio or leaks FX tails into the session).
-  - Snapshots the current session (or full Song) and steps `Song` + `Looper` + `Instruments:updateVoices` deterministically in fixed 128-sample slices (`dt = 128 / 44100`), stamping every event with exact sample offsets and calling `pocki_render()`.
-  - Supports two modes:
-    - **Loop export:** renders 2 passes and writes pass 2 (or 1 pass + reverb/delay tail) so reverb and echo wrap cleanly across the loop seam.
-    - **Song export:** renders the full recorded Song from bar 1 through `END` plus a 2-second reverb/echo ring-out tail (auto-trimmed once silent).
-  - Writes standard **16-bit PCM 44.1 kHz stereo `.wav`** (with option for 24-bit) to `exports/pockimusi_<slot>_<timestamp>.wav` inside the save/port folder.
-  - Runs chunked (~10 ms per frame via coroutine) so the UI stays responsive with a live export progress bar (`EXPORTING 42%...`).
-- [ ] Add `EXPORT LOOP WAV` and `EXPORT SONG WAV` (when a song exists) to the `SELECT + START` Menu (`src/menu.lua`).
-- [ ] Tests: export a 2-bar loop with drums + bass + pad + echo/reverb + pump; verify valid RIFF/WAVE header, exact expected sample count, non-silent stereo content, peak ≤ −0.3 dBFS, deterministic across two runs.
+- [x] Create [`pockimusi/src/synth/wav_export.lua`](../../pockimusi/src/synth/wav_export.lua):
+  - Allocates a **second, isolated `PockiEngine`** via `BackendNative.newOfflineBackend` (never disturbs live audio or leaks FX tails into the session; works even while live playback runs on v1).
+  - Snapshots the current session and steps `Looper:stepOffline` + `Instruments:updateVoices` (tracks 1–4 + Track C chord lane) deterministically in fixed 128-sample slices (`dt = 128 / 44100`), stamping every event with exact sample offsets, compensating the 96-sample limiter lookahead latency, seeding drum/spice PRNG deterministically, and calling `pocki_render()`.
+  - Supports two loop modes:
+    - **Seamless Loop (`loop`):** renders 2 passes and writes pass 2 so reverb, echo, modulation, and pump wrap cleanly across the loop seam.
+    - **Loop + Tail (`tail`):** renders 1 pass + reverb/echo ring-out tail (auto-trimmed once silent below −72 dBFS, with gentle 20 ms fade-out if hitting max tail cap).
+  - Writes standard **16-bit or 24-bit PCM 44.1 kHz stereo `.wav`** to `exports/pockimusi_<slot>_<timestamp>.wav` inside the save/port folder.
+  - Runs chunked (~10 ms per frame via coroutine) so the UI stays responsive with a live export progress bar (`EXPORTING 42%...`) and clean `A` cancel.
+- [x] Add `EXPORT LOOP WAV` page (`EXPORT` sub-page with Mode/Bit-Depth selectors, loop summary, live progress bar, and post-export stats) to the `SELECT + START` Menu ([`src/menu.lua`](../../pockimusi/src/menu.lua) & [`src/ui/chrome/menu.lua`](../../pockimusi/src/ui/chrome/menu.lua)).
+- [ ] **Song export (`EXPORT SONG WAV`):** deferred until Song Mode is finalized (reuses the same isolated offline engine, context swapper, tail trimmer, and WAV writer built here).
+- [x] Tests ([`tests/test_wav_export.lua`](../../tests/test_wav_export.lua)): exports a 2-bar loop with drums + bass + pad + echo/reverb + pump; verifies valid 16-bit & 24-bit RIFF/WAVE headers, exact expected sample count, non-silent stereo separation, peak ≤ −0.3 dBFS, bit-for-bit determinism across runs, tail capture/auto-trim, live-session non-interference across multi-frame chunks, and full Menu UI flow.
 
 ---
 
