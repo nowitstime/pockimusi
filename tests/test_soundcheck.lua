@@ -216,19 +216,19 @@ return {
         H.eq(SoundCheck.records["bass_reese"].verdict, "GREAT", "bass_reese verdict restored")
         H.eq(SoundCheck.records["kick_909"].verdict, "OK", "kick_909 verdict restored")
 
-        -- Simulate pad_choir upgrading from "placeholder" -> "done" in catalog
+        -- Simulate pad_choir upgrading from an older v2 status in saved file
         local oldV2 = SoundCheck.itemById["pad_choir"].v2
-        SoundCheck.itemById["pad_choir"].v2 = "done"
-        SoundCheck:parseText(txt)
+        local upgradedTxt = txt:gsub("pad_choir[^\n]*", function(line)
+            return line:gsub("v2=" .. oldV2, "v2=placeholder")
+        end)
+        SoundCheck:parseText(upgradedTxt)
         H.eq(SoundCheck.records["pad_choir"].verdict, nil, "changed v2 status cleared verdict")
         H.eq(SoundCheck.records["pad_choir"].prev, "OFF", "old verdict preserved in prev=")
-        H.eq(SoundCheck.records["pad_choir"].v2, "done", "record updated to new v2 status")
+        H.eq(SoundCheck.records["pad_choir"].v2, oldV2, "record updated to new v2 status")
         local txt2 = SoundCheck:serialize("2026-12-02")
         H.truthy(txt2:find("prev=OFF", 1, true), "prev=OFF written back to soundcheck.txt")
         -- Unchanged sounds remain signed off
         H.eq(SoundCheck.records["bass_reese"].verdict, "GREAT", "unchanged sound kept verdict")
-
-        SoundCheck.itemById["pad_choir"].v2 = oldV2
     end },
 
     -- ------------------------------------------------------------------

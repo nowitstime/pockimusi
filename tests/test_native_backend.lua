@@ -615,4 +615,79 @@ return {
         S:selectBackend("love")
         if not ok then error(err, 0) end
     end },
+
+    -- ------------------------------------------------------------------
+    -- Phase N3: Full 5-topology synth pool + 40 hybrid drums coverage
+    -- ------------------------------------------------------------------
+    { "Phase N3: all 34 patches, 40 drums, 7 breaks are v2=done and all 5 topologies + acoustic break drums render cleanly", function()
+        local Catalog = require("src.synth.catalog")
+        local Breaks  = require("src.breaks")
+        for _, p in ipairs(Catalog.PATCHES) do
+            H.eq(p.v2, "done", "patch " .. p.id .. " marked v2=done")
+        end
+        for _, d in ipairs(Catalog.DRUMS) do
+            H.eq(d.v2, "done", "drum " .. d.id .. " marked v2=done")
+        end
+        for _, b in ipairs(Breaks.LIST) do
+            H.eq(b.v2, "done", "break " .. b.id .. " marked v2=done")
+        end
+
+        local M = H.fresh({ realSynth = true })
+        local S, L = M.Synth, M.Looper
+        local BN = require("src.synth.backend_native")
+        if not requireNativeOrSkip(BN, "Phase N3 5-topology & acoustic break drum sweep") then return end
+
+        local ok, err = pcall(function()
+            S:selectBackend("native")
+            H.truthy(BN:init(S, { headless = true, seed = 909 }), "native init")
+            local trk = L.tracks[1]
+            local ffi = require("ffi")
+            local buf = ffi.new("float[?]", 256 * 2)
+
+            local function renderPeak(blocks)
+                local pk = 0.0
+                for _ = 1, blocks do
+                    BN:render(buf, 256)
+                    for i = 0, 511 do
+                        local x = buf[i]
+                        H.truthy(x == x and math.abs(x) < 1e9, "sample finite")
+                        if math.abs(x) > pk then pk = math.abs(x) end
+                    end
+                end
+                return pk
+            end
+
+            -- Representative patches across all 5 C topologies (SUB, FM, FORMANT, KS, WAVE)
+            local topoPatches = { "bass_reese", "bass_hoover", "harp", "pluck_kalimba", "odd_reverse",
+                                  "pad_choir", "pluck_stab", "pluck_nylon", "odd_wave" }
+            for _, pid in ipairs(topoPatches) do
+                local v = S:noteOn(pid, 0, 0.85, { track = trk, bright = 0.55, move = 0.35 })
+                H.truthy(v, "noteOn " .. pid)
+                local pk = renderPeak(150) -- ~0.87 s (covers odd_reverse @ 0.80 s)
+                H.truthy(pk > 0.02 and pk <= 1.0, pid .. " audible & <= 1.0 (pk=" .. pk .. ")")
+                v:noteOff(0.03)
+                renderPeak(120)
+                H.eq(BN:getDiagnostics().activeVoices, 0, pid .. " released to 0 active voices")
+            end
+
+            -- Acoustic break drums + hat_acoustic choking hat_half
+            for _, did in ipairs({ "kick_funk", "snare_funk", "cym_ride_ac", "cym_bell", "fx_revcym" }) do
+                S:trigger(did, 0, 0.9, 1.0, nil, 0.8, trk, 0.85)
+                local pk = renderPeak(210)
+                H.truthy(pk > 0.02 and pk <= 1.0, did .. " audible & <= 1.0 (pk=" .. pk .. ")")
+                renderPeak(80)
+                H.eq(BN:getDiagnostics().activeVoices, 0, did .. " finished cleanly")
+            end
+
+            S:trigger("hat_half", 0, 0.9, 1.0, nil, 0.8, trk, 0.85)
+            renderPeak(4)
+            S:trigger("hat_acoustic", 0, 0.9, 1.0, nil, 0.8, trk, 0.85)
+            renderPeak(32)
+            H.eq(BN:getDiagnostics().activeVoices, 0, "hat_acoustic choked hat_half cleanly")
+        end)
+
+        BN:shutdown()
+        S:selectBackend("love")
+        if not ok then error(err, 0) end
+    end },
 }
