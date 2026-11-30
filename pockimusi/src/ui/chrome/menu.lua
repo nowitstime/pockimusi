@@ -468,9 +468,11 @@ function Chrome:drawMenuBench()
     self:setColor(C.GRID)
     love.graphics.rectangle("line", bx, y1, bw, h1, 6, 6)
 
-    local engNow = (diag.engine == "native") and "V2 NATIVE" or "V1 LOVE"
+    local engNow = (diag.engine == "native") and "V2 NATIVE"
+                or (diag.engine == "silent" and "SILENT (ERR)" or "V1 LOVE")
     local engBoot = (Display.audioEngine == "NATIVE") and "V2 NATIVE" or "V1 LOVE"
-    local colNow = (diag.engine == "native") and C.MINT or C.TEXT
+    local colNow = (diag.engine == "native") and C.MINT
+                or (diag.engine == "silent" and C.RED or C.TEXT)
 
     self:menuText("ACTIVE ENGINE", bx + 14, y1 + 20, self.fontTiny, C.MUTED)
     self:menuText(engNow, bx + 128, y1 + 20, self.fontMed, colNow)
@@ -494,11 +496,12 @@ function Chrome:drawMenuBench()
 
     self:menuText("LIVE STATUS", bx + 14, y1 + 100, self.fontTiny, C.MUTED)
     local xruns = diag.xruns or 0
+    local drops = diag.cmdDrops or 0
     self:menuText(string.format("VOICES: %d", diag.activeVoices or 0), bx + 128, y1 + 100, self.fontSmall, C.TEXT)
-    self:menuText(string.format("XRUNS: %d", xruns), bx + 240, y1 + 100, self.fontSmall,
-        xruns > 0 and C.RED or C.MINT)
-    self:menuText(string.format("JIT: %s  (%s)", diag.jitStatus or "?", diag.platform or "?"),
-        bx + 350, y1 + 100, self.fontTiny, C.MUTED)
+    self:menuText(string.format("XRUNS: %d  DRP: %d", xruns, drops), bx + 225, y1 + 100, self.fontSmall,
+        (xruns > 0 or drops > 0) and C.RED or C.MINT)
+    self:menuTextRight(string.format("JIT: %s  (%s)", diag.jitStatus or "?", diag.platform or "?"),
+        bx + bw - 14, y1 + 100, self.fontTiny, C.MUTED)
 
     -- Bottom card: worst-case 24-voice + 4x FX benchmark result
     local y2, h2 = y1 + h1 + 12, 186
@@ -533,9 +536,10 @@ function Chrome:drawMenuBench()
             res.renderMs, res.xRealtime or 0), bx + 14, y2 + 124, self.fontSmall, C.TEXT)
         self:menuText(string.format("BLOCK: %d FRAMES (%.2f ms)   VOICES: %d",
             res.blockFrames or 256, blockMs, res.activeVoices or 0), bx + 14, y2 + 148, self.fontSmall, C.MUTED)
-        self:menuText(string.format("PEAKS: L %.2f  R %.2f   LIMITER GR: %.1f%%",
-            res.peakL or 0, res.peakR or 0, (res.limiterGr or 0) * 100.0),
-            bx + 14, y2 + 168, self.fontTiny, C.MUTED)
+        self:menuText(string.format("PEAKS: L %.2f  R %.2f   SILENT TAIL: %.1f ms/s (%s)",
+            res.peakL or 0, res.peakR or 0, res.silentMs or 0,
+            res.denormalOk ~= false and "OK" or "SLOW"),
+            bx + 14, y2 + 168, self.fontTiny, res.denormalOk ~= false and C.MUTED or C.RED)
     else
         self:menuText("NATIVE DSP LIBRARY NOT LOADED", bx + 14, y2 + 64, self.fontMed, C.RED)
         self:menuText("COPY libpockidsp.so INTO libs/ NEXT TO Pockimusi.love",

@@ -393,7 +393,11 @@ function Lead:updateArp(dt, state, track, hold, deg, octave)
         if state.arpSkip == stepIdx then
             state.arpSkip = nil
         else
-            self:arpFire(state, track, hold, deg, octave, total, (u - stepTime(stepNow, sw)) * subDur * Looper:getTicksPerSecond())
+            local offsetTicks = (u - stepTime(stepNow, sw)) * subDur * Looper:getTicksPerSecond()
+            local atSample = Looper:sampleAtOffsetTicks(math_max(0.0, (Looper.frameTicks or 0.0) - offsetTicks))
+            Synth:withTimestamp(atSample, function()
+                self:arpFire(state, track, hold, deg, octave, total, offsetTicks)
+            end)
         end
     end
 end

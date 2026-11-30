@@ -16,7 +16,7 @@ local ffi = require("ffi")
 
 ffi.cdef[[
 typedef struct PockiEngine PockiEngine;
-void pocki_render(PockiEngine *eng, float *interleaved_lr, uint32_t frames);
+void pocki_render_i16(PockiEngine *eng, int16_t *interleaved_lr, uint32_t frames);
 void pocki_record_xrun(PockiEngine *eng);
 ]]
 
@@ -44,7 +44,6 @@ local eng = ffi.cast("PockiEngine*", ptrBox.p)
 local sampleRate  = cfg.sampleRate or 44100
 local blockFrames = cfg.blockFrames or 256
 local bufferCount = cfg.bufferCount or 4
-local sampleCount = blockFrames * 2
 
 local okSrc, qsrc = pcall(love.audio.newQueueableSource, sampleRate, 16, 2, bufferCount)
 if not okSrc or not qsrc then
@@ -52,21 +51,11 @@ if not okSrc or not qsrc then
     return
 end
 
-local fbuf = ffi.new("float[?]", sampleCount)
-local sd   = love.sound.newSoundData(blockFrames, sampleRate, 16, 2)
-local dst  = ffi.cast("int16_t*", sd:getFFIPointer())
+local sd  = love.sound.newSoundData(blockFrames, sampleRate, 16, 2)
+local dst = ffi.cast("int16_t*", sd:getFFIPointer())
 
 local function renderAndQueue()
-    lib.pocki_render(eng, fbuf, blockFrames)
-    for i = 0, sampleCount - 1 do
-        local s = fbuf[i]
-        if s > 1.0 then
-            s = 1.0
-        elseif s < -1.0 then
-            s = -1.0
-        end
-        dst[i] = s * 32767.0
-    end
+    lib.pocki_render_i16(eng, dst, blockFrames)
     qsrc:queue(sd)
 end
 

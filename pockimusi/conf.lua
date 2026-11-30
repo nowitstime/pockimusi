@@ -38,10 +38,13 @@ local function wantsNativeMiniaudio()
     end
     if home and home ~= "" then
         saveDirs[#saveDirs + 1] = home .. "/.local/share/love/pockimusi"
+        saveDirs[#saveDirs + 1] = home .. "/.local/share/pockimusi"
         saveDirs[#saveDirs + 1] = home .. "/Library/Application Support/LOVE/pockimusi"
+        saveDirs[#saveDirs + 1] = home .. "/Library/Application Support/pockimusi"
     end
     if appd and appd ~= "" then
         saveDirs[#saveDirs + 1] = appd .. "/LOVE/pockimusi"
+        saveDirs[#saveDirs + 1] = appd .. "/pockimusi"
     end
 
     local text, foundSaveDir = nil, nil

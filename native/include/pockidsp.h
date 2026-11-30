@@ -93,6 +93,7 @@ typedef struct {
     uint64_t sample_pos;  /* authoritative audio clock (rendered frames) */
     uint32_t active_voices;
     uint32_t xruns;       /* audio buffer underruns (diagnostics) */
+    uint32_t cmd_drops;   /* dropped commands if SPSC ring or pending queue overflowed */
 } PockiTelemetry;
 
 /* Lifecycle & memory (zero malloc inside core) */
@@ -119,6 +120,7 @@ POCKI_API int pocki_cmd_drum(PockiEngine *eng, uint64_t at_sample, uint8_t track
                              float decay_mod, float tone);
 POCKI_API int pocki_cmd_choke_track(PockiEngine *eng, uint64_t at_sample, uint8_t track,
                                     float fade_sec);
+POCKI_API int pocki_cmd_cancel_future(PockiEngine *eng, uint64_t after_sample);
 
 /* Mix, FX & transport state (pushed through the same lock-free queue) */
 POCKI_API int pocki_cmd_track_mix(PockiEngine *eng, uint8_t track, float vol, float pan,
@@ -130,6 +132,7 @@ POCKI_API int pocki_cmd_master(PockiEngine *eng, float vol, float fade, float bp
 
 /* Audio rendering & lock-free seqlock telemetry */
 POCKI_API void pocki_render(PockiEngine *eng, float *interleaved_lr, uint32_t frames);
+POCKI_API void pocki_render_i16(PockiEngine *eng, int16_t *interleaved_lr, uint32_t frames);
 POCKI_API void pocki_read_telemetry(const PockiEngine *eng, PockiTelemetry *out);
 POCKI_API void pocki_record_xrun(PockiEngine *eng);
 
@@ -141,6 +144,7 @@ POCKI_API void pocki_bench_setup(PockiEngine *eng);
 POCKI_API int  pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames);
 POCKI_API void pocki_host_stop(void);
 POCKI_API int  pocki_host_is_running(void);
+POCKI_API int  pocki_host_poll(void);
 POCKI_API const char *pocki_host_backend_name(void);
 
 #ifdef __cplusplus

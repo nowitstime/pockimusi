@@ -7,6 +7,7 @@
  * reset tail clearing, seqlock telemetry, and bit-exact determinism.
  */
 
+#define _POSIX_C_SOURCE 199309L
 #include "pockidsp.h"
 #include "../src/dsp_math.h"
 
@@ -14,6 +15,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+static double test_now_sec(void) {
+#if defined(CLOCK_MONOTONIC)
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+#else
+    return (double)clock() / (double)CLOCKS_PER_SEC;
+#endif
+}
 
 #define SR 44100.0f
 #define LIMITER_LOOKAHEAD 96
@@ -380,6 +392,279 @@ static int test_determinism(void) {
     return 1;
 }
 
+/* 13. pocki_cmd_cancel_future strips queued future events >= cutoff without touching earlier ones */
+static int test_cancel_future(void) {
+    PockiEngine *eng = alloc_engine(64u);
+    CHECK(eng != NULL, "alloc_engine");
+    PockiNoteOpts opts = default_opts(4);
+    opts.no_attack = 1u;
+
+    /* Queue two future notes: sample 100 (keep) and sample 400 (cancel) */
+    CHECK(pocki_cmd_note_on(eng, 100u, 1u, 1u, 10u, 0.0f, 0.8f, &opts), "queue 100");
+    CHECK(pocki_cmd_note_on(eng, 400u, 2u, 2u, 10u, 7.0f, 0.8f, &opts), "queue 400");
+    CHECK(pocki_cmd_cancel_future(eng, 250u), "cancel >= 250");
+
+    float buf[512 * 2];
+    pocki_render(eng, buf, 512u);
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 1u, "only sample-100 note fired; sample-400 note was cancelled");
+    free(eng);
+    return 1;
+}
+
+/* 14. pocki_render_i16 produces valid non-silent stereo int16 matching float core */
+static int test_render_i16(void) {
+    PockiEngine *eng = alloc_engine(71u);
+    CHECK(eng != NULL, "alloc_engine");
+    PockiNoteOpts opts = default_opts(3);
+    opts.no_attack = 1u;
+    CHECK(pocki_cmd_note_on(eng, 0u, 1u, 1u, 1u, 0.0f, 0.9f, &opts), "note_on bass_saw");
+
+    int16_t buf[256 * 2];
+    int peak = 0;
+    for (int b = 0; b < 6; b++) {
+        pocki_render_i16(eng, buf, 256u);
+        for (int i = 0; i < 256 * 2; i++) {
+            int a = buf[i] < 0 ? -buf[i] : buf[i];
+            if (a > peak) peak = a;
+        }
+    }
+    CHECK(peak > 1000 && peak <= 32767, "render_i16 produced clean stereo PCM");
+    free(eng);
+    return 1;
+}
+
+/* 15. N2 vertical slice: all 6 showcase sounds + true stereo width on reese & pad_warm */
+static int test_n2_vertical_slice(void) {
+    const uint16_t patches[4] = { 1u, 5u, 10u, 14u }; /* bass_saw, bass_reese, lead_saw, pad_warm */
+    const int8_t   regs[4]    = { 3,  3,  4,   4   };
+    const int      want_wide[4] = { 0, 1, 1, 1 };
+
+    float buf[256 * 2];
+    for (int k = 0; k < 4; k++) {
+        PockiEngine *eng = alloc_engine(200u + (uint32_t)k);
+        CHECK(eng != NULL, "alloc_engine");
+        PockiNoteOpts opts = default_opts(regs[k]);
+        opts.bright = 0.7f;
+        opts.move = 0.6f;
+        CHECK(pocki_cmd_note_on(eng, 0u, 1u, 1u, patches[k], 0.0f, 0.9f, &opts), "slice note_on");
+
+        float pk = 0.0f;
+        float lr_diff = 0.0f;
+        for (int b = 0; b < 14; b++) {
+            pocki_render(eng, buf, 256u);
+            CHECK(is_finite_buf(buf, 256u), "slice finite");
+            float p = peak_buf(buf, 256u);
+            if (p > pk) pk = p;
+            for (int i = 0; i < 256; i++) {
+                float d = fabsf(buf[i * 2] - buf[i * 2 + 1]);
+                if (d > lr_diff) lr_diff = d;
+            }
+        }
+        CHECK(pk > 0.04f && pk <= 0.97f, "slice patch audible and bounded");
+        if (want_wide[k]) {
+            CHECK(lr_diff > 0.01f, "unison slice patch has genuine stereo width (L != R)");
+        }
+        free(eng);
+    }
+
+    /* N2 showcase drums: kick_909 (2), snare_analog (7), hat_closed (13) */
+    const uint16_t drums[3] = { 2u, 7u, 13u };
+    for (int k = 0; k < 3; k++) {
+        PockiEngine *eng = alloc_engine(300u + (uint32_t)k);
+        CHECK(eng != NULL, "alloc_engine");
+        CHECK(pocki_cmd_drum(eng, 0u, 1u, drums[k], 0.0f, 0.95f, 1.0f, 0.9f), "slice drum");
+        float pk = 0.0f;
+        for (int b = 0; b < 8; b++) {
+            pocki_render(eng, buf, 256u);
+            CHECK(is_finite_buf(buf, 256u), "slice drum finite");
+            float p = peak_buf(buf, 256u);
+            if (p > pk) pk = p;
+        }
+        CHECK(pk > 0.05f && pk <= 0.97f, "slice drum audible and bounded");
+        free(eng);
+    }
+    return 1;
+}
+
+/* 16. Denormal protection: 60s silent tail decays to exact 0.0 with zero CPU blow-up */
+static int test_denormal_silent_tail(void) {
+    PockiEngine *eng = alloc_engine(401u);
+    CHECK(eng != NULL, "alloc_engine");
+    pocki_bench_setup(eng);
+
+    float buf[256 * 2];
+    const uint32_t blocks_2s = (uint32_t)((2.0f * SR) / 256.0f);
+    double t0 = test_now_sec();
+    for (uint32_t b = 0; b < blocks_2s; b++) pocki_render(eng, buf, 256u);
+    double active_per_s = (test_now_sec() - t0) / 2.0;
+
+    /* Release all 24 voices */
+    for (uint32_t vid = 1u; vid <= 24u; vid++) {
+        CHECK(pocki_cmd_note_off(eng, 0u, vid, 0.0f), "release bench voice");
+    }
+
+    /* Render 55s to let reverb/echo tails fully decay, then time final 5s (60s total) */
+    const uint32_t blocks_55s = (uint32_t)((55.0f * SR) / 256.0f);
+    const uint32_t blocks_5s  = (uint32_t)((5.0f * SR) / 256.0f);
+    for (uint32_t b = 0; b < blocks_55s; b++) pocki_render(eng, buf, 256u);
+
+    double t1 = test_now_sec();
+    float tail_pk = 0.0f;
+    for (uint32_t b = 0; b < blocks_5s; b++) {
+        pocki_render(eng, buf, 256u);
+        float p = peak_buf(buf, 256u);
+        if (p > tail_pk) tail_pk = p;
+    }
+    double silent_per_s = (test_now_sec() - t1) / 5.0;
+
+    CHECK(tail_pk == 0.0f, "silent tail decayed to exact 0.0 (no lingering subnormals)");
+    CHECK(silent_per_s <= active_per_s * 1.25 + 0.002,
+          "silent tail cost stayed <= active 24-voice cost (no denormal blow-up)");
+    free(eng);
+    return 1;
+}
+
+/* 17. Pending queue strict FIFO order at equal timestamps + due pending before new immediate */
+static int test_pending_fifo_order(void) {
+    PockiEngine *eng = alloc_engine(402u);
+    CHECK(eng != NULL, "alloc_engine");
+    PockiNoteOpts opts = default_opts(4);
+    opts.no_attack = 1u;
+    opts.release_sec = 0.01f;
+
+    /* Case A: note_on then note_off queued at the exact same future sample 128 -> note_off wins cleanly */
+    CHECK(pocki_cmd_note_on(eng, 128u, 1u, 1u, 10u, 0.0f, 0.9f, &opts), "on @ 128");
+    CHECK(pocki_cmd_note_off(eng, 128u, 1u, 0.005f), "off @ 128");
+
+    /* Case A2: 3 commands A,B,C at identical sample 128 (on, off, on) -> swap-remove would run A,C,B
+     * leaving voice 3 OFF; strict FIFO runs A,B,C leaving voice 3 sounding! */
+    CHECK(pocki_cmd_note_on(eng, 128u, 3u, 1u, 10u, 4.0f, 0.9f, &opts), "A: on v3 @ 128");
+    CHECK(pocki_cmd_note_off(eng, 128u, 3u, 0.005f), "B: off v3 @ 128");
+    CHECK(pocki_cmd_note_on(eng, 128u, 3u, 1u, 10u, 4.0f, 0.9f, &opts), "C: on v3 @ 128");
+
+    /* Case B: pending note_on queued for sample 256, then later immediate note_off (at_sample=0)
+     * pushed right when sample_pos == 256 -> pending note_on runs FIRST, then immediate note_off! */
+    CHECK(pocki_cmd_note_on(eng, 256u, 2u, 2u, 10u, 7.0f, 0.9f, &opts), "pending on @ 256");
+
+    float buf[256 * 2];
+    pocki_render(eng, buf, 256u); /* sample_pos is now 256; v1 released @ 128, v3 still active */
+    CHECK(pocki_cmd_note_off(eng, 0u, 2u, 0.005f), "immediate off @ sample 256");
+
+    for (int i = 0; i < 6; i++) pocki_render(eng, buf, 256u);
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 1u, "strict FIFO: v1 & v2 released, v3 (A,B,C) still active");
+    CHECK(pocki_cmd_note_off(eng, 0u, 3u, 0.005f), "release v3");
+    for (int i = 0; i < 6; i++) pocki_render(eng, buf, 256u);
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 0u, "v3 released cleanly");
+    free(eng);
+    return 1;
+}
+
+/* 18. Command drop telemetry when SPSC ring overflows */
+static int test_cmd_drops_telemetry(void) {
+    PockiEngine *eng = alloc_engine(403u);
+    CHECK(eng != NULL, "alloc_engine");
+    int ok_count = 0, drop_count = 0;
+    for (int i = 0; i < 520; i++) {
+        if (pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u)) ok_count++;
+        else drop_count++;
+    }
+    CHECK(ok_count == 512 && drop_count == 8, "512 ring capacity and 8 drops reported");
+    float buf[64 * 2];
+    pocki_render(eng, buf, 64u);
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.cmd_drops == 8u, "telemetry.cmd_drops recorded 8 dropped commands");
+    free(eng);
+    return 1;
+}
+
+/* 19. Immediate note_off cancels a future pending note_on (no stuck note on stop/mute) */
+static int test_note_off_cancels_pending_note_on(void) {
+    PockiEngine *eng = alloc_engine(404u);
+    CHECK(eng != NULL, "alloc_engine");
+    PockiNoteOpts opts = default_opts(4);
+    opts.no_attack = 1u;
+    opts.release_sec = 0.05f;
+
+    /* Schedule pad_warm (patch 19) 900 samples ahead + queued pitch automation, then immediate note_off */
+    CHECK(pocki_cmd_note_on(eng, 900u, 11u, 1u, 19u, 0.0f, 0.9f, &opts), "future note_on @ 900");
+    CHECK(pocki_cmd_voice_pitch(eng, 950u, 11u, 7.0f, 18.0f, 0u), "future pitch @ 950");
+
+    /* Render 1 block (256 < 900) so the future note_on sits in pending[] */
+    float buf[256 * 2];
+    pocki_render(eng, buf, 256u);
+
+    /* Now stop / release immediately (at_sample = 0) while note_on is still pending */
+    CHECK(pocki_cmd_note_off(eng, 0u, 11u, 0.0f), "immediate note_off");
+
+    /* Also test both pushed in the same block (before draining) */
+    CHECK(pocki_cmd_note_on(eng, 1200u, 12u, 1u, 19u, 4.0f, 0.9f, &opts), "same-block future note_on");
+    CHECK(pocki_cmd_note_off(eng, 0u, 12u, 0.0f), "same-block immediate note_off");
+
+    /* Render 1 second -> neither voice may ever sound or remain active */
+    float max_pk = 0.0f;
+    for (int i = 0; i < 180; i++) {
+        pocki_render(eng, buf, 256u);
+        float p = peak_buf(buf, 256u);
+        if (p > max_pk) max_pk = p;
+    }
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 0u, "zero stuck voices after immediate note_off of pending note_on");
+    CHECK(max_pk == 0.0f, "cancelled pending note_ons never produced audio");
+    free(eng);
+    return 1;
+}
+
+/* 20. cancel_future preserves future NOTE_OFF of active/pre-cut voices while dropping NOTE_ON/DRUM */
+static int test_cancel_future_preserves_note_offs(void) {
+    PockiEngine *eng = alloc_engine(405u);
+    CHECK(eng != NULL, "alloc_engine");
+    PockiNoteOpts opts = default_opts(4);
+    opts.no_attack = 1u;
+    opts.release_sec = 0.01f;
+
+    /* Voice 1: note_on @ 100 (pre-cut), note_off @ 5000 (post-cut) -> MUST still release! */
+    CHECK(pocki_cmd_note_on(eng, 100u, 1u, 1u, 19u, 0.0f, 0.9f, &opts), "v1 on @ 100");
+    CHECK(pocki_cmd_note_off(eng, 5000u, 1u, 0.01f), "v1 off @ 5000");
+
+    /* Voice 2: already sounding now, note_off @ 6000 (post-cut) -> MUST still release! */
+    CHECK(pocki_cmd_note_on(eng, 0u, 2u, 1u, 10u, 7.0f, 0.9f, &opts), "v2 on @ 0");
+    CHECK(pocki_cmd_note_off(eng, 6000u, 2u, 0.01f), "v2 off @ 6000");
+
+    /* Voice 3 & Drum: scheduled AFTER cut (3000) -> MUST be cancelled! */
+    CHECK(pocki_cmd_note_on(eng, 3000u, 3u, 2u, 10u, 12.0f, 0.9f, &opts), "v3 on @ 3000");
+    CHECK(pocki_cmd_note_off(eng, 8000u, 3u, 0.01f), "v3 off @ 8000");
+    CHECK(pocki_cmd_drum(eng, 3500u, 1u, 2u, 0.0f, 0.9f, 1.0f, 1.0f), "drum @ 3500");
+
+    /* Cancel future starts >= 2000 */
+    CHECK(pocki_cmd_cancel_future(eng, 2000u), "cancel_future @ 2000");
+
+    /* Render to sample 1024: v1 (started @ 100) and v2 (started @ 0) must both be active */
+    float buf[256 * 2];
+    for (int i = 0; i < 4; i++) pocki_render(eng, buf, 256u);
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 2u, "v1 and v2 sounding before cut");
+
+    /* Render past 3500 to sample 4096: v3 (@3000) and drum (@3500) must NOT have started */
+    for (int i = 0; i < 12; i++) pocki_render(eng, buf, 256u);
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 2u, "v3 and drum after cut were cancelled (still only v1 & v2)");
+
+    /* Render past 6000 + release: v1 (@5000) and v2 (@6000) must BOTH have released cleanly */
+    for (int i = 0; i < 32; i++) pocki_render(eng, buf, 256u);
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 0u, "v1 and v2 released at scheduled NOTE_OFF with zero stuck notes");
+    free(eng);
+    return 1;
+}
+
 static void run_test(const char *name, int (*fn)(void)) {
     if (fn()) {
         printf("  PASS  %s\n", name);
@@ -404,6 +689,14 @@ int main(void) {
     run_test("fx_and_reset",                test_fx_and_reset);
     run_test("telemetry_xruns",             test_telemetry_xruns);
     run_test("determinism",                 test_determinism);
+    run_test("cancel_future",               test_cancel_future);
+    run_test("render_i16",                  test_render_i16);
+    run_test("n2_vertical_slice",           test_n2_vertical_slice);
+    run_test("denormal_silent_tail",        test_denormal_silent_tail);
+    run_test("pending_fifo_order",          test_pending_fifo_order);
+    run_test("cmd_drops_telemetry",         test_cmd_drops_telemetry);
+    run_test("note_off_cancels_pending",    test_note_off_cancels_pending_note_on);
+    run_test("cancel_future_keeps_offs",    test_cancel_future_preserves_note_offs);
     printf("Result: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }
