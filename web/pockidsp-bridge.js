@@ -394,7 +394,8 @@
       if (!words || !words.length) return;
       if (bridge.node && bridge.ready) {
         bridge.node.port.postMessage({ type: "cmds", words: words }, [words.buffer]);
-      } else if (bridge.pendingCmds.length < 128) {
+      } else {
+        if (bridge.pendingCmds.length >= 64) bridge.pendingCmds.shift();
         bridge.pendingCmds.push(words);
       }
     }

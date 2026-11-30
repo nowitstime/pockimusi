@@ -151,10 +151,12 @@ local function rootValue(self, item)
     if item.id == "LOOK" then return self.look or "CLASSIC" end
     if item.id == "OPT" then return self.mockOpt[item.key] or "?" end
     if item.id == "AUDIO_ENGINE" then
+        if require("src.synth").backendName == "web" then return "V2 WASM", true end
         local eng = require("src.ui.display").audioEngine
         return eng == "NATIVE" and "V2 NATIVE" or "V1 LOVE", eng == "NATIVE"
     end
     if item.id == "AUDIO_SHIM" then
+        if require("src.synth").backendName == "web" then return "WORKLET" end
         return require("src.ui.display").audioShim or "QUEUEABLE"
     end
 end
@@ -286,12 +288,14 @@ function Chrome:drawMenuRoot()
             local f = self.fontMed
             self:menuTextRight("<  " .. name .. "  >", xr, y + rh * 0.5, f, cur and col or C.TEXT)
         elseif item.id == "AUDIO_ENGINE" then
+            local isWeb = (require("src.synth").backendName == "web")
             local eng = require("src.ui.display").audioEngine
-            local txt = eng == "NATIVE" and "V2 NATIVE" or "V1 LOVE"
+            local txt = isWeb and "V2 WASM" or (eng == "NATIVE" and "V2 NATIVE" or "V1 LOVE")
             self:menuTextRight("<  " .. txt .. "  >", xr, y + rh * 0.5, self.fontMed,
-                eng == "NATIVE" and C.MINT or (cur and col or C.TEXT))
+                (isWeb or eng == "NATIVE") and C.MINT or (cur and col or C.TEXT))
         elseif item.id == "AUDIO_SHIM" then
-            local sh = require("src.ui.display").audioShim or "QUEUEABLE"
+            local isWeb = (require("src.synth").backendName == "web")
+            local sh = isWeb and "WORKLET" or (require("src.ui.display").audioShim or "QUEUEABLE")
             self:menuTextRight("<  " .. sh .. "  >", xr, y + rh * 0.5, self.fontMed, cur and col or C.TEXT)
         elseif soon then
             local tag = "SOON"
@@ -672,12 +676,18 @@ function Chrome:drawMenuExport()
     love.graphics.rectangle("line", bx, y3, bw, h3, 6, 6)
 
     if not Menu.exportAvail then
-        self:menuText("NATIVE DSP LIBRARY NOT FOUND", bx + 14, y3 + 34, self.fontMed, C.RED)
-        self:menuText("OFFLINE WAV EXPORT USES THE V2 NATIVE CORE (libpockidsp)",
-            bx + 14, y3 + 64, self.fontSmall, C.MUTED)
-        if Menu.exportAvailErr then
-            self:menuText("ERR: " .. self:fitText(tostring(Menu.exportAvailErr), self.fontTiny, bw - 48),
-                bx + 14, y3 + 94, self.fontTiny, C.AMBER)
+        if Synth.backendName == "web" then
+            self:menuText("OFFLINE WAV EXPORT - DESKTOP / MOBILE APP", bx + 14, y3 + 34, self.fontMed, C.AMBER)
+            self:menuText("DOWNLOAD THE NATIVE APP FOR 16/24-BIT OFFLINE .WAV EXPORT",
+                bx + 14, y3 + 64, self.fontSmall, C.MUTED)
+        else
+            self:menuText("NATIVE DSP LIBRARY NOT FOUND", bx + 14, y3 + 34, self.fontMed, C.RED)
+            self:menuText("OFFLINE WAV EXPORT USES THE V2 NATIVE CORE (libpockidsp)",
+                bx + 14, y3 + 64, self.fontSmall, C.MUTED)
+            if Menu.exportAvailErr then
+                self:menuText("ERR: " .. self:fitText(tostring(Menu.exportAvailErr), self.fontTiny, bw - 48),
+                    bx + 14, y3 + 94, self.fontTiny, C.AMBER)
+            end
         end
     elseif running then
         local pct = math_floor(clamp(job.progress or 0, 0, 1) * 100 + 0.5)

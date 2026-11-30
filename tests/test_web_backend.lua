@@ -129,4 +129,43 @@ return {
 
         BW._forceAvailable = false
     end },
+
+    { "backend_web resyncs full mix & 4x4 track FX when AudioWorklet transitions ready 0->1", function()
+        local M = H.fresh({ realSynth = true })
+        local S = M.Synth
+        local BW = require("src.synth.backend_web")
+        BW._forceAvailable = true
+        S:selectBackend("web")
+
+        local emitted = {}
+        S.backend:init(S, { emit = function(line) emitted[#emitted + 1] = line end })
+
+        -- While waiting for user gesture (ready=0), initial syncState runs and populates _syncCache
+        M.Looper.tracks[1].fx.on.echo = true
+        H.files["_pockidsp_telem.txt"] =
+            "0,44100,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,0.0"
+        S:update(1 / 60)
+        H.truthy(S._syncCache ~= nil, "sync cache populated before worklet wake")
+        local beforeWake = #emitted
+
+        -- User clicks -> AudioWorklet starts (ready transitions 0 -> 1)
+        H.files["_pockidsp_telem.txt"] =
+            "1,44100,256,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,9.0"
+        S:update(1 / 60)
+        H.truthy(#emitted > beforeWake, "worklet wake immediately flushes fresh mix + FX resync")
+        local resync = emitted[#emitted]
+        H.truthy(resync:find("X,1,", 1, true) ~= nil, "resync includes track 1 FX: " .. tostring(resync))
+        H.truthy(resync:find("G,", 1, true) ~= nil, "resync includes master state")
+        H.truthy(resync:find("M,1,", 1, true) ~= nil, "resync includes track mix")
+
+        BW._forceAvailable = false
+    end },
+
+    { "Display defaults macOS to QUEUEABLE (cross-compiled dylib uses Shim A)", function()
+        H.fresh()
+        love.system = { getOS = function() return "OS X" end }
+        package.loaded["src.ui.display"] = nil
+        local Display = require("src.ui.display")
+        H.eq(Display.audioShim, "QUEUEABLE", "macOS defaults to QUEUEABLE shim")
+    end },
 }

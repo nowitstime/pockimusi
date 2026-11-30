@@ -34,7 +34,7 @@ end
 
 local function defaultAudioShim()
     local osName = love and love.system and love.system.getOS and love.system.getOS()
-    if osName == "Android" then return "QUEUEABLE" end
+    if osName == "Android" or osName == "OS X" or osName == "OSX" then return "QUEUEABLE" end
     return "MINIAUDIO"
 end
 

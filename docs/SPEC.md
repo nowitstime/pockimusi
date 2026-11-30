@@ -244,8 +244,8 @@ Clearing track C makes followers fall back to the tonic; nothing breaks.
 
 Two shared pools:
 
-1. **One-shot pool** — drum hits, perc, FX. Any drum pad can hold any one-shot. ✅ 39-sound catalogue, sorted by category, and eleven kits (808 Classic, 909 House, Lo-Fi, Acoustic, Latin, Industrial, Funk Breaks, Jungle, Latin Breaks, Neuro, Liquid; a changed pad marks the kit with `*`). The acoustic sounds (funk snare, stick / half-open / pedal hats, acoustic ride and bell, toms, bongos, tambourine, sidestick, acoustic crash, reverse snare and cymbal) are built in the background after boot. Snares, hats and claps are rendered three times and played in turn; a soft hit is low-passed as well as quieter (with EFX). ✅ (Phase L)
-2. **Pitched patch pool** ✅ — one catalogue (`src/synth/synths_bank.lua`) shared by Chord Harp, Bass, Pad and Lead/Arp. A patch has an *attack one-shot*, a *seamless loop*, or both (§9.2), and each instrument's `PATCH` row lists the whole pool with its own group first.
+1. **One-shot pool** — drum hits, perc, FX. Any drum pad can hold any one-shot. ✅ 40-sound catalogue (`src/synth/catalog.lua`), sorted by category, and eleven kits (808 Classic, 909 House, Lo-Fi, Acoustic, Latin, Industrial, Funk Breaks, Jungle, Latin Breaks, Neuro, Liquid; a changed pad marks the kit with `*`). On v1, the acoustic sounds are built in the background after boot and snares/hats/claps render three variants; on Audio Engine v2 (§9.4), 24 drums synthesize live at audio rate and 16 acoustic/FX sounds pre-render once in C (~25 ms startup). ✅ (Phase L, N3)
+2. **Pitched patch pool** ✅ — one catalogue (`src/synth/catalog.lua`, v1 wavetable renderer in `src/synth/synths_bank.lua`, v2 real-time DSP in `native/src/`) shared by Chord Harp, Bass, Pad, Lead/Arp, Roller, Wobble, Strum, Slide, Dial, and Valves. On v1 a patch has an *attack one-shot*, a *seamless loop*, or both (§9.2); on v2 every patch synthesizes live across 5 topologies (§9.4). Each instrument's `PATCH` row lists the whole pool with its own group first.
 
    | Group | Patches |
    | :-- | :-- |
@@ -255,7 +255,7 @@ Two shared pools:
    | `PLUCK` | `HARP`, `NYLON`, `RHODES`, `KALIMBA`, `STAB`, `SILENT` |
    | `ODD` | `SHEPARD`, `JUST`, `THROAT`, `WAVE`, `GONG`, `REVERSE`, `TALK`, `SWARM` |
 
-   - **Restrictions come from what a patch has, not from who owns it.** The Pad needs a loop, so it skips the one-shot patches (`HARP`, `NYLON`, `KALIMBA`, `GONG`, `REVERSE`). `SILENT` is offered only to chord instruments (the Chord Harp): the chords still drive the followers. A patch without a bright layer plays on the Pad with the brightness control doing nothing.
+   - **Restrictions come from what a patch has, not from who owns it.** The Pad and Wobble need a sustaining patch, so they skip one-shot patches (`HARP`, `NYLON`, `KALIMBA`, `GONG`, `REVERSE`). `SILENT` is offered only to chord instruments (the Chord Harp): the chords still drive the followers. On v1, Wobble filters to patches with a bright layer (`NEEDS_BRIGHT`); on Audio Engine v2, every sustaining patch has a real-time resonant filter and audio-rate wobble LFO, so Wobble unlocks all sustaining patches.
    - **A patch says how it behaves** and instruments read that: `rings` (notes ring out by themselves and overlap) or `sustains` (a note lasts as long as it is held). Bass and Lead are mono on a sustaining patch and overlap on a ringing one. The Chord Harp, whose presses have no length, lets a ringing patch ring and holds a sustaining one for 0.35 s.
    - **Register belongs to the instrument.** A patch stores the octave its 0 semitones plays; the instrument's register (Bass C3, the others C4) moves any patch into its own octave.
    - **Voice count belongs to the instrument** (Bass 6, Lead 8, Harp 8, Pad 12); a patch's pools grow to what is asked.
@@ -417,30 +417,42 @@ Event = {
 - ✅ Swing per track (§8.1). ✅ Humanize = Drums `VARIATION` (§7.1).
 - ✅ **Pump** (sidechain): per-track gain envelope restarted by any `KICK` sound on another track, applied in the same per-frame volume pass as the duck, for one-shot and sustained voices (`Synth:pumpGain`). §7.7.
 - ✅ **Master low-pass** on `R2 + ←`: closes in about 0.2 s while held and opens on release, applied to every sounding source with the same filter as tone (the two multiply). Without EFX it falls back to the old volume duck.
-- ✅ **Meters** are estimated from the sounding voices (each voice's gain and envelope, added per track as power), since LÖVE can't read the output. They fall at 2.5 per second with a peak mark held 0.8 s. Shown at the right of each tape-deck lane and beside each Mix page fader; the master's turns red above 0.9, where the sum is likely to clip.
+- ✅ **Meters** are estimated from the sounding voices on v1 (since LÖVE can't read the output) and measured from real post-FX audio RMS/peak + brickwall limiter gain reduction on v2 (§9.4). They fall cleanly with a peak hold mark and turn red when hot / limiting.
+
+### 9.4 Audio Engine v2 (`native/pockidsp`, Phase N) ✅ (details: [PHASE_N.md](phases/PHASE_N.md))
+
+- **Portable C99/C11 DSP core** (`native/src/`): zero heap allocation after `pocki_init` (exact static/arena footprint ~2.71 MB), zero OS/libc/libm calls inside the core, `-ffp-contract=off` for cross-architecture bit-determinism (`aarch64` ↔ `x86_64` ↔ `wasm32`), non-finite input hardening + self-heal (`nan_resets`), and idle/silent-tail gating.
+- **Dual-backend facade** (`src/synth/init.lua`):
+  - **Native (`backend_native.lua`):** loaded via LuaJIT FFI from self-contained `Pockimusi.love` (`libs/<target>/`) or side-by-side platform libs (`linux-aarch64`, `linux-x86_64`, `windows-x64`, `macos-x86_64`, `macos-aarch64`, `android-aarch64`). Two audio I/O shims: `QueueableSource` (desktop/Android) and `miniaudio.h` ALSA/WASAPI/CoreAudio (RG35XX Plus / low-latency handhelds).
+  - **Web (`backend_web.lua` + `web/pockidsp-worklet.js` + `web/pockidsp-bridge.js`):** zero-imports `pockidsp.wasm` (~144 KB) running inside a Web Audio `AudioWorklet` on GitHub Pages with zero `love.js` fork and zero `SharedArrayBuffer`, automatically scaling 44.1/48 kHz browser clocks and falling back to v1 if `AudioWorklet` is unavailable.
+  - **V1 fallback (`backend_love.lua`):** kept intact and switchable via Menu (`AUDIO ENGINE` / `AUDIO SHIM`), with `AUDIO BENCH` (TYPICAL & HEAVY 24-voice stress tests) and `SOUND CHECK` (loudness-matched V1 vs V2 A/B audition with per-sound V2 render-hash invalidation in `src/synth/v2_hashes.lua`).
+- **Synthesis, FX & offline export:**
+  - Sample-accurate command scheduling from the hardware audio clock (`sample_pos`), 5 real-time synthesis topologies covering all 34 pitched patches (`voice_sub`, `voice_fm`, `voice_formant`, `voice_ks`, `voice_wave`), and 40 hybrid drums (24 real-time + 16 C-pre-rendered PCM).
+  - Per-track stereo 10-FX rack (`tone`, `drive`, `echo`, `space`, `chorus`, `flange`, `crush`, `punch`, `ring`, `comp`), stereo pan, audio-rate kick pump, master live FX (`R2` + D-pad), and 2 ms lookahead brickwall limiter (−0.3 dBFS ceiling).
+  - **Offline deterministic `.wav` loop export** (`src/synth/wav_export.lua`): isolated second `PockiEngine`, Seamless Loop (2-pass) and Loop + Tail (auto-trimmed) modes, 16-bit and 24-bit 44.1 kHz stereo PCM, chunked coroutine with live progress bar and clipboard path copy.
 
 ---
 
 ## 10. Persistence ✅ (details: [PHASE_C.md](PHASE_C.md))
 
 - **Autosave** after you touched something (≥ 10 s apart, at a moment with no buttons held, or after 30 s regardless), and on quit / focus loss: tempo, key, scale, bars, click, master volume, active track, and each track's instrument, settings, grid, swing, volume, mute, effects and events. Not saved: undo history, record latch, playhead.
-- Files live in the port folder (`conf/love/pockimusi/`, via `XDG_DATA_HOME` in `Pockimusi.sh`).
+- Files live in the port folder (`conf/love/pockimusi/`, via `XDG_DATA_HOME` in `Pockimusi.sh`) on PortMaster, standard LÖVE save dir on desktop, and user-reachable external app storage (`t.externalstorage = true` in `conf.lua`, with automatic one-time migration from internal storage in `src/migrate.lua`) on Android so exported `.wav` files are accessible.
 - Two alternating save slots with sequence numbers, so a power cut mid-write never loses the previous save. Plain Lua-style table text (`format = 1`, events v2), read back by a parser that never runs it as code; unreadable or newer files are ignored and the game still boots.
 - **Fresh session:** hold `L2 + R2 + SELECT` for about 1 s. Clears every track's notes and mutes; keeps tempo, key, scale, instruments, sounds and effects. Undoable with `L2 + R2 + LEFT`.
-- The song (song mode, §10.2) is saved in `song.txt`.
+- The song (song mode, §10.2) is saved in `song.txt`; Sound Check verdicts live in `soundcheck.txt`; exported loops are written to `exports/pockimusi_<slot>_<timestamp>.wav`.
 
 ### 10.1 Menu and living pattern slots ✅ (`src/menu.lua`, `src/patterns.lua`, `src/ui/chrome/menu.lua`)
 
 - **Open:** hold `SELECT + START` for 0.3 s (just past a tap). The music keeps playing; the instrument and record are blocked. Opening and closing both wait until every button is let go, so nothing leaks in or out.
 - **Buttons:** `UP / DOWN` move, `B` choose, `LEFT / RIGHT` change a value, `A` back (closes from the top list), `START` close.
-- **Items:** `GO TO PATTERN`, `COPY PATTERN`, `CLEAR PATTERN`, `SONG MODE` (on / off, §10.2), `FONTS` (the font set, live; same as `F8`, kept in `display.txt`).
+- **Items:** `GO TO PATTERN`, `COPY PATTERN`, `CLEAR PATTERN`, `EXPORT LOOP WAV` (§9.4, Mode & 16/24-bit selectors, `RENDERED WITH AUDIO ENGINE V2` notice, progress bar, clipboard path copy), `SONG MODE` (on / off, §10.2), `AUDIO ENGINE` / `AUDIO SHIM` / `AUDIO BENCH` / `SOUND CHECK`, `LOOK` / `FONTS` (kept in `display.txt`), and `QUIT`.
 - **A pattern is the whole session** (`Session.snapshot`): four tracks with instruments, sounds, effects, notes and mutes, track C, tempo, key, scale, loop length.
 - **Living slots (Phase M):** the loop on screen always belongs to a slot (`Session.patternSlot`; a session without one takes the first empty slot) and the autosave writes that slot's file along with the session. There is no separate save: what you hear is what's in the slot.
   - **Go to** another slot: the loop on screen is kept in its slot first, so nothing is lost; no confirm. An empty slot starts a new pattern with the same instruments, sounds, tempo and key, and no notes.
   - **Copy** the loop on screen into another slot (the current pattern stays); over a full slot `B` asks and a second `B` copies.
   - **Clear** a slot (asks first). The slot on screen can't be cleared.
 - **Slots A–Z** in pages of 8 (A–H, I–P, Q–X, Y–Z; L1 / R1 turn the page in the list), one file each (`pattern_a.txt` … `pattern_z.txt`, next to the autosaves): `{slot="A",saved=<os.time>,session={...}}`. The list shows each slot's tempo, key, when it was saved, its instruments and a **little tape deck** in a small inset frame. `NOW` marks the slot on screen.
-- Later ❓: names, export the loop to `.wav`.
+- Later ❓: slot names, Song `.wav` export (deferred until Song Mode finalizes).
 
 ### 10.2 Song mode ✅ (details: [PHASE_M.md](PHASE_M.md), code `src/song.lua`, `src/ui/chrome/song.lua`)
 
@@ -561,18 +573,24 @@ The tape deck dims while a settings page is open. The Pad has Grain's mint. Trac
 
 ```text
 pockimusi/
- ├── SPEC.md  ROADMAP.md
- ├── Pockimusi.sh               # PortMaster launcher
- ├── build.py                   # packs pockimusi/Pockimusi.love
- ├── tests/                     # Lua tests: python3 tests/run.py (needs `pip install lupa`) or luajit tests/run.lua
+ ├── docs/                      # SPEC.md, ROADMAP.md, FUTURE_PLANS.md, phases/PHASE_*.md
+ ├── Pockimusi.sh               # PortMaster launcher (sets XDG_DATA_HOME + POCKIDSP_LIB)
+ ├── build.py                   # packs self-contained pockimusi/Pockimusi.love (+ native libs)
+ ├── native/                    # Phase N portable C99/C11 DSP core (zig build test/bench/libs/wasm)
+ │    ├── include/pockidsp.h
+ │    ├── src/{engine,voice_sub,voice_fm,voice_formant,voice_ks,voice_wave,voice_drum,drum_pcm_gen,fx_track,bus_master,host_miniaudio,wasm_exports}.c
+ │    └── tests/{test_dsp,bench_dsp}.c
+ ├── web/                       # Phase N6 Web AudioWorklet + love.js bridge (pockidsp-worklet.js, pockidsp-bridge.js)
+ ├── tools/                     # web_theme.py, render.py, measure_v1_levels.lua, update_v2_hashes.lua
+ ├── tests/                     # Lua tests (luajit tests/run.lua) & Web WASM bridge tests (node tests/test_wasm_bridge.js)
  └── pockimusi/
       ├── main.lua  conf.lua  controls.gptk
       ├── assets/fonts/          # the font sets' faces and their licences (OFL)
       └── src/
            config.lua  theory.lua  input.lua  looper.lua  harmony.lua  modes.lua
-           session.lua  autosave.lua  save.lua  menu.lua  patterns.lua  song.lua (song mode)
-           instruments/{init,drums,harp,bass,pad,lead}.lua
-           synth/{init,voice (📐),drums_bank,synths_bank}.lua
+           session.lua  autosave.lua  save.lua  migrate.lua  menu.lua  patterns.lua  song.lua  soundcheck.lua
+           instruments/{init,patches,drums,hands,breaks,bass,roller,wobble,harp,strum,pad,lead,dial,slide,valves,lane}.lua
+           synth/{init,catalog,backend_love,backend_native,backend_web,wav_export,voice,drums_bank,synths_bank,v1_levels,v2_hashes}.lua
            ui/chrome.lua  ui/display.lua  ui/fonts.lua  ui/chrome/*.lua
 ```
 

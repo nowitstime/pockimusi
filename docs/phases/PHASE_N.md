@@ -438,24 +438,24 @@ Bring the **full** Audio Engine v2 (all 10 FX, stereo, resonant filters, limiter
 
 ---
 
-### N7 · Cross-Platform CI Packaging, Docs & Optional v2 Controls
+### N7 · Cross-Platform CI Packaging, Docs & Optional v2 Controls ✅
 
 - [x] Update [.github/workflows/ci.yml](../../.github/workflows/ci.yml):
-  - Install Zig, run `zig build test` (C unit tests), run `luajit tests/run.lua` (both `backend_love` and `backend_native`!), and run `node tests/test_wasm_bridge.js`.
-- [ ] Update [.github/workflows/release.yml](../../.github/workflows/release.yml):
-  - Cross-compile `native/` once and bundle the matching shared library into every platform package:
-    - **PortMaster (`Pockimusi-portmaster.zip`):** `pockimusi/libs/libpockidsp.so` (`aarch64-linux-gnu.2.31`), set library path in [Pockimusi.sh](../../Pockimusi.sh).
-    - **Linux / Steam Deck (`AppImage`):** bundle `libpockidsp.so` (`x86_64-linux-gnu.2.31`) inside the AppImage / next to runtime (update AppImage packaging step to unpack/repack cleanly with `libpockidsp.so` inside `usr/lib/`).
+  - Install Zig, run `zig build test` (C unit tests), run `POCKIDSP_REQUIRED=1 luajit tests/run.lua` (both `backend_love`, `backend_native`, `backend_web`, and 81-sound V2 render-hash drift check), and run `node tests/test_wasm_bridge.js`.
+- [x] Update [.github/workflows/release.yml](../../.github/workflows/release.yml) & [Pockimusi.sh](../../Pockimusi.sh):
+  - Cross-compile `native/` once (all 7 targets), run the full test bar (`zig build test`, `POCKIDSP_REQUIRED=1 luajit tests/run.lua`, `node tests/test_wasm_bridge.js`), and bundle matching shared libs into every platform package:
+    - **PortMaster (`Pockimusi-portmaster.zip`):** `pockimusi/libs/linux-aarch64/libpockidsp.so` (`aarch64-linux-gnu.2.31`), with `POCKIDSP_LIB` + `LD_LIBRARY_PATH` exported in [Pockimusi.sh](../../Pockimusi.sh).
+    - **Linux / Steam Deck (`AppImage`):** fused with self-contained `Pockimusi.love` (auto-extracts embedded `libs/linux-x86_64/libpockidsp.so` on first launch).
     - **Windows (`Pockimusi-win64.zip`):** `pockidsp.dll` (`x86_64-windows-gnu`) beside `Pockimusi.exe`.
-    - **macOS (`Pockimusi-macos.zip`):** universal `libpockidsp.dylib` (`lipo` of `x86_64` + `arm64`) inside `Pockimusi.app/Contents/Frameworks/`.
-    - **Universal `Pockimusi.love`:** stays pure-Lua universal (auto-uses `backend_native` if a platform lib is beside it, otherwise cleanly falls back to `backend_love`).
+    - **macOS (`Pockimusi-macos.zip`):** `libs/macos-x86_64/libpockidsp.dylib` + `libs/macos-aarch64/libpockidsp.dylib` inside `Pockimusi.app/Contents/Resources/libs/` (plus embedded in `Pockimusi.love`).
+    - **Self-contained `Pockimusi.love`:** embeds all 6 native libs + `manifest.txt` (works directly on Android LÖVE, desktop LÖVE, and falls back cleanly to `backend_love` on unsupported platforms).
 - [x] Update [.github/workflows/web.yml](../../.github/workflows/web.yml):
   - Compile `pockidsp.wasm` with Zig and copy `pockidsp.wasm`, `pockidsp-worklet.js`, `pockidsp-bridge.js` into `dist-web/`.
-- [ ] **Optional v2-unlocked UI rows (evaluate before adding — keep pages uncluttered per §4):**
-  - Mix page: per-track `PAN` (L/C/R).
-  - Track FX: `ECHO` sync division (`1/8`, `1/8D`, `1/4`, `3/16`), optional filter `RESO` feel.
-  - Wobble: lift `NEEDS_BRIGHT` restriction when on v2 so *every* pitched patch can wobble.
-- [ ] Update [SPEC.md](../SPEC.md) (§6, §9, §10), [ROADMAP.md](../ROADMAP.md), and [FUTURE_PLANS.md](../FUTURE_PLANS.md) (§9 points here).
+- [x] **Optional v2-unlocked controls:**
+  - [x] **Wobble (`src/instruments/patches.lua`):** lifted `NEEDS_BRIGHT` restriction on Audio Engine v2 (`native`/`web`) so every sustaining pitched patch can wobble via v2's real-time resonant filter & audio-rate wobble LFO (V1 keeps the bright-layer gate).
+  - [ ] *Deferred for uncluttered playtesting:* Mix page per-track `PAN` (L/C/R), Track FX `ECHO` sync division (`1/8`, `1/8D`, `1/4`, `3/16`), optional filter `RESO` feel.
+- [x] Update [SPEC.md](../SPEC.md) (§6, §9, §10, §12), [ROADMAP.md](../ROADMAP.md), and [FUTURE_PLANS.md](../FUTURE_PLANS.md).
+- [ ] **Final default-backend cutover (after user device checks):** flip default `"auto"` to Audio Engine v2 once RG35XX HEAVY bench / N4 FX / N2 speaker gate, lag measurements across test machines, Windows/Android WAV reachability, and GitHub Pages browser checks are signed off.
 
 ---
 
