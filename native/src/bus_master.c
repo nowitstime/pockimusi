@@ -1,0 +1,307 @@
+/*
+ * native/src/bus_master.c — Shared Stereo Hall Reverb, Master Live FX & Limiter (Phase N4)
+ *
+ * Implements:
+ *   - Shared stereo hall reverb send (18 ms pre-delay, 110 Hz input HPF,
+ *     stereo cross-coupled 4+4 damped combs, 3+3 allpass diffusers, portable FTZ)
+ *   - Master Live FX:
+ *       • fxLowPass  (R2+LEFT):  smooth resonant SVF LP sweep (18 kHz -> 220 Hz)
+ *       • fxBitcrush (R2+RIGHT): true stereo S&H decimation + 5-bit quantization
+ *                                with click-free wet crossfade
+ *       • fxHalfSpeed (R2+DOWN): smooth pitch glide state updated in engine.c
+ *   - Master volume x Song fadeGain (click-free smoothed) + gentle bus saturation
+ *   - True 2.18 ms lookahead brickwall limiter (-0.3 dBFS = 0.966 ceiling)
+ *   - True RMS + peak master meters
+ *
+ * Zero malloc / zero libc / portable denormal protection.
+ */
+
+#include "pocki_internal.h"
+
+static inline float comb_step(float *buf, uint32_t len, uint32_t *idx, float *lp,
+                              float in, float fb, float damp) {
+    uint32_t i = *idx;
+    float y = buf[i];
+    float lpv = pocki_flush_zero(y * (1.0f - damp) + (*lp) * damp);
+    *lp = lpv;
+    buf[i] = pocki_flush_zero(in + lpv * fb);
+    if (++i >= len) i = 0u;
+    *idx = i;
+    return y;
+}
+
+static inline float allpass_step(float *buf, uint32_t len, uint32_t *idx, float in) {
+    uint32_t i = *idx;
+    float d = buf[i];
+    float y = -in + d;
+    buf[i] = pocki_flush_zero(in + d * 0.5f);
+    if (++i >= len) i = 0u;
+    *idx = i;
+    return y;
+}
+
+static void reverb_step(PockiReverb *r, float in_l, float in_r, float *out_l, float *out_r) {
+    /* 1. Gentle ~110 Hz input HPF so sub-bass doesn't muddy the hall tail */
+    float hl = pocki_flush_zero(in_l - r->hp_xl + 0.984f * r->hp_yl);
+    float hr = pocki_flush_zero(in_r - r->hp_xr + 0.984f * r->hp_yr);
+    r->hp_xl = in_l; r->hp_yl = hl;
+    r->hp_xr = in_r; r->hp_yr = hr;
+
+    /* 2. 18 ms stereo pre-delay (keeps dry transients punchy on small speakers) */
+    uint32_t ip = r->ipre;
+    float pl = r->pre_l[ip];
+    float pr = r->pre_r[ip];
+    r->pre_l[ip] = hl;
+    r->pre_r[ip] = hr;
+    if (++ip >= REV_PREDELAY) ip = 0u;
+    r->ipre = ip;
+
+    /* 3. Stereo cross-coupled hall feed (preserves L/R panning inside the hall) */
+    float feed_l = pl * 0.16f + pr * 0.06f;
+    float feed_r = pr * 0.16f + pl * 0.06f;
+    const float fb   = 0.82f;
+    const float damp = 0.36f;
+
+    float sl = comb_step(r->c0_l, REV_C0, &r->ic0_l, &r->lp0_l, feed_l, fb, damp)
+             + comb_step(r->c1_l, REV_C1, &r->ic1_l, &r->lp1_l, feed_l, fb, damp)
+             + comb_step(r->c2_l, REV_C2, &r->ic2_l, &r->lp2_l, feed_l, fb, damp)
+             + comb_step(r->c3_l, REV_C3, &r->ic3_l, &r->lp3_l, feed_l, fb, damp);
+
+    float sr = comb_step(r->c0_r, REV_C0 + REV_SPREAD, &r->ic0_r, &r->lp0_r, feed_r, fb, damp)
+             + comb_step(r->c1_r, REV_C1 + REV_SPREAD, &r->ic1_r, &r->lp1_r, feed_r, fb, damp)
+             + comb_step(r->c2_r, REV_C2 + REV_SPREAD, &r->ic2_r, &r->lp2_r, feed_r, fb, damp)
+             + comb_step(r->c3_r, REV_C3 + REV_SPREAD, &r->ic3_r, &r->lp3_r, feed_r, fb, damp);
+
+    /* 4. Three cascaded allpass diffusers per channel for lush non-metallic tail */
+    sl = allpass_step(r->a0_l, REV_A0, &r->ia0_l, sl);
+    sl = allpass_step(r->a1_l, REV_A1, &r->ia1_l, sl);
+    sl = allpass_step(r->a2_l, REV_A2, &r->ia2_l, sl);
+
+    sr = allpass_step(r->a0_r, REV_A0 + REV_SPREAD, &r->ia0_r, sr);
+    sr = allpass_step(r->a1_r, REV_A1 + REV_SPREAD, &r->ia1_r, sr);
+    sr = allpass_step(r->a2_r, REV_A2 + REV_SPREAD, &r->ia2_r, sr);
+
+    *out_l = sl * 0.42f;
+    *out_r = sr * 0.42f;
+}
+
+static void limiter_step(PockiLimiter *lim, float in_l, float in_r,
+                         float *out_l, float *out_r, float *win_max_io) {
+    const float ceiling = 0.966f; /* -0.3 dBFS brickwall */
+    uint32_t pos = lim->pos;
+    float dl = lim->buf_l[pos];
+    float dr = lim->buf_r[pos];
+    float old_p = lim->peak_buf[pos];
+
+    float in_p = pocki_maxf(pocki_fabsf(in_l), pocki_fabsf(in_r));
+    lim->buf_l[pos]    = in_l;
+    lim->buf_r[pos]    = in_r;
+    lim->peak_buf[pos] = in_p;
+    if (++pos >= POCKI_LIMITER_LOOKAHEAD) pos = 0u;
+    lim->pos = pos;
+
+    /* Amortized O(1) exact 96-sample (2.18 ms) sliding lookahead peak window */
+    float wmax = *win_max_io;
+    if (in_p >= wmax) {
+        wmax = in_p;
+    } else if (old_p >= wmax) {
+        wmax = 0.0f;
+        for (uint32_t i = 0u; i < POCKI_LIMITER_LOOKAHEAD; i++) {
+            if (lim->peak_buf[i] > wmax) wmax = lim->peak_buf[i];
+        }
+    }
+    *win_max_io = wmax;
+
+    float target_gain = (wmax > ceiling) ? (ceiling / wmax) : 1.0f;
+    if (target_gain < lim->env) {
+        /* Smooth 2 ms anticipatory attack ramp over the lookahead window */
+        lim->env += (target_gain - lim->env) * 0.055f;
+    } else {
+        /* Musical ~60 ms release @ 44.1 kHz */
+        lim->env += (target_gain - lim->env) * 0.0004f;
+        if (pocki_fabsf(1.0f - lim->env) < 1e-7f) lim->env = 1.0f;
+    }
+
+    /* Hard brickwall guarantee at output sample */
+    float dl_p = pocki_maxf(pocki_fabsf(dl), pocki_fabsf(dr));
+    if (dl_p * lim->env > ceiling && dl_p > 1e-9f) {
+        lim->env = ceiling / dl_p;
+    }
+
+    lim->last_gr = 1.0f - lim->env;
+    *out_l = pocki_flush_zero(pocki_clampf(dl * lim->env, -ceiling, ceiling));
+    *out_r = pocki_flush_zero(pocki_clampf(dr * lim->env, -ceiling, ceiling));
+}
+
+void pocki_bus_master_init(PockiEngine *eng, float sr) {
+    pocki_svf_init(&eng->master_lp_l, 18000.0f, 1.45f, sr);
+    pocki_svf_init(&eng->master_lp_r, 18000.0f, 1.45f, sr);
+    pocki_bus_master_reset(eng);
+}
+
+void pocki_bus_master_reset(PockiEngine *eng) {
+    pocki_memzero(&eng->reverb, sizeof(eng->reverb));
+    pocki_memzero(&eng->limiter, sizeof(eng->limiter));
+    eng->limiter.env = 1.0f;
+    eng->master_lp_l.ic1eq = eng->master_lp_l.ic2eq = 0.0f;
+    eng->master_lp_r.ic1eq = eng->master_lp_r.ic2eq = 0.0f;
+    eng->lp_env         = 0.0f;
+    eng->half_semis_now = 0.0f;
+    eng->crush_wet      = 0.0f;
+    eng->crush_counter  = 0u;
+    eng->crush_hold_l   = 0.0f;
+    eng->crush_hold_r   = 0.0f;
+    eng->master_rms_l   = eng->master_rms_r  = 0.0f;
+    eng->master_peak_l  = eng->master_peak_r = 0.0f;
+    eng->master_idle_samples = (uint32_t)(eng->sample_rate * 0.25f);
+    eng->master_is_idle      = 1u;
+}
+
+void pocki_bus_master_process(PockiEngine *eng,
+                              const float *mix_l, const float *mix_r,
+                              const float *rev_l, const float *rev_r,
+                              float *out_lr, uint32_t frames,
+                              float sr, float dt) {
+    const float span_dt  = (float)frames * dt;
+    const float inv_n    = 1.0f / (float)frames;
+    const float fall     = pocki_maxf(0.0f, 1.0f - span_dt * 6.0f);
+    const int   fx_lp    = (eng->live_fx_mask & POCKI_LIVE_LP)    ? 1 : 0;
+    const int   fx_crush = (eng->live_fx_mask & POCKI_LIVE_CRUSH) ? 1 : 0;
+
+    /* Detect active or non-finite master/reverb inputs */
+    int in_active = 0;
+    for (uint32_t n = 0; n < frames; n++) {
+        float ml = mix_l[n], mr = mix_r[n], rl = rev_l[n], rr = rev_r[n];
+        if (!pocki_isfinite(ml) || !pocki_isfinite(mr) || !pocki_isfinite(rl) || !pocki_isfinite(rr)) {
+            for (uint32_t k = 0; k < frames * 2u; k++) out_lr[k] = 0.0f;
+            pocki_bus_master_reset(eng);
+            atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
+            return;
+        }
+        if (ml != 0.0f || mr != 0.0f || rl != 0.0f || rr != 0.0f) in_active = 1;
+    }
+
+    if (in_active) {
+        eng->master_idle_samples = 0u;
+        eng->master_is_idle      = 0u;
+    } else if (eng->master_is_idle) {
+        /* Fast idle gate: all sends silent and hall reverb + limiter have flushed to 0 */
+        eng->master_vol_now = eng->master_vol_target;
+        eng->fade_now       = eng->fade_target;
+        eng->lp_env         = fx_lp ? 1.0f : 0.0f;
+        eng->crush_wet      = fx_crush ? 1.0f : 0.0f;
+        eng->limiter.env    = 1.0f;
+        eng->limiter.last_gr = 0.0f;
+        for (uint32_t k = 0; k < frames * 2u; k++) out_lr[k] = 0.0f;
+        if (eng->master_rms_l  > 0.0f) eng->master_rms_l  = pocki_flush_zero(eng->master_rms_l  * fall);
+        if (eng->master_rms_r  > 0.0f) eng->master_rms_r  = pocki_flush_zero(eng->master_rms_r  * fall);
+        if (eng->master_peak_l > 0.0f) eng->master_peak_l = pocki_flush_zero(eng->master_peak_l * fall);
+        if (eng->master_peak_r > 0.0f) eng->master_peak_r = pocki_flush_zero(eng->master_peak_r * fall);
+        return;
+    }
+
+    /* R2+LEFT: smooth resonant master SVF LP sweep (18 kHz -> 220 Hz) */
+    if (fx_lp) {
+        eng->lp_env = pocki_minf(1.0f, eng->lp_env + 4.5f * span_dt);
+    } else {
+        eng->lp_env = pocki_maxf(0.0f, eng->lp_env - 3.4f * span_dt);
+    }
+    const int use_lp = (eng->lp_env > 0.001f);
+    if (use_lp) {
+        float mfc = 18000.0f * pocki_exp2f(-eng->lp_env * 6.35f); /* 18 kHz -> ~220 Hz */
+        float mq  = 1.05f + eng->lp_env * 0.55f;
+        pocki_svf_set(&eng->master_lp_l, mfc, mq, sr);
+        pocki_svf_set(&eng->master_lp_r, mfc, mq, sr);
+    }
+
+    /* R2+RIGHT: click-free bitcrush wet envelope */
+    const float crush_tgt  = fx_crush ? 1.0f : 0.0f;
+    const float crush_step = pocki_minf(1.0f, dt * 180.0f);
+    float crush_wet        = eng->crush_wet;
+    const int use_crush    = (fx_crush || crush_wet > 1e-4f);
+
+    /* Seed exact limiter sliding window max once per <=64-sample span */
+    float win_max = 0.0f;
+    for (uint32_t i = 0u; i < POCKI_LIMITER_LOOKAHEAD; i++) {
+        if (eng->limiter.peak_buf[i] > win_max) win_max = eng->limiter.peak_buf[i];
+    }
+
+    float m_sq_l = 0.0f, m_sq_r = 0.0f;
+    float m_pk_l = 0.0f, m_pk_r = 0.0f;
+    float mvol   = eng->master_vol_now;
+    float mfade  = eng->fade_now;
+    const float mvol_t  = eng->master_vol_target;
+    const float mfade_t = eng->fade_target;
+
+    for (uint32_t n = 0; n < frames; n++) {
+        float rv_l, rv_r;
+        reverb_step(&eng->reverb, rev_l[n], rev_r[n], &rv_l, &rv_r);
+        float sum_l = mix_l[n] + rv_l;
+        float sum_r = mix_r[n] + rv_r;
+
+        if (use_lp) {
+            float ol, or_;
+            pocki_svf_step(&eng->master_lp_l, sum_l, &ol, NULL, NULL);
+            pocki_svf_step(&eng->master_lp_r, sum_r, &or_, NULL, NULL);
+            sum_l = ol; sum_r = or_;
+        }
+
+        if (use_crush) {
+            crush_wet += (crush_tgt - crush_wet) * crush_step;
+            /* True stereo 6x sample-and-hold decimation + 5-bit quantization */
+            if ((eng->crush_counter++ % 6u) == 0u) {
+                eng->crush_hold_l = pocki_floorf(sum_l * 16.0f + 0.5f) * (1.0f / 16.0f);
+                eng->crush_hold_r = pocki_floorf(sum_r * 16.0f + 0.5f) * (1.0f / 16.0f);
+            }
+            sum_l += (eng->crush_hold_l - sum_l) * crush_wet;
+            sum_r += (eng->crush_hold_r - sum_r) * crush_wet;
+        }
+
+        mvol  += (mvol_t  - mvol)  * 0.004f;
+        mfade += (mfade_t - mfade) * 0.004f;
+        float mg = mvol * mfade;
+
+        /* Gentle bus soft-saturation into 2 ms lookahead brickwall limiter */
+        sum_l = pocki_tanhf(sum_l * mg);
+        sum_r = pocki_tanhf(sum_r * mg);
+
+        float ol, or_;
+        limiter_step(&eng->limiter, sum_l, sum_r, &ol, &or_, &win_max);
+        if (!pocki_isfinite(ol) || !pocki_isfinite(or_)) {
+            for (uint32_t k = n * 2u; k < frames * 2u; k++) out_lr[k] = 0.0f;
+            pocki_bus_master_reset(eng);
+            atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
+            return;
+        }
+        out_lr[n * 2u]      = ol;
+        out_lr[n * 2u + 1u] = or_;
+
+        m_sq_l += ol * ol;
+        m_sq_r += or_ * or_;
+        float al = pocki_fabsf(ol), ar = pocki_fabsf(or_);
+        if (al > m_pk_l) m_pk_l = al;
+        if (ar > m_pk_r) m_pk_r = ar;
+    }
+
+    eng->master_vol_now = mvol;
+    eng->fade_now       = mfade;
+    eng->crush_wet      = pocki_flush_zero(crush_wet);
+
+    float ml = pocki_sqrtf(m_sq_l * inv_n);
+    float mr = pocki_sqrtf(m_sq_r * inv_n);
+    eng->master_rms_l  = pocki_flush_zero(pocki_maxf(ml, eng->master_rms_l * fall));
+    eng->master_rms_r  = pocki_flush_zero(pocki_maxf(mr, eng->master_rms_r * fall));
+    eng->master_peak_l = pocki_flush_zero(pocki_maxf(m_pk_l, eng->master_peak_l * fall));
+    eng->master_peak_r = pocki_flush_zero(pocki_maxf(m_pk_r, eng->master_peak_r * fall));
+
+    if (!in_active && m_pk_l == 0.0f && m_pk_r == 0.0f) {
+        eng->master_idle_samples += frames;
+        if (eng->master_idle_samples >= (uint32_t)(sr * 0.25f)) {
+            eng->master_is_idle  = 1u;
+            eng->limiter.env     = 1.0f;
+            eng->limiter.last_gr = 0.0f;
+        }
+    } else if (m_pk_l > 0.0f || m_pk_r > 0.0f) {
+        eng->master_idle_samples = 0u;
+    }
+}

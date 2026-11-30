@@ -18,3 +18,8 @@ screenshots/
 
 # Rendered sounds (tools/render.py)
 renders/
+
+# Native C99 DSP build artifacts (Phase N)
+native/zig-out/
+native/.zig-cache/
+pockimusi/libs/

@@ -31,8 +31,14 @@ function love.load()
     love.window.setTitle("Pockimusi - 4-Track Handheld Groovebox")
     Migrate.run()              -- first boot under the new name: copy old PocketGroove saves
     Chrome:init()
-    Display:init(Chrome)       -- remembered look (CRISP / PIXEL) and fullscreen
+    Display:init(Chrome)       -- remembered look (CRISP / PIXEL), fullscreen & audio test opts
     Chrome:showBootFrame()     -- the boot screen (if on) shows while the sounds are made
+    local Config = require("src.config")
+    Config.NATIVE_AUDIO_SHIM = (Display.audioShim == "MINIAUDIO") and "miniaudio" or "queueable"
+    if Display.audioEngine == "NATIVE" then
+        local isWeb = love and love.system and love.system.getOS and love.system.getOS() == "Web"
+        Synth:selectBackend(isWeb and "web" or "native")
+    end
     Synth:init()
     Looper:init(Instruments)
     Looper:setNoteHandler(function(kind, ev, track)
@@ -42,6 +48,11 @@ function love.load()
     Patterns.ensureSlot()      -- and always lives in a pattern slot
     Song:load()                -- the song (song mode)
     Synth:startPregen()        -- the other sounds, a little each frame
+    if Synth.bootWarning then
+        Looper:showToast(Synth.bootWarning)
+        Looper.toastTimer = 6.0
+        print("[Pockimusi] WARNING: " .. Synth.bootWarning)
+    end
     -- Boot cost, to the PortMaster log (log.txt) on the device
     print(string.format("[Pockimusi] loaded in %.2fs", love.timer.getTime() - t0))
 end
@@ -50,6 +61,7 @@ end
 function love.quit()
     Autosave:saveNow()
     if Song:hasSong() then Song:save() end
+    Synth:shutdown()
     return false
 end
 

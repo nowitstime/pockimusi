@@ -5,14 +5,13 @@ A gamepad-first 4-track groovebox, chord lane, and song arranger built in [LÖVE
 ## Highlights
 - **4 swappable instrument tracks + Track C chord lane** — 13 playable instruments across Rhythm (Drums, Hand Drums, Breaks), Bass (Bass, Roller, Wobble), Chords (Chord Harp, Strum), Texture (Pad), and Lead (Lead/Arp, Dial, Slide, Valves).
 - **Chord-follow harmony** — record or stamp progressions on Track C and have Bass, Pad, Lead, and others follow automatically.
-- **4 swappable per-track FX slots** — 10 OpenAL EFX effects (`TONE`, `HPF`, `RADIO`, `DRIVE`, `PUNCH`, `CHORUS`, `FLANGE`, `RING`, `ECHO`, `SPACE`) with moon-phase gauges.
-- **Song Mode & Pattern Slots A–Z** — queue, cut, record mutes/FX/fades/overdubs, and arrange full songs without stopping the clock.
-- **Zero-sample procedural synth** — all drum kits and sustained pitched patches are synthesized on the fly in LuaJIT.
+- **4 swappable per-track FX slots** — 10 per-track stereo effects (`TONE`, `HPF`, `RADIO`, `DRIVE`, `PUNCH`, `CHORUS`, `FLANGE`, `RING`, `ECHO`, `SPACE`) with moon-phase gauges, audio-rate pump, and master brickwall limiter.
+- **Song Mode, Pattern Slots A–Z & `.wav` Loop Export** — queue, cut, record mutes/FX/fades/overdubs, arrange full songs without stopping the clock, and export deterministic 16/24-bit stereo `.wav` loops.
+- **Zero-sample procedural Audio Engine v2** — portable C99 real-time DSP core (`native/pockidsp`, LuaJIT FFI on native + `pockidsp.wasm` AudioWorklet on Web) synthesizing all 34 pitched patches and 40 hybrid drums live, with pure-Lua LÖVE v1 fallback.
 
 ## Downloads & Try in Browser
 - **Native Releases** (Windows `.exe`, Linux / Steam Deck `.AppImage`, macOS `.app`, PortMaster `.zip`, and universal `.love`): grab a numbered release from [**GitHub Releases**](https://github.com/nowitstime/pockimusi/releases), or the newest `Pockimusi.love` from `main` in [**Latest build**](https://github.com/nowitstime/pockimusi/releases/tag/latest-build) (rebuilt on every merge).
-- **Try in Browser**: [**Play on GitHub Pages**](https://nowitstime.github.io/pockimusi/) *(plug in a gamepad or use keyboard controls)*.
-  > **Note on Browser Audio:** The web build runs on WebAudio, which does not support OpenAL EFX — so per-track effects (`TONE`, `HPF`, `RADIO`, `CHORUS`, `FLANGE`, `RING`, `ECHO`, `SPACE`, `PUNCH`) are disabled in the browser (only the non-EFX `DRIVE` gain fallback applies). Download a native release for the full audio engine.
+- **Try in Browser**: [**Play on GitHub Pages**](https://nowitstime.github.io/pockimusi/) *(plug in a gamepad or use keyboard controls — powered by Audio Engine v2 via `pockidsp.wasm` + Web Audio `AudioWorklet` for all 10 per-track FX, stereo hall reverb, pump, and brickwall limiter; falls back cleanly to WebAudio v1 on older browsers)*.
 
 ## Controls Quick Reference
 | Button | Action |
@@ -31,13 +30,17 @@ A gamepad-first 4-track groovebox, chord lane, and song arranger built in [LÖVE
 # Run locally (requires LÖVE 11.x)
 love pockimusi
 
-# Run the headless test suite (requires LuaJIT)
-luajit tests/run.lua
-# ...or through Python (pip install lupa)
-python3 tests/run.py
+# Build & test native C99 DSP core + all 7 cross-compiled targets (requires Zig 0.14.1)
+(cd native && zig build test libs)
 
-# Package pockimusi/Pockimusi.love
-python3 build.py
+# Run the headless Lua test suite (requires LuaJIT; POCKIDSP_REQUIRED=1 enforces v2 tests)
+POCKIDSP_REQUIRED=1 luajit tests/run.lua
+
+# Run Web WASM AudioWorklet & Bridge tests (requires Node 20+)
+node tests/test_wasm_bridge.js native/zig-out/libs/wasm/pockidsp.wasm
+
+# Package self-contained pockimusi/Pockimusi.love (with embedded native libs)
+python3 build.py --native-libs native/zig-out/libs
 
 # Render headless UI screenshots (requires lupa + Pillow)
 python3 tools/screenshot.py

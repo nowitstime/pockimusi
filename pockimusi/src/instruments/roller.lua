@@ -20,6 +20,7 @@ local Theory  = require("src.theory")
 local Input   = require("src.input")
 local Looper  = require("src.looper")
 local Harmony = require("src.harmony")
+local Synth   = require("src.synth")
 local Lead    = require("src.instruments.lead")
 local Patches = require("src.instruments.patches")
 
@@ -255,7 +256,11 @@ function Roller:updateRoll(dt, state, track, hold, deg, octave)
         if state.rollSkip == stepIdx then
             state.rollSkip = nil
         else
-            self:rollFire(state, track, hold, deg, octave, total, (u - stepTime(stepNow, sw)) * subDur * tps, stepIdx)
+            local offsetTicks = (u - stepTime(stepNow, sw)) * subDur * tps
+            local atSample = Looper:sampleAtOffsetTicks(math_max(0.0, (Looper.frameTicks or 0.0) - offsetTicks))
+            Synth:withTimestamp(atSample, function()
+                self:rollFire(state, track, hold, deg, octave, total, offsetTicks, stepIdx)
+            end)
         end
     end
 end

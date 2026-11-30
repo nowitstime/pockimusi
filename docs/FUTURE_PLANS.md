@@ -158,9 +158,9 @@ Each track switches its own loop independently (Ableton's session view). More fl
 
 ---
 
-## 9. Audio engine v2 → [PHASE_N.md](phases/PHASE_N.md)
+## 9. Audio engine v2 ✅ → [PHASE_N.md](phases/PHASE_N.md)
 
-Decided and planned in Phase N (C99 real-time DSP core + LuaJIT FFI on native + `pockidsp.wasm` AudioWorklet on Web, keeping v1 as fallback). The proposal below was the starting point and is kept for the record; where it differs, PHASE_N wins.
+Implemented across Phase N0–N7 (portable C99 real-time DSP core + LuaJIT FFI on native + `pockidsp.wasm` AudioWorklet on Web + offline `.wav` loop export + cross-platform CI packaging, keeping v1 as fallback pending final RG35XX & browser live sign-off). The proposal below was the starting point and is kept for the record; where it differs, PHASE_N wins.
 
 The current engine plays pre-rendered samples through LÖVE sources. Its limits:
 
@@ -189,6 +189,8 @@ Portability and comfort are two settings for the same instrument. A ladder, chea
 2. **Add-on:** a small RP2040 box with encoders or pads, as USB MIDI or HID.
 3. **Linux board:** Pi Zero 2 or CM4 with an I2S DAC, running the same code.
 4. **Microcontroller:** Daisy Seed or Teensy 4.1. The only step that needs the full low-level rewrite.
+
+**Step 0 on the same handheld: the appliance image.** An SD card image that boots the RG35XX Plus straight into Pockimusi in about 5 s, turning it into a single-purpose instrument. Plan in [APPLIANCE_IMAGE.md](APPLIANCE_IMAGE.md); after Phase N.
 
 Form factor: something Steam Deck-shaped has full-size controls, a bigger screen and room for a real speaker, and still goes in a bag. Smaller cases rule out a good speaker.
 

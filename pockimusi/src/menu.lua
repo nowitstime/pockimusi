@@ -38,10 +38,11 @@ local Menu = {
     MESSAGE_TIME = 2.4,
 
     ITEMS = {
-        { id = "GOTO",  label = "GO TO PATTERN", hint = "SWITCH - NOTHING IS LOST" },
-        { id = "COPY",  label = "COPY PATTERN",  hint = "THIS LOOP INTO ANOTHER SLOT" },
-        { id = "CLEAR", label = "CLEAR PATTERN", hint = "EMPTY A SLOT" },
-        { id = "SONG",  label = "SONG MODE",     hint = "THE S PAGE: PERFORM A SONG FROM YOUR PATTERNS" },
+        { id = "GOTO",       label = "GO TO PATTERN",   hint = "SWITCH - NOTHING IS LOST" },
+        { id = "COPY",       label = "COPY PATTERN",    hint = "THIS LOOP INTO ANOTHER SLOT" },
+        { id = "CLEAR",      label = "CLEAR PATTERN",   hint = "EMPTY A SLOT" },
+        { id = "EXPORT_WAV", label = "EXPORT LOOP WAV", hint = "RENDER THIS LOOP TO A 44.1 KHZ STEREO .WAV" },
+        { id = "SONG",       label = "SONG MODE",       hint = "THE S PAGE: PERFORM A SONG FROM YOUR PATTERNS" },
         { id = "FONTS", label = "FONTS",        hint = "LEFT / RIGHT TO CHANGE" },
         { id = "LOOK",  label = "LOOK",         hint = "SETTINGS PAGES STYLE (TEST) - LEFT / RIGHT" },
         { id = "QUIT",  label = "QUIT",         hint = "SAVE AND EXIT POCKIMUSI" },
@@ -61,16 +62,31 @@ local Menu = {
         { id = "OPT", key = "RIM",      label = "DECK: SCALE",    hint = "ONE FRAME WITH THE CHORDS, A GRADUATED EDGE (TEST)" },
         { id = "OPT", key = "PLAYHEAD", label = "DECK: PLAYHEAD", hint = "THE BRIGHT BAR OR A THIN MERIDIAN WITH A SUN (TEST)" },
         { id = "OPT", key = "LIFE",     label = "DECK: LIFE",     hint = "NOTES FLARE, RING OR GLOW AS THEY PLAY (TEST)" },
+        { id = "AUDIO_BENCH",  label = "AUDIO BENCH",  hint = "V2 C99 DSP BENCHMARK & DIAGNOSTICS (TEST)" },
+        { id = "SOUND_CHECK",  label = "SOUND CHECK",  hint = "A/B EVERY SOUND, V1 VS V2 (TEST)" },
+        { id = "AUDIO_ENGINE", label = "AUDIO ENGINE", hint = "V1 LOVE OR V2 NATIVE ON NEXT BOOT (TEST)" },
+        { id = "AUDIO_SHIM",   label = "AUDIO SHIM",   hint = "V2 OUTPUT: QUEUEABLE (A) OR MINIAUDIO (B) (TEST)" },
     },
 
     open = false,
     closing = false,         -- closed; waiting for every button to be let go
     waitRelease = false,     -- just opened; waiting for every button to be let go
-    page = "ROOT",           -- ROOT, GOTO, COPY, CLEAR
+    page = "ROOT",           -- ROOT, GOTO, COPY, CLEAR, BENCH
     row = 1,                 -- cursor on the top list
     slotRow = 1,             -- cursor on the slot list
     confirm = nil,           -- the slot waiting for a second B
     slots = {},              -- slot -> Patterns.summary, read when a slot list opens
+    benchResult = nil,       -- last result from Synth:runAudioBench()
+    benchDiag = nil,         -- last snapshot from Synth:getAudioDiagnostics()
+    benchBlock = 256,        -- last benchmarked block size in frames
+    benchScene = "typical",  -- "typical" or "heavy"
+    exportRow = 1,           -- EXPORT page cursor: 1 = MODE, 2 = BIT DEPTH
+    exportModeIdx = 1,       -- 1 = SEAMLESS LOOP, 2 = LOOP + TAIL
+    exportBitIdx = 1,        -- 1 = 16-BIT, 2 = 24-BIT
+    exportJob = nil,         -- active or last WavExport job
+    exportInfo = nil,        -- snapshot summary for EXPORT page
+    exportAvail = true,      -- whether libpockidsp is available for offline export
+    exportAvailErr = nil,
     message = nil,           -- a line under the list, and how long it stays
     messageTimer = 0.0,
 }
@@ -102,6 +118,16 @@ end
 
 -- Close; `toast` shows in the footer once the menu is gone
 function Menu:close(toast)
+    if self.page == "SOUND_CHECK" then
+        local SC = package.loaded["src.soundcheck"]
+        if SC and SC.active then SC:close() end
+    elseif self.page == "EXPORT" then
+        if self.exportJob and self.exportJob:isRunning() then
+            self.exportJob:cancel()
+        elseif not toast and self.exportJob and self.exportJob.state == "done" and self.exportJob.relPath then
+            toast = "SAVED " .. self.exportJob.relPath
+        end
+    end
     self.open, self.closing, self.confirm = false, true, nil
     if toast then Looper:showToast(toast) end
 end
@@ -144,6 +170,59 @@ function Menu:changeFonts(dir)
     self:say(label)
 end
 
+function Menu:runBench(blockFrames, scene)
+    local Synth = require("src.synth")
+    self.benchBlock  = blockFrames or self.benchBlock or 256
+    self.benchScene  = scene or self.benchScene or "typical"
+    self.benchResult = Synth:runAudioBench(1.0, self.benchBlock, self.benchScene)
+    self.benchDiag   = Synth:getAudioDiagnostics()
+    if self.benchResult and self.benchResult.ok then
+        self:say(string.format("%s %df: %.1f%% CPU - %s",
+            self.benchScene:upper(), self.benchBlock, self.benchResult.cpuPct,
+            self.benchResult.pass and "PASS" or "FAIL"))
+    else
+        self:say("NATIVE LIB NOT FOUND IN libs/")
+    end
+end
+
+function Menu:openBench(blockFrames, scene)
+    self.page, self.confirm = "BENCH", nil
+    self:runBench(blockFrames or 256, scene or "typical")
+end
+
+function Menu:openSoundCheck()
+    self.page, self.confirm = "SOUND_CHECK", nil
+    require("src.soundcheck"):open()
+end
+
+function Menu:openExport()
+    local WavExport = require("src.synth.wav_export")
+    self.page, self.confirm = "EXPORT", nil
+    self.exportRow = 1
+    self.exportJob = nil
+    self.exportInfo = WavExport.describeSnapshot()
+    self.exportAvail, self.exportAvailErr = WavExport.isAvailable()
+end
+
+function Menu:startExport()
+    local WavExport = require("src.synth.wav_export")
+    self.exportInfo = WavExport.describeSnapshot()
+    self.exportAvail, self.exportAvailErr = WavExport.isAvailable()
+    if not self.exportAvail then
+        self:say("NATIVE DSP LIBRARY NOT FOUND")
+        return
+    end
+    local mode = (WavExport.MODES[self.exportModeIdx] or WavExport.MODES[1]).id
+    local bitDepth = WavExport.BIT_DEPTHS[self.exportBitIdx] or 16
+    self.exportJob = WavExport.startLoopExport({
+        mode = mode,
+        bitDepth = bitDepth,
+    })
+    if self.exportJob.state == "error" then
+        self:say("EXPORT FAILED: " .. tostring(self.exportJob.err))
+    end
+end
+
 -- ---------------------------------------------------------------------------
 -- Pages
 -- ---------------------------------------------------------------------------
@@ -166,11 +245,27 @@ local function updateRoot(menu)
         Song:setOn(not Song:isOn())
         menu:say(Song:isOn() and "SONG MODE ON - SELECT TAPS REACH S" or "SONG MODE OFF")
     end
+    if item.id == "AUDIO_ENGINE" and (Input.pressed.LEFT or Input.pressed.RIGHT) then
+        menu:say(require("src.ui.display"):cycleAudioEngine())
+    end
+    if item.id == "AUDIO_SHIM" and (Input.pressed.LEFT or Input.pressed.RIGHT) then
+        menu:say(require("src.ui.display"):cycleAudioShim())
+    end
 
     if Input.pressed.A then return menu:close() end
     if not Input.pressed.B then return end
     if item.id == "GOTO" or item.id == "COPY" or item.id == "CLEAR" then
         menu:openSlots(item.id)
+    elseif item.id == "EXPORT_WAV" then
+        menu:openExport()
+    elseif item.id == "AUDIO_BENCH" then
+        menu:openBench(256)
+    elseif item.id == "SOUND_CHECK" then
+        menu:openSoundCheck()
+    elseif item.id == "AUDIO_ENGINE" then
+        menu:say(require("src.ui.display"):cycleAudioEngine())
+    elseif item.id == "AUDIO_SHIM" then
+        menu:say(require("src.ui.display"):cycleAudioShim())
     elseif item.id == "FONTS" then
         menu:changeFonts(1)
     elseif item.id == "LOOK" then
@@ -260,6 +355,74 @@ local function updateSlots(menu)
     end
 end
 
+local function updateBench(menu)
+    if Input.pressed.A then
+        menu.page, menu.confirm = "ROOT", nil
+        return
+    end
+    if Input.pressed.B then
+        menu:runBench(menu.benchBlock or 256, "typical")
+    elseif Input.pressed.Y then
+        menu:runBench(menu.benchBlock or 256, "heavy")
+    elseif Input.pressed.L1 or Input.pressed.R1 then
+        local nextBlock = (menu.benchBlock == 128) and 256 or 128
+        menu:runBench(nextBlock, menu.benchScene or "typical")
+    elseif Input.pressed.X then
+        local Synth = require("src.synth")
+        Synth:trigger("perc_wood", 5, 0.85, 0.6)
+        menu.benchDiag = Synth:getAudioDiagnostics()
+        menu:say("TAP TEST FIRED (" .. (Synth.backendName or "love"):upper() .. ")")
+    end
+end
+
+local function updateExport(menu)
+    local job = menu.exportJob
+    if job and job:isRunning() then
+        if Input.pressed.A then
+            job:cancel()
+            menu:say("EXPORT CANCELLED")
+            return
+        end
+        local state = job:step()
+        if state == "done" then
+            local saveDir = (love and love.filesystem and love.filesystem.getSaveDirectory)
+                and love.filesystem.getSaveDirectory() or ""
+            local fullPath = (#saveDir > 0 and job.relPath)
+                and (saveDir:gsub("/+$", "") .. "/" .. job.relPath)
+                or (job.relPath or "")
+            job.fullPath = fullPath
+            if #fullPath > 0 and love and love.system and love.system.setClipboardText then
+                local okClip = pcall(love.system.setClipboardText, fullPath)
+                job.pathCopied = okClip and true or false
+            end
+            menu:say("EXPORTED " .. (job.relPath or "WAV") .. (job.pathCopied and " (PATH COPIED)" or ""))
+        elseif state == "error" then
+            menu:say("EXPORT FAILED: " .. tostring(job.err))
+        end
+        return
+    end
+
+    local WavExport = require("src.synth.wav_export")
+    if Input.repeated.UP or Input.repeated.DOWN then
+        menu.exportRow = wrap(menu.exportRow + (Input.repeated.UP and -1 or 1), 2)
+    end
+    if Input.pressed.LEFT or Input.pressed.RIGHT then
+        local dir = Input.pressed.LEFT and -1 or 1
+        if menu.exportRow == 1 then
+            menu.exportModeIdx = wrap(menu.exportModeIdx + dir, #WavExport.MODES)
+        else
+            menu.exportBitIdx = wrap(menu.exportBitIdx + dir, #WavExport.BIT_DEPTHS)
+        end
+    end
+    if Input.pressed.A then
+        menu.page, menu.confirm = "ROOT", nil
+        return
+    end
+    if Input.pressed.B then
+        menu:startExport()
+    end
+end
+
 -- Every frame while the menu is active (Modes owns the frame)
 function Menu:update(dt)
     if self.messageTimer > 0 then
@@ -274,9 +437,17 @@ function Menu:update(dt)
         if not anyDown() then self.waitRelease = false end
         return
     end
-    if Input.pressed.START then return self:close() end
+    if self.page ~= "SOUND_CHECK" and Input.pressed.START then return self:close() end
     if self.page == "ROOT" then
         updateRoot(self)
+    elseif self.page == "BENCH" then
+        updateBench(self)
+    elseif self.page == "EXPORT" then
+        updateExport(self)
+    elseif self.page == "SOUND_CHECK" then
+        if require("src.soundcheck"):update(dt) then
+            self.page, self.confirm = "ROOT", nil
+        end
     else
         updateSlots(self)
     end

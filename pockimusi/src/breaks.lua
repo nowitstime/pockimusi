@@ -109,6 +109,7 @@ Breaks.byId = {}
 for _, b in ipairs(Breaks.LIST) do
     Breaks.byId[b.id] = b
     b.ticks = b.bars * Breaks.BAR_TICKS
+    b.v2 = b.v2 or "done"
 end
 
 -- Kits: which sound plays each role. { sound, tune (semitones), vel (level) }

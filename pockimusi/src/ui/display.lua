@@ -32,12 +32,20 @@ local function dpiScale()
     return (type(s) == "number" and s > 0) and s or 1
 end
 
+local function defaultAudioShim()
+    local osName = love and love.system and love.system.getOS and love.system.getOS()
+    if osName == "Android" or osName == "OS X" or osName == "OSX" then return "QUEUEABLE" end
+    return "MINIAUDIO"
+end
+
 local Display = {
     FILE = "display.txt",
     STYLES = { "CRISP", "PIXEL" },
 
     style = "CRISP",
     fullscreen = false,
+    audioEngine = "LOVE",            -- "LOVE" (v1) | "NATIVE" (v2 test)
+    audioShim   = defaultAudioShim(), -- "MINIAUDIO" (Linux/Win/Mac) | "QUEUEABLE" (Android)
 
     scale = 1.0, offsetX = 0, offsetY = 0,  -- where the 640x480 picture lands
     fontScale = nil,                        -- the scale the fonts were last built for
@@ -62,6 +70,10 @@ function Display:load()
     local font = text:match("font=(%u+)")
     if font then Fonts:setByName(font) end
     self.look = text:match("look=([%u%- ]+)\n")
+    local eng = text:match("audio_engine=(%u+)")
+    if eng == "LOVE" or eng == "NATIVE" then self.audioEngine = eng end
+    local shim = text:match("audio_shim=(%u+)")
+    if shim == "QUEUEABLE" or shim == "MINIAUDIO" then self.audioShim = shim end
     self.mockOpts = {}
     for key, value in text:gmatch("(%l+)=([%u%-]+)\n") do
         self.mockOpts[key:upper()] = value
@@ -80,13 +92,31 @@ function Display:save()
     local ch = self.chrome
     local look = ch and ch.look or self.look or "PLATE"
     local opt = ch and ch.mockOpt or {}
-    local text = string.format("style=%s\nfullscreen=%d\nfont=%s\nlook=%s\n",
-        self.style, self.fullscreen and 1 or 0, Fonts.set, look)
+    local text = string.format("style=%s\nfullscreen=%d\nfont=%s\nlook=%s\naudio_engine=%s\naudio_shim=%s\n",
+        self.style, self.fullscreen and 1 or 0, Fonts.set, look,
+        self.audioEngine or "LOVE", self.audioShim or "QUEUEABLE")
     for _, key in ipairs(ch and ch.MOCK_OPT_ORDER or {}) do
         if opt[key] then text = text .. key:lower() .. "=" .. opt[key] .. "\n" end
     end
     if ch and ch.recent then text = text .. "recent=" .. table.concat(ch.recent, ",") .. "\n" end
     pcall(fs.write, self.FILE, text)
+end
+
+function Display:cycleAudioEngine()
+    self.audioEngine = (self.audioEngine == "NATIVE") and "LOVE" or "NATIVE"
+    -- Pre-extract any embedded native library to the save directory now so
+    -- conf.lua can detect it on the next boot when Shim B (MINIAUDIO) is active.
+    if self.audioEngine == "NATIVE" then
+        pcall(function() require("src.synth.backend_native").isAvailable() end)
+    end
+    self:save()
+    return "AUDIO ENGINE: " .. (self.audioEngine == "NATIVE" and "V2 NATIVE" or "V1 LOVE") .. " (RESTART TO APPLY)"
+end
+
+function Display:cycleAudioShim()
+    self.audioShim = (self.audioShim == "MINIAUDIO") and "QUEUEABLE" or "MINIAUDIO"
+    self:save()
+    return "AUDIO SHIM: " .. self.audioShim .. " (RESTART TO APPLY)"
 end
 
 -- Call once at boot, after Chrome:init()

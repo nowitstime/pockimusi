@@ -173,4 +173,28 @@ return {
         M.Session.restore(snap)
         H.eq(L.tracks[3].state.patch, "bass_neuro", "a patch it can't play is not loaded")
     end },
+
+    { "Audio Engine v2 lifts NEEDS_BRIGHT on Wobble (all sustaining patches allowed)", function()
+        local M, L = boot()
+        local Patches = require("src.instruments.patches")
+        local def = M.Instruments.byId.wobble
+        local origBackend = M.Synth.backendName
+
+        M.Synth.backendName = "love"
+        local v1List = Patches.list(def)
+        H.truthy(not Patches.allowed(def, M.Synth.patches.bass_saw), "V1 excludes bass_saw")
+
+        M.Synth.backendName = "native"
+        local v2List = Patches.list(def)
+        H.truthy(#v2List > #v1List, "V2 exposes more sustaining patches to Wobble")
+        H.truthy(Patches.allowed(def, M.Synth.patches.bass_saw), "V2 allows bass_saw on Wobble")
+        H.truthy(Patches.allowed(def, M.Synth.patches.lead_supersaw), "V2 allows lead_supersaw on Wobble")
+        H.truthy(not Patches.allowed(def, M.Synth.patches.harp), "V2 still enforces NEEDS_LOOP (skips one-shot harp)")
+        H.truthy(not Patches.allowed(def, M.Synth.patches.silent), "V2 still excludes silent")
+
+        M.Synth.backendName = "web"
+        H.truthy(Patches.allowed(def, M.Synth.patches.bass_hoover), "Web v2 allows bass_hoover on Wobble")
+
+        M.Synth.backendName = origBackend
+    end },
 }

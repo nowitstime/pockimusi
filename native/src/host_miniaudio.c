@@ -1,0 +1,129 @@
+/*
+ * native/src/host_miniaudio.c — Shim B: Native OS RT Audio Callback via miniaudio
+ *
+ * Compiled into native desktop/PortMaster shared libraries only (excluded from
+ * wasm32, Android, and MCU builds). Calls pocki_render() directly on the OS
+ * real-time audio thread with zero Lua/GC involvement.
+ *
+ * Handles device stop/reroute/interruption notifications (headphone plug/unplug,
+ * PortMaster suspend/resume) by setting an atomic restart flag polled safely
+ * from the main thread via pocki_host_poll().
+ */
+
+#include "pockidsp.h"
+
+#define MA_NO_DECODING
+#define MA_NO_ENCODING
+#define MA_NO_GENERATION
+#define MA_NO_ENGINE
+#define MA_NO_NODE_GRAPH
+#define MA_NO_RESOURCE_MANAGER
+#define MA_NO_WAV
+#define MA_NO_FLAC
+#define MA_NO_MP3
+#define MINIAUDIO_IMPLEMENTATION
+#include "miniaudio.h"
+
+#include <stdatomic.h>
+
+static ma_device g_device;
+static _Atomic int g_running = 0;
+static _Atomic int g_stopping = 0;
+static _Atomic int g_need_restart = 0;
+static PockiEngine *g_engine = NULL;
+static float g_sample_rate = 44100.0f;
+static uint32_t g_period_frames = 256u;
+
+static void pocki_ma_callback(ma_device *pDevice, void *pOutput, const void *pInput, ma_uint32 frameCount) {
+    (void)pDevice;
+    (void)pInput;
+    PockiEngine *eng = g_engine;
+    if (eng && pOutput && frameCount > 0) {
+        pocki_render(eng, (float *)pOutput, (uint32_t)frameCount);
+    }
+}
+
+static void pocki_ma_notification(const ma_device_notification *pNotification) {
+    if (!pNotification) return;
+    if (atomic_load_explicit(&g_stopping, memory_order_acquire)) return;
+    switch (pNotification->type) {
+    case ma_device_notification_type_stopped:
+    case ma_device_notification_type_rerouted:
+    case ma_device_notification_type_interruption_ended:
+        if (g_engine) pocki_record_xrun(g_engine);
+        atomic_store_explicit(&g_need_restart, 1, memory_order_release);
+        break;
+    default:
+        break;
+    }
+}
+
+static int pocki_host_open(PockiEngine *eng, float sample_rate, uint32_t period_frames) {
+    g_engine = eng;
+    g_sample_rate = sample_rate > 0.0f ? sample_rate : 44100.0f;
+    g_period_frames = period_frames > 0u ? period_frames : 256u;
+
+    ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
+    cfg.playback.format      = ma_format_f32;
+    cfg.playback.channels    = 2;
+    cfg.sampleRate           = (ma_uint32)g_sample_rate;
+    cfg.periodSizeInFrames   = g_period_frames;
+    cfg.periods              = 2;
+    cfg.performanceProfile   = ma_performance_profile_low_latency;
+    cfg.dataCallback         = pocki_ma_callback;
+    cfg.notificationCallback = pocki_ma_notification;
+
+    if (ma_device_init(NULL, &cfg, &g_device) != MA_SUCCESS) {
+        g_engine = NULL;
+        return 0;
+    }
+    if (ma_device_start(&g_device) != MA_SUCCESS) {
+        ma_device_uninit(&g_device);
+        g_engine = NULL;
+        return 0;
+    }
+    atomic_store_explicit(&g_stopping, 0, memory_order_release);
+    atomic_store_explicit(&g_need_restart, 0, memory_order_release);
+    atomic_store_explicit(&g_running, 1, memory_order_release);
+    return 1;
+}
+
+int pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames) {
+    if (!eng) return 0;
+    if (atomic_load_explicit(&g_running, memory_order_acquire)) pocki_host_stop();
+    return pocki_host_open(eng, sample_rate, period_frames);
+}
+
+void pocki_host_stop(void) {
+    atomic_store_explicit(&g_stopping, 1, memory_order_release);
+    atomic_store_explicit(&g_need_restart, 0, memory_order_release);
+    if (!atomic_exchange(&g_running, 0)) return;
+    ma_device_uninit(&g_device);
+    g_engine = NULL;
+}
+
+int pocki_host_is_running(void) {
+    return atomic_load_explicit(&g_running, memory_order_acquire);
+}
+
+int pocki_host_poll(void) {
+    if (!atomic_load_explicit(&g_running, memory_order_acquire)) return 0;
+    if (!atomic_exchange(&g_need_restart, 0)) return 0;
+
+    PockiEngine *eng = g_engine;
+    if (!eng) return 0;
+
+    /* Try lightweight start first; if rerouted/lost, fully reopen the device */
+    if (ma_device_is_started(&g_device)) return 1;
+    if (ma_device_start(&g_device) == MA_SUCCESS) return 1;
+
+    atomic_store_explicit(&g_stopping, 1, memory_order_release);
+    ma_device_uninit(&g_device);
+    atomic_store_explicit(&g_running, 0, memory_order_release);
+    return pocki_host_open(eng, g_sample_rate, g_period_frames);
+}
+
+const char *pocki_host_backend_name(void) {
+    if (!atomic_load_explicit(&g_running, memory_order_acquire)) return "stopped";
+    return ma_get_backend_name(g_device.pContext->backend);
+}

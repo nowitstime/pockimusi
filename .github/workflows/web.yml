@@ -27,6 +27,15 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Install Zig 0.14.1
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+
+      - name: Build pockidsp.wasm (Audio Engine v2)
+        working-directory: native
+        run: zig build wasm
+
       - name: Build Pockimusi.love
         run: python3 build.py
 
@@ -34,8 +43,8 @@ jobs:
         run: |
           npx --yes love.js -c -t "Pockimusi" pockimusi/Pockimusi.love dist-web
 
-      - name: Apply Pockimusi dark theme & controls shell
-        run: python3 tools/web_theme.py dist-web
+      - name: Apply Pockimusi dark theme & WASM AudioWorklet bridge
+        run: python3 tools/web_theme.py dist-web --wasm native/zig-out/libs/wasm/pockidsp.wasm
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

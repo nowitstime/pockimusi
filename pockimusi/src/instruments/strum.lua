@@ -383,7 +383,7 @@ function Strum:startStroke(ev, state, track, notes, root)
                 end
             end
         end
-        if i == 1 or gap <= 0 then go() else Synth:schedule((i - 1) * gap, go) end
+        if i == 1 or gap <= 0 then go() else Synth:schedule((i - 1) * gap, go, true) end
     end
     return stroke
 end

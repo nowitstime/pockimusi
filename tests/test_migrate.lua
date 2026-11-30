@@ -60,4 +60,35 @@ return {
     { "a filesystem without setIdentity (tests, old runtimes) is left alone", function()
         H.eq(Migrate.run({ read = function() end }), 0, "no copy")
     end },
+
+    { "Android internal storage saves migrate to external storage on first boot", function()
+        local tmpRoot = "/tmp/pockimusi_android_mig_" .. tostring(os.time())
+        os.execute(("mkdir -p %q"):format(tmpRoot .. "/save/pockimusi"))
+        local function writeReal(path, txt)
+            local f = assert(io.open(path, "wb"))
+            f:write(txt)
+            f:close()
+        end
+        writeReal(tmpRoot .. "/save/pockimusi/session_a.txt", "ANDROID_SESS")
+        writeReal(tmpRoot .. "/save/pockimusi/soundcheck.txt", "ANDROID_SC")
+        writeReal(tmpRoot .. "/save/pockimusi/pattern_c.txt", "ANDROID_PAT")
+
+        local folders = {}
+        local fs = fakeFs(folders)
+        function fs.getSaveDirectory() return "/storage/emulated/0/Android/data/org.love2d.android/files/save/pockimusi" end
+        function fs.getAppdataDirectory() return tmpRoot end
+
+        local n = Migrate.run(fs, { forceAndroid = true })
+        H.eq(n, 3, "three internal Android saves migrated")
+        H.eq(folders.pockimusi["session_a.txt"], "ANDROID_SESS", "session migrated")
+        H.eq(folders.pockimusi["soundcheck.txt"], "ANDROID_SC", "soundcheck migrated")
+        H.eq(folders.pockimusi["pattern_c.txt"], "ANDROID_PAT", "pattern migrated")
+
+        -- Second boot does not overwrite external saves
+        folders.pockimusi["session_a.txt"] = "NEWER_EXT"
+        H.eq(Migrate.run(fs, { forceAndroid = true }), 0, "second boot skips migration")
+        H.eq(folders.pockimusi["session_a.txt"], "NEWER_EXT", "external save preserved")
+
+        os.execute(("rm -rf %q"):format(tmpRoot))
+    end },
 }

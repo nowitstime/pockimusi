@@ -22,7 +22,10 @@ function Patches.allowed(def, patch)
     if not patch or not patch.group then return false end
     if patch.silent then return def.ALLOW_SILENT == true end
     if def.NEEDS_LOOP and not (patch.hasLoop or patch.loop) then return false end
-    if def.NEEDS_BRIGHT and not (patch.hasBright or patch.bright) then return false end
+    -- Audio Engine v2 (native/web) gives every pitched patch a real-time
+    -- resonant filter + audio-rate wobble LFO, lifting V1's bright-layer gate.
+    local isV2 = (Synth.backendName ~= nil and Synth.backendName ~= "love")
+    if def.NEEDS_BRIGHT and not isV2 and not (patch.hasBright or patch.bright) then return false end
     return true
 end
 
@@ -30,8 +33,9 @@ end
 -- groups in catalogue order
 function Patches.list(def)
     local order = Synth.patchOrder or {}
+    local backend = Synth.backendName or "love"
     local cache = rawget(def, "_patchList")
-    if cache and cache.count == #order then return cache.ids end
+    if cache and cache.count == #order and cache.backend == backend then return cache.ids end
     local ids = {}
     for pass = 1, 2 do
         for _, id in ipairs(order) do
@@ -41,7 +45,7 @@ function Patches.list(def)
             end
         end
     end
-    def._patchList = { count = #order, ids = ids }
+    def._patchList = { count = #order, backend = backend, ids = ids }
     return ids
 end
 
