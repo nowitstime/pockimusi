@@ -222,13 +222,13 @@ void pocki_read_telemetry(const PockiEngine *eng, PockiTelemetry *out);
 | Step | What | Size | Depends on | Key Risk Retired / Deliverable |
 | :-- | :-- | :-- | :-- | :-- |
 | **N0** | **Synth facade hardening & dual-backend seam** | S | — | Seals all 6 Lua abstraction leaks; unblocks parallel onboarding/instrument work; all 591 tests stay green |
-| **N1** | **C99 core skeleton, `zig cc` build & RG35XX audio I/O spike 📱** | M | N0 | **Retires #1 risk:** proves latency, CPU headroom, and `miniaudio` vs. `QueueableSource` on the real H700 |
+| **N1** | **C99 core skeleton, `zig cc` build & audio I/O spike (RG35XX, Windows, Android) 📱** | M | N0 | **Retires #1 risk:** proves latency, CPU headroom on the real H700, `miniaudio` vs. `QueueableSource`, and libs-inside-the-`.love` loading on Windows and LÖVE for Android |
 | **N2** | **Sample-accurate clock bridge & 6-sound musical vertical slice 📱** | M–L | N1 | Proves sample-accurate groove at 240 BPM and validates the sonic leap on the RG35XX speaker early |
 | **N3** | **All 5 synthesis topologies, 34 pitched patches & 40 hybrid drums** | XL | N2 | Full sound-pool parity + resonant filter envelopes + A/B listening in `tools/render.py` |
 | **N4** | **Per-track FX rack (10), stereo pan, audio-rate pump & master bus 📱** | L | N3 | Stereo width, tempo-synced echo, reverb, real bitcrush/LP, lookahead limiter, true meters |
 | **N5** | **Offline `.wav` export (loops & full songs)** | S–M | N4 | Deterministic bit-exact Loop & Song `.wav` export in the `SELECT + START` menu |
 | **N6** | **Web Audio Engine v2 (`pockidsp.wasm` + `AudioWorklet`)** | M | N4 | Full 10 FX, stereo, and limiter in the GitHub Pages browser version with zero `love.js` fork |
-| **N7** | **Cross-platform CI packaging, docs & optional v2 controls** | M | N5, N6 | Releases ship native libs for PortMaster, Linux/Steam Deck, Windows, macOS, and Web WASM |
+| **N7** | **Cross-platform CI packaging, docs & optional v2 controls** | M | N5, N6 | Releases ship native libs for PortMaster, Linux/Steam Deck, Windows, macOS, Android (inside the `.love`), and Web WASM |
 
 ---
 

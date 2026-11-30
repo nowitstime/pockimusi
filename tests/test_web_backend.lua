@@ -168,4 +168,39 @@ return {
         local Display = require("src.ui.display")
         H.eq(Display.audioShim, "QUEUEABLE", "macOS defaults to QUEUEABLE shim")
     end },
+
+    -- Regression: on love.js, read() of a missing file raises inside the runtime and
+    -- breaks pcall, so boot never reached the first frame (black screen on GitHub
+    -- Pages). Make read() fail the same way and boot the real main.lua on Web.
+    { "Web boot and Sound Check never read() a missing file (love.js black-screen regression)", function()
+        local origInstall = H.installLove
+        local missingReads = {}
+        H.installLove = function(...)
+            origInstall(...)
+            love.system = { getOS = function() return "Web" end }
+            local realRead = love.filesystem.read
+            love.filesystem.read = function(name, ...)
+                if not H.files[name] then
+                    missingReads[#missingReads + 1] = name
+                    error("Could not open file " .. tostring(name) .. ". Does not exist.")
+                end
+                return realRead(name, ...)
+            end
+        end
+        local ok, err = pcall(function()
+            local M = H.loadMain()
+            H.eq(M.Synth.backendName, "web", "Web boot picks backend_web")
+            for _ = 1, 3 do
+                H.time = H.time + 1 / 60
+                love.update(1 / 60)
+                love.draw()
+            end
+            local SoundCheck = require("src.soundcheck")
+            SoundCheck:load()
+            SoundCheck:getBuildFingerprint()
+        end)
+        H.installLove = origInstall
+        if not ok then error(err, 0) end
+        H.eq(#missingReads, 0, "no read() of a missing file: " .. table.concat(missingReads, ", "))
+    end },
 }

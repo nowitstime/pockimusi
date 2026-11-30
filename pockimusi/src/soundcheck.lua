@@ -617,8 +617,11 @@ end
 -- Persistence: soundcheck.txt + auto-invalidation on catalog `v2` change
 -- ============================================================================
 function SoundCheck:getBuildFingerprint()
-    if love and love.filesystem and love.filesystem.read then
-        local manifest = love.filesystem.read("libs/manifest.txt")
+    local fs = love and love.filesystem
+    -- getInfo first: the web .love has no libs/, and on love.js reading a
+    -- missing file breaks pcall and freezes the app
+    if fs and fs.read and fs.getInfo and fs.getInfo("libs/manifest.txt") then
+        local manifest = fs.read("libs/manifest.txt")
         if type(manifest) == "string" then
             local sha = manifest:match("linux%-x86_64/libpockidsp%.so%s+([%da-fA-F]+)")
                 or manifest:match("%S+%s+([%da-fA-F]+)")
@@ -727,8 +730,9 @@ function SoundCheck:save()
 end
 
 function SoundCheck:load()
-    if love and love.filesystem and love.filesystem.read then
-        local data = love.filesystem.read(self.SAVE_FILE)
+    local fs = love and love.filesystem
+    if fs and fs.read and fs.getInfo and fs.getInfo(self.SAVE_FILE) then
+        local data = fs.read(self.SAVE_FILE)
         if type(data) == "string" then
             self:parseText(data)
             return true
