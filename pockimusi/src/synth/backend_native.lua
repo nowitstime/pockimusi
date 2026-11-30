@@ -52,6 +52,7 @@ typedef struct {
     uint32_t active_voices;
     uint32_t xruns;
     uint32_t cmd_drops;
+    uint32_t nan_resets;
 } PockiTelemetry;
 
 size_t pocki_mem_size(void);
@@ -89,6 +90,7 @@ void pocki_render_i16(PockiEngine *eng, int16_t *interleaved_lr, uint32_t frames
 void pocki_read_telemetry(const PockiEngine *eng, PockiTelemetry *out);
 void pocki_record_xrun(PockiEngine *eng);
 void pocki_bench_setup(PockiEngine *eng);
+void pocki_bench_setup_heavy(PockiEngine *eng);
 
 int  pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames);
 void pocki_host_stop(void);
@@ -441,6 +443,8 @@ local BackendNative = {
     _lastActiveVoices = 0,
     _lastXruns = 0,
     _lastCmdDrops = 0,
+    _lastNanResets = 0,
+    _initMs = 0.0,
 }
 
 function BackendNative.getLastError()
@@ -555,7 +559,14 @@ function BackendNative:init(facade, opts)
     self._voices = {}
     self._nextVoiceId = 1
 
+    local getTime = love and love.timer and love.timer.getTime
+    local ti0 = getTime and getTime() or nil
+    local ci0 = os and os.clock and os.clock() or 0
     lib.pocki_init(self._eng, Config.SAMPLE_RATE, opts.seed or 0x504F434B)
+    local initSec = (ti0 and (getTime() - ti0)) or 0
+    if initSec <= 0 and os and os.clock then initSec = os.clock() - ci0 end
+    self._initMs = initSec * 1000.0
+    self._lastNanResets = 0
 
     local wantShim = opts.shim or Config.NATIVE_AUDIO_SHIM or "queueable"
     local blockFrames = opts.blockFrames or Config.NATIVE_BLOCK_FRAMES or 256
@@ -580,6 +591,7 @@ function BackendNative:init(facade, opts)
     end
 
     if print then
+        print(string.format("[Pockimusi] native init %.1f ms", self._initMs or 0.0))
         print(string.format("[Pockimusi] native audio core ready (%s, shim=%s, arena=%d bytes)",
             tostring(path), self._shimActive, sz))
     end
@@ -824,6 +836,7 @@ function BackendNative:update(facade, dt)
         self._lastActiveVoices = tonumber(t.active_voices)
         self._lastXruns        = tonumber(t.xruns)
         self._lastCmdDrops     = tonumber(t.cmd_drops)
+        self._lastNanResets    = tonumber(t.nan_resets)
 
         local holdDecay = math_max(0, (dt or 0.016) * 0.75)
         for slot = 1, 4 do
@@ -870,8 +883,9 @@ end
 
 -- ----------------------------------------------------------------------------
 -- On-device Worst-Case DSP Benchmark (isolated temporary engine, safe even on v1)
+-- scene: "typical" (default) or "heavy" (4 heaviest patches x 6 voices + mod/space)
 -- ----------------------------------------------------------------------------
-function BackendNative.runBench(audioSecs, blockFrames)
+function BackendNative.runBench(audioSecs, blockFrames, scene)
     local lib, path = loadNativeLib()
     if not lib then
         return {
@@ -883,15 +897,40 @@ function BackendNative.runBench(audioSecs, blockFrames)
 
     audioSecs   = audioSecs or 1.0
     blockFrames = blockFrames or (Config.NATIVE_BLOCK_FRAMES or 256)
+    local isHeavy = (scene == "heavy")
     local sr    = Config.SAMPLE_RATE or 44100
+    local getTime = love and love.timer and love.timer.getTime
 
     local sz = tonumber(lib.pocki_mem_size())
     local arena, eng = allocAlignedEngine(sz)
 
+    local ti0 = getTime and getTime() or nil
+    local ci0 = os and os.clock and os.clock() or 0
     lib.pocki_init(eng, sr, 42)
-    lib.pocki_bench_setup(eng)
+    local initElapsed = (ti0 and (getTime() - ti0)) or 0
+    if initElapsed <= 0 and os and os.clock then initElapsed = os.clock() - ci0 end
+    local initMs = initElapsed * 1000.0
 
     local buf = ffi.new("float[?]", blockFrames * 2)
+
+    -- Pure idle cost (0 voices, gated FX/reverb/limiter)
+    local idleBlocks = math.max(1, math.floor((0.25 * sr) / blockFrames))
+    local idleSecs   = (idleBlocks * blockFrames) / sr
+    local tid0 = getTime and getTime() or nil
+    local cid0 = os and os.clock and os.clock() or 0
+    for _ = 1, idleBlocks do
+        lib.pocki_render(eng, buf, blockFrames)
+    end
+    local idleElapsed = (tid0 and (getTime() - tid0)) or 0
+    if idleElapsed <= 0 and os and os.clock then idleElapsed = os.clock() - cid0 end
+    local idleMs = (idleElapsed / idleSecs) * 1000.0
+
+    if isHeavy then
+        lib.pocki_bench_setup_heavy(eng)
+    else
+        lib.pocki_bench_setup(eng)
+    end
+
     local warmBlocks = math.max(1, math.floor((0.2 * sr) / blockFrames))
     for _ = 1, warmBlocks do
         lib.pocki_render(eng, buf, blockFrames)
@@ -899,13 +938,31 @@ function BackendNative.runBench(audioSecs, blockFrames)
 
     local totalBlocks = math.max(1, math.floor((audioSecs * sr) / blockFrames))
     local actualSecs  = (totalBlocks * blockFrames) / sr
-    local getTime = love and love.timer and love.timer.getTime
+    local gongPeriod  = math.max(1, math.floor((1.2 * sr) / blockFrames))
+    local gongOpts    = isHeavy and ffi.new("PockiNoteOpts") or nil
+    if gongOpts then
+        gongOpts.attack_sec = 0.01
+        gongOpts.release_sec = 0.5
+        gongOpts.glide_from = NAN
+        gongOpts.glide_rate = 18.0
+        gongOpts.bright = 0.70
+        gongOpts.move = 0.65
+        gongOpts.register_oct = 4
+        gongOpts.decay_mod = 1.0
+    end
+    local gongChord = { 0.0, 4.0, 7.0, 11.0, 14.0, 19.0 }
+
     local t0 = getTime and getTime() or nil
     local c0 = os and os.clock and os.clock() or 0
 
     for b = 0, totalBlocks - 1 do
         if (b % 64) == 0 then
             lib.pocki_cmd_drum(eng, 0, 1, 1, 0.0, 0.85, 1.0, 1.0)
+        end
+        if isHeavy and b > 0 and (b % gongPeriod) == 0 then
+            for n = 1, 6 do
+                lib.pocki_cmd_note_on(eng, 0, 12 + n, 3, 31, gongChord[n], 0.45, gongOpts)
+            end
         end
         lib.pocki_render(eng, buf, blockFrames)
     end
@@ -917,11 +974,11 @@ function BackendNative.runBench(audioSecs, blockFrames)
     local telem = ffi.new("PockiTelemetry")
     lib.pocki_read_telemetry(eng, telem)
 
-    -- Silent-tail denormal check: release all 24 voices, drain 10s, measure 0.5s
+    -- Silent-tail denormal & idle-gate check: release all 24 voices, drain 12s, measure 0.5s
     for vid = 1, 24 do
         lib.pocki_cmd_note_off(eng, 0, vid, 0.0)
     end
-    local drainBlocks = math.max(1, math.floor((10.0 * sr) / blockFrames))
+    local drainBlocks = math.max(1, math.floor((12.0 * sr) / blockFrames))
     for _ = 1, drainBlocks do
         lib.pocki_render(eng, buf, blockFrames)
     end
@@ -949,6 +1006,8 @@ function BackendNative.runBench(audioSecs, blockFrames)
     local silentMs     = (silentElapsed / silentSecs) * 1000.0
     local silentCpuPct = (silentElapsed / silentSecs) * 100.0
     local denormalOk   = (silentMs <= renderMs * 1.25 + 5.0)
+    local nanResets    = tonumber(telem.nan_resets) or 0
+    local gatePct      = isHeavy and 50.0 or 35.0
     local hostName     = "none"
     if BackendNative._shimActive == "miniaudio" then
         hostName = ffi.string(lib.pocki_host_backend_name())
@@ -958,12 +1017,17 @@ function BackendNative.runBench(audioSecs, blockFrames)
 
     return {
         ok           = true,
+        scene        = isHeavy and "heavy" or "typical",
+        gatePct      = gatePct,
+        initMs       = initMs,
+        idleMs       = idleMs,
         cpuPct       = cpuPct,
         renderMs     = renderMs,
         silentMs     = silentMs,
         silentCpuPct = silentCpuPct,
         silentPeak   = silentPeak,
         denormalOk   = denormalOk,
+        nanResets    = nanResets,
         xRealtime    = actualSecs / math_max(1e-6, elapsed),
         audioSecs    = actualSecs,
         blockFrames  = blockFrames,
@@ -972,7 +1036,7 @@ function BackendNative.runBench(audioSecs, blockFrames)
         peakL        = tonumber(telem.master_peak_l),
         peakR        = tonumber(telem.master_peak_r),
         limiterGr    = tonumber(telem.limiter_gr),
-        pass         = (cpuPct < 35.0) and denormalOk,
+        pass         = (cpuPct < gatePct) and denormalOk and (nanResets == 0),
         libPath      = path,
         shim         = BackendNative._shimActive,
         hostBackend  = hostName,
@@ -1020,6 +1084,8 @@ function BackendNative:getDiagnostics()
         activeVoices = self._lastActiveVoices,
         xruns        = self._lastXruns,
         cmdDrops     = self._lastCmdDrops,
+        nanResets    = self._lastNanResets,
+        initMs       = self._initMs,
         lastError    = self._lastError or lastLoadError,
     }
 end

@@ -153,6 +153,8 @@ void pocki_bus_master_reset(PockiEngine *eng) {
     eng->crush_hold_r   = 0.0f;
     eng->master_rms_l   = eng->master_rms_r  = 0.0f;
     eng->master_peak_l  = eng->master_peak_r = 0.0f;
+    eng->master_idle_samples = (uint32_t)(eng->sample_rate * 0.25f);
+    eng->master_is_idle      = 1u;
 }
 
 void pocki_bus_master_process(PockiEngine *eng,
@@ -165,6 +167,38 @@ void pocki_bus_master_process(PockiEngine *eng,
     const float fall     = pocki_maxf(0.0f, 1.0f - span_dt * 6.0f);
     const int   fx_lp    = (eng->live_fx_mask & POCKI_LIVE_LP)    ? 1 : 0;
     const int   fx_crush = (eng->live_fx_mask & POCKI_LIVE_CRUSH) ? 1 : 0;
+
+    /* Detect active or non-finite master/reverb inputs */
+    int in_active = 0;
+    for (uint32_t n = 0; n < frames; n++) {
+        float ml = mix_l[n], mr = mix_r[n], rl = rev_l[n], rr = rev_r[n];
+        if (!pocki_isfinite(ml) || !pocki_isfinite(mr) || !pocki_isfinite(rl) || !pocki_isfinite(rr)) {
+            for (uint32_t k = 0; k < frames * 2u; k++) out_lr[k] = 0.0f;
+            pocki_bus_master_reset(eng);
+            atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
+            return;
+        }
+        if (ml != 0.0f || mr != 0.0f || rl != 0.0f || rr != 0.0f) in_active = 1;
+    }
+
+    if (in_active) {
+        eng->master_idle_samples = 0u;
+        eng->master_is_idle      = 0u;
+    } else if (eng->master_is_idle) {
+        /* Fast idle gate: all sends silent and hall reverb + limiter have flushed to 0 */
+        eng->master_vol_now = eng->master_vol_target;
+        eng->fade_now       = eng->fade_target;
+        eng->lp_env         = fx_lp ? 1.0f : 0.0f;
+        eng->crush_wet      = fx_crush ? 1.0f : 0.0f;
+        eng->limiter.env    = 1.0f;
+        eng->limiter.last_gr = 0.0f;
+        for (uint32_t k = 0; k < frames * 2u; k++) out_lr[k] = 0.0f;
+        if (eng->master_rms_l  > 0.0f) eng->master_rms_l  = pocki_flush_zero(eng->master_rms_l  * fall);
+        if (eng->master_rms_r  > 0.0f) eng->master_rms_r  = pocki_flush_zero(eng->master_rms_r  * fall);
+        if (eng->master_peak_l > 0.0f) eng->master_peak_l = pocki_flush_zero(eng->master_peak_l * fall);
+        if (eng->master_peak_r > 0.0f) eng->master_peak_r = pocki_flush_zero(eng->master_peak_r * fall);
+        return;
+    }
 
     /* R2+LEFT: smooth resonant master SVF LP sweep (18 kHz -> 220 Hz) */
     if (fx_lp) {
@@ -233,6 +267,12 @@ void pocki_bus_master_process(PockiEngine *eng,
 
         float ol, or_;
         limiter_step(&eng->limiter, sum_l, sum_r, &ol, &or_, &win_max);
+        if (!pocki_isfinite(ol) || !pocki_isfinite(or_)) {
+            for (uint32_t k = n * 2u; k < frames * 2u; k++) out_lr[k] = 0.0f;
+            pocki_bus_master_reset(eng);
+            atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
+            return;
+        }
         out_lr[n * 2u]      = ol;
         out_lr[n * 2u + 1u] = or_;
 
@@ -253,4 +293,15 @@ void pocki_bus_master_process(PockiEngine *eng,
     eng->master_rms_r  = pocki_flush_zero(pocki_maxf(mr, eng->master_rms_r * fall));
     eng->master_peak_l = pocki_flush_zero(pocki_maxf(m_pk_l, eng->master_peak_l * fall));
     eng->master_peak_r = pocki_flush_zero(pocki_maxf(m_pk_r, eng->master_peak_r * fall));
+
+    if (!in_active && m_pk_l == 0.0f && m_pk_r == 0.0f) {
+        eng->master_idle_samples += frames;
+        if (eng->master_idle_samples >= (uint32_t)(sr * 0.25f)) {
+            eng->master_is_idle  = 1u;
+            eng->limiter.env     = 1.0f;
+            eng->limiter.last_gr = 0.0f;
+        }
+    } else if (m_pk_l > 0.0f || m_pk_r > 0.0f) {
+        eng->master_idle_samples = 0u;
+    }
 }

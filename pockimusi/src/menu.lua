@@ -78,6 +78,7 @@ local Menu = {
     benchResult = nil,       -- last result from Synth:runAudioBench()
     benchDiag = nil,         -- last snapshot from Synth:getAudioDiagnostics()
     benchBlock = 256,        -- last benchmarked block size in frames
+    benchScene = "typical",  -- "typical" or "heavy"
     message = nil,           -- a line under the list, and how long it stays
     messageTimer = 0.0,
 }
@@ -155,23 +156,24 @@ function Menu:changeFonts(dir)
     self:say(label)
 end
 
-function Menu:runBench(blockFrames)
+function Menu:runBench(blockFrames, scene)
     local Synth = require("src.synth")
-    self.benchBlock  = blockFrames or 256
-    self.benchResult = Synth:runAudioBench(1.0, self.benchBlock)
+    self.benchBlock  = blockFrames or self.benchBlock or 256
+    self.benchScene  = scene or self.benchScene or "typical"
+    self.benchResult = Synth:runAudioBench(1.0, self.benchBlock, self.benchScene)
     self.benchDiag   = Synth:getAudioDiagnostics()
     if self.benchResult and self.benchResult.ok then
-        self:say(string.format("BENCH %df: %.1f%% CPU - %s",
-            self.benchBlock, self.benchResult.cpuPct,
+        self:say(string.format("%s %df: %.1f%% CPU - %s",
+            self.benchScene:upper(), self.benchBlock, self.benchResult.cpuPct,
             self.benchResult.pass and "PASS" or "FAIL"))
     else
         self:say("NATIVE LIB NOT FOUND IN libs/")
     end
 end
 
-function Menu:openBench(blockFrames)
+function Menu:openBench(blockFrames, scene)
     self.page, self.confirm = "BENCH", nil
-    self:runBench(blockFrames or 256)
+    self:runBench(blockFrames or 256, scene or "typical")
 end
 
 function Menu:openSoundCheck()
@@ -315,9 +317,12 @@ local function updateBench(menu)
         return
     end
     if Input.pressed.B then
-        menu:runBench(256)
+        menu:runBench(menu.benchBlock or 256, "typical")
     elseif Input.pressed.Y then
-        menu:runBench(128)
+        menu:runBench(menu.benchBlock or 256, "heavy")
+    elseif Input.pressed.L1 or Input.pressed.R1 then
+        local nextBlock = (menu.benchBlock == 128) and 256 or 128
+        menu:runBench(nextBlock, menu.benchScene or "typical")
     elseif Input.pressed.X then
         local Synth = require("src.synth")
         Synth:trigger("perc_wood", 5, 0.85, 0.6)

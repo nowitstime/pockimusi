@@ -393,6 +393,10 @@ typedef struct {
     /* Per-track meter accumulators (decayed per block) */
     float    rms_env;
     float    peak_env;
+
+    /* Idle / silent-tail gating */
+    uint32_t idle_samples;
+    uint8_t  is_idle;
 } PockiTrackBus;
 
 typedef struct {
@@ -465,6 +469,7 @@ struct PockiEngine {
     PockiTelemetry telem_buf;
     _Atomic uint_least32_t xruns;
     _Atomic uint_least32_t cmd_drops;
+    _Atomic uint_least32_t nan_resets;
 
     /* Master & transport state */
     float   master_vol_target;
@@ -489,6 +494,8 @@ struct PockiEngine {
 
     float master_rms_l, master_rms_r;
     float master_peak_l, master_peak_r;
+    uint32_t master_idle_samples;
+    uint8_t  master_is_idle;
 
     PockiVoice     voices[POCKI_MAX_VOICES];
     PockiKsLine    ks_pool[POCKI_KS_SLOTS];
@@ -549,6 +556,7 @@ void pocki_drum_render_voice(PockiEngine *eng, PockiVoice *v, float *bl, float *
 
 /* Per-track 10-FX rack, stereo pan & audio-rate sidechain pump (fx_track.c) */
 void pocki_fx_track_refresh(PockiEngine *eng, PockiTrackBus *b);
+void pocki_fx_track_reset_one(PockiEngine *eng, int t);
 void pocki_fx_track_reset(PockiEngine *eng);
 void pocki_fx_track_process(PockiEngine *eng, int t,
                             const float *in_l, const float *in_r,

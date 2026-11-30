@@ -80,11 +80,17 @@ void pocki_drum_init_voice(PockiEngine *eng, PockiVoice *v, const PockiCmd *c, f
         uint8_t var_i = sl->rr_cursor % sl->variant_count;
         sl->rr_cursor = (uint8_t)((var_i + 1u) % sl->variant_count);
 
+        uint32_t off = sl->offset[var_i];
+        uint32_t len = sl->length[var_i];
+        if (len < 2u || off >= POCKI_PCM_POOL_SAMPLES || len > POCKI_PCM_POOL_SAMPLES - off) {
+            v->kind = VOICE_OFF;
+            return;
+        }
         v->drum_cat   = 4u; /* PCM one-shot player */
-        v->pcm_offset = sl->offset[var_i];
-        v->pcm_length = sl->length[var_i];
+        v->pcm_offset = off;
+        v->pcm_length = len;
         v->pcm_pos    = 0.0f;
-        v->pcm_step   = pocki_clampf(pitch_scale, 0.25f, 4.0f);
+        v->pcm_step   = pocki_sanitize(pitch_scale, 1.0f, 0.25f, 4.0f);
         float nat_dur = (float)v->pcm_length / (sr * v->pcm_step);
         v->fparam[0]  = nat_dur;
         v->drum_dur   = nat_dur * decay_mod;
@@ -221,21 +227,33 @@ void pocki_drum_render_voice(PockiEngine *eng, PockiVoice *v, float *bl, float *
      * Category 4: Pre-rendered Acoustic Break PCM One-Shot Player
      * ------------------------------------------------------------------ */
     if (v->drum_cat == 4u) {
-        const int16_t *pcm = &eng->pcm_bank.pool[v->pcm_offset];
+        const uint32_t poff = v->pcm_offset;
         const uint32_t plen = v->pcm_length;
-        const float step = v->pcm_step;
-        float pos = v->pcm_pos;
+        if (plen < 2u || poff >= POCKI_PCM_POOL_SAMPLES || plen > POCKI_PCM_POOL_SAMPLES - poff ||
+            !pocki_isfinite(v->pcm_pos) || !pocki_isfinite(v->pcm_step) || v->pcm_step <= 0.0f) {
+            v->kind = VOICE_OFF;
+            return;
+        }
+        const int16_t *pcm = &eng->pcm_bank.pool[poff];
+        const double step  = (double)pocki_clampf(v->pcm_step, 0.0625f, 16.0f);
+        const double limit = (double)(plen - 1u);
+        double pos         = (double)v->pcm_pos;
         const float inv_i16 = 1.0f / 32767.0f;
         const int use_lp = (v->drum_tone < 0.80f);
+        const int shortened = (dur < v->fparam[0] - 0.002f);
 
         for (uint32_t n = 0; n < frames; n++) {
             t += dt;
-            uint32_t i0 = (uint32_t)pos;
-            if (t >= dur || i0 + 1u >= plen) {
+            if (t >= dur || pos < 0.0 || pos >= limit) {
                 v->kind = VOICE_OFF;
                 break;
             }
-            float frac = pos - (float)i0;
+            uint32_t i0 = (uint32_t)pos;
+            if (i0 + 1u >= plen) {
+                v->kind = VOICE_OFF;
+                break;
+            }
+            float frac = (float)(pos - (double)i0);
             float s = ((float)pcm[i0] * (1.0f - frac) + (float)pcm[i0 + 1u] * frac) * inv_i16;
             pos += step;
 
@@ -245,12 +263,11 @@ void pocki_drum_render_voice(PockiEngine *eng, PockiVoice *v, float *bl, float *
                 s = lp;
             }
             /* Only apply choke/short-decay fade when shortened (preserves fx_revcym/revsnare cliff!) */
-            const int shortened = (dur < v->fparam[0] - 0.002f);
             float fade = (shortened && (dur - t < 0.015f)) ? ((dur - t) * (1.0f / 0.015f)) : 1.0f;
             bl[n] += s * fade * vel_l;
             br[n] += s * fade * vel_r;
         }
-        v->pcm_pos  = pos;
+        v->pcm_pos  = (float)pos;
         v->drum_age = t;
         return;
     }

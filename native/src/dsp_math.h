@@ -35,7 +35,17 @@ static inline float pocki_flush_zero(float x) {
 static inline int pocki_isnanf(float x) {
     return x != x;
 }
+static inline int pocki_isfinite(float x) {
+    union { float f; uint32_t u; } v = { x };
+    return (v.u & 0x7f800000u) != 0x7f800000u;
+}
+static inline float pocki_sanitize(float x, float def, float lo, float hi) {
+    if (!pocki_isfinite(x)) return def;
+    return pocki_clampf(x, lo, hi);
+}
 static inline float pocki_floorf(float x) {
+    if (!pocki_isfinite(x)) return 0.0f;
+    if (x >= 2147483520.0f || x <= -2147483648.0f) return x;
     int32_t i = (int32_t)x;
     return (float)(x < (float)i ? i - 1 : i);
 }

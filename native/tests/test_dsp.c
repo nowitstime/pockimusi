@@ -1076,6 +1076,199 @@ static int test_n4_reset_zeroes_all_fx(void) {
     return 1;
 }
 
+/* --------------------------------------------------------------------------
+ * Test 27: Non-finite (NaN / +/-Inf / +/-1e9) command hardening & recovery
+ * -------------------------------------------------------------------------- */
+static int test_non_finite_command_hardening(void) {
+    const float bad_vals[5] = {
+        0.0f / 0.0f,   /* NaN */
+        1.0f / 0.0f,   /* +Inf */
+        -1.0f / 0.0f,  /* -Inf */
+        1e9f,
+        -1e9f
+    };
+    float buf[256 * 2];
+
+    for (int bi = 0; bi < 5; bi++) {
+        float bad = bad_vals[bi];
+        PockiEngine *eng = alloc_engine(900u + (uint32_t)bi);
+        CHECK(eng != NULL, "alloc");
+
+        /* Fire bad values into EVERY pocki_cmd_* entry point */
+        PockiNoteOpts opts;
+        memset(&opts, 0, sizeof(opts));
+        opts.attack_sec  = bad;
+        opts.release_sec = bad;
+        opts.glide_from  = bad;
+        opts.glide_rate  = bad;
+        opts.bright      = bad;
+        opts.move        = bad;
+        opts.decay_mod   = bad;
+        opts.register_oct = 4;
+
+        pocki_cmd_note_on(eng, 0u, 1u, 1u, 14u, bad, 0.8f, &opts);
+        pocki_cmd_note_on(eng, 0u, 2u, 1u, 14u, 0.0f, bad, &opts);
+        pocki_cmd_voice_pitch(eng, 0u, 2u, bad, bad, 1u);
+        pocki_cmd_voice_tone(eng, 0u, 2u, bad, bad);
+        pocki_cmd_voice_wobble(eng, 0u, 2u, bad, 0u, bad, 1u);
+        pocki_cmd_note_off(eng, 0u, 2u, bad);
+        /* Electronic drum AND acoustic PCM drum (idx 6 = kick_funk, 13 = hat_acoustic) */
+        pocki_cmd_drum(eng, 0u, 1u, 1u, bad, bad, bad, bad);
+        pocki_cmd_drum(eng, 0u, 1u, 6u, bad, 0.9f, bad, bad);
+        pocki_cmd_drum(eng, 0u, 1u, 13u, bad, 0.9f, bad, bad);
+        pocki_cmd_choke_track(eng, 0u, 1u, bad);
+        pocki_cmd_track_mix(eng, 1u, bad, bad, 0u, 99u);
+        pocki_cmd_track_fx(eng, 1u, 0u, POCKI_FX_TONE, 1u, bad);
+        pocki_cmd_track_fx(eng, 1u, 1u, POCKI_FX_CHORUS, 1u, bad);
+        pocki_cmd_track_fx(eng, 1u, 2u, POCKI_FX_ECHO, 1u, bad);
+        pocki_cmd_track_fx(eng, 1u, 3u, POCKI_FX_SPACE, 1u, bad);
+        pocki_cmd_master(eng, bad, bad, bad, 1u, bad, 0u);
+
+        for (int b = 0; b < 8; b++) {
+            pocki_render(eng, buf, 256u);
+            CHECK(is_finite_buf(buf, 256u), "finite immediately after bad commands");
+        }
+
+        /* Now play a normal note + PCM drum and confirm engine is NOT stuck */
+        pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
+        pocki_cmd_track_mix(eng, 1u, 0.85f, 0.0f, 0u, 1u);
+        pocki_cmd_note_on(eng, 0u, 99u, 1u, 1u, 0.0f, 0.85f, NULL);
+        pocki_cmd_drum(eng, 0u, 1u, 6u, 0.0f, 0.90f, 1.0f, 1.0f);
+
+        float pk = 0.0f;
+        for (int b = 0; b < 16; b++) {
+            pocki_render(eng, buf, 256u);
+            CHECK(is_finite_buf(buf, 256u), "finite during normal playback after bad input");
+            float p = peak_buf(buf, 256u);
+            if (p > pk) pk = p;
+        }
+        CHECK(pk > 0.05f, "engine still produces normal audio after bad commands");
+        CHECK(pk <= 0.967f, "output stays within limiter ceiling after bad commands");
+        free(eng);
+    }
+    return 1;
+}
+
+/* --------------------------------------------------------------------------
+ * Test 28: Randomized adversarial stress test (realistic + pathological cmds)
+ * -------------------------------------------------------------------------- */
+static int test_random_adversarial_stress(void) {
+    PockiEngine *eng = alloc_engine(7777u);
+    CHECK(eng != NULL, "alloc");
+    float buf[256 * 2];
+    uint32_t s = 0xCAFEBABEu;
+    const float specials[6] = { 0.0f / 0.0f, 1.0f / 0.0f, -1.0f / 0.0f, 1e9f, -1e9f, 0.0f };
+
+    for (int blk = 0; blk < 200; blk++) {
+        for (int k = 0; k < 6; k++) {
+            s = s * 1664525u + 1013904223u;
+            uint32_t op = (s >> 24) % 8u;
+            s = s * 1664525u + 1013904223u;
+            float rval = ((s & 7u) == 0u) ? specials[(s >> 8) % 6u]
+                                          : (((float)(int32_t)(s & 0xFFFFu) / 32768.0f) - 1.0f) * 24.0f;
+            uint8_t trk = (uint8_t)((s >> 16) % 6u);
+            uint32_t vid = ((s >> 4) % 40u) + 1u;
+
+            if (op == 0u) {
+                PockiNoteOpts o;
+                memset(&o, 0, sizeof(o));
+                o.attack_sec = rval * 0.02f;
+                o.release_sec = rval * 0.05f;
+                o.glide_from = rval;
+                o.glide_rate = rval;
+                o.bright = rval;
+                o.move = rval;
+                o.decay_mod = rval;
+                o.register_oct = (int8_t)((int)(s % 16u) - 4);
+                pocki_cmd_note_on(eng, 0u, vid, trk, (uint16_t)((s % 40u) + 1u), rval, rval, &o);
+            } else if (op == 1u) {
+                pocki_cmd_drum(eng, 0u, trk, (uint16_t)((s % 45u) + 1u), rval, rval, rval, rval);
+            } else if (op == 2u) {
+                pocki_cmd_note_off(eng, 0u, vid, rval);
+            } else if (op == 3u) {
+                pocki_cmd_voice_pitch(eng, 0u, vid, rval, rval, (uint8_t)(s & 1u));
+            } else if (op == 4u) {
+                pocki_cmd_voice_tone(eng, 0u, vid, rval, rval);
+            } else if (op == 5u) {
+                pocki_cmd_track_mix(eng, trk, rval, rval, (uint8_t)(s & 1u), (uint8_t)(s % 6u));
+            } else if (op == 6u) {
+                pocki_cmd_track_fx(eng, trk, (uint8_t)(s % 5u), (uint8_t)(s % 12u), (uint8_t)(s & 1u), rval);
+            } else {
+                pocki_cmd_master(eng, rval, rval, rval * 10.0f + 120.0f, 1u, rval, (uint8_t)(s & 15u));
+            }
+        }
+        pocki_render(eng, buf, 256u);
+        CHECK(is_finite_buf(buf, 256u), "adversarial stress output stays finite");
+        CHECK(peak_buf(buf, 256u) <= 0.967f, "adversarial stress stays within limiter ceiling");
+    }
+    free(eng);
+    return 1;
+}
+
+/* --------------------------------------------------------------------------
+ * Test 29: Idle gate starts silent, wakes cleanly, preserves tails, re-idles
+ * -------------------------------------------------------------------------- */
+static int test_idle_gate_wake_and_flush(void) {
+    PockiEngine *eng = alloc_engine(5150u);
+    CHECK(eng != NULL, "alloc");
+    float buf[256 * 2];
+
+    /* Starts idle with exact 0.0 */
+    pocki_render(eng, buf, 256u);
+    CHECK(peak_buf(buf, 256u) == 0.0f, "fresh engine outputs exact 0.0 while idle");
+
+    /* Enable SPACE reverb + ECHO and play a note -> wakes cleanly */
+    pocki_cmd_track_fx(eng, 1u, 2u, POCKI_FX_ECHO,  1u, 0.45f);
+    pocki_cmd_track_fx(eng, 1u, 3u, POCKI_FX_SPACE, 1u, 0.60f);
+    pocki_cmd_note_on(eng, 0u, 1u, 1u, 14u, 0.0f, 0.85f, NULL);
+
+    float active_pk = 0.0f;
+    for (int b = 0; b < 30; b++) {
+        pocki_render(eng, buf, 256u);
+        CHECK(is_finite_buf(buf, 256u), "finite while active");
+        float p = peak_buf(buf, 256u);
+        if (p > active_pk) active_pk = p;
+    }
+    CHECK(active_pk > 0.10f, "idle engine wakes cleanly to full level");
+
+    /* Release note -> echo/reverb tail must still ring out (not gated early!) */
+    pocki_cmd_note_off(eng, 0u, 1u, 0.02f);
+    for (int b = 0; b < 45; b++) pocki_render(eng, buf, 256u); /* ~260 ms after release */
+    float tail_pk = peak_buf(buf, 256u);
+    CHECK(tail_pk > 0.005f, "echo/reverb tail preserved before re-entering idle");
+
+    /* Drain 15 s -> cleanly returns to exact 0.0 idle */
+    for (int b = 0; b < 2600; b++) pocki_render(eng, buf, 256u);
+    CHECK(peak_buf(buf, 256u) == 0.0f, "returns to exact 0.0 idle after full tail drain");
+
+    free(eng);
+    return 1;
+}
+
+/* --------------------------------------------------------------------------
+ * Test 30: Heavy benchmark scene smoke test
+ * -------------------------------------------------------------------------- */
+static int test_bench_setup_heavy_smoke(void) {
+    PockiEngine *eng = alloc_engine(42u);
+    CHECK(eng != NULL, "alloc");
+    pocki_bench_setup_heavy(eng);
+    float buf[256 * 2];
+    float pk = 0.0f;
+    for (int b = 0; b < 40; b++) {
+        pocki_render(eng, buf, 256u);
+        CHECK(is_finite_buf(buf, 256u), "heavy bench output finite");
+        float p = peak_buf(buf, 256u);
+        if (p > pk) pk = p;
+    }
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(pk > 0.20f && pk <= 0.967f, "heavy bench audio level valid & limited");
+    CHECK(t.active_voices == 24u, "heavy bench runs all 24 heavy voices");
+    CHECK(t.nan_resets == 0u, "heavy bench triggers 0 nan_resets");
+    free(eng);
+    return 1;
+}
+
 static void run_test(const char *name, int (*fn)(void)) {
     if (fn()) {
         printf("  PASS  %s\n", name);
@@ -1114,6 +1307,10 @@ int main(void) {
     run_test("n4_all_10_track_fx",          test_n4_all_10_track_fx);
     run_test("n4_pan_pump_master_live_fx",  test_n4_pan_pump_and_master_live_fx);
     run_test("n4_reset_zeroes_all_fx",      test_n4_reset_zeroes_all_fx);
+    run_test("non_finite_command_hardening", test_non_finite_command_hardening);
+    run_test("random_adversarial_stress",   test_random_adversarial_stress);
+    run_test("idle_gate_wake_and_flush",    test_idle_gate_wake_and_flush);
+    run_test("bench_setup_heavy_smoke",     test_bench_setup_heavy_smoke);
     printf("Result: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }
