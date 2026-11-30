@@ -807,6 +807,49 @@ static int test_n3_all_40_drums_choke_pump(void) {
     return 1;
 }
 
+/* 23. Regression: attack_sec (f2) and release_sec (f3) must never be swapped */
+static int test_attack_release_opts_not_swapped(void) {
+    PockiEngine *eng = alloc_engine(3030u);
+    CHECK(eng != NULL, "alloc_engine");
+    float buf[256 * 2];
+
+    /* Plucks/strikes with long release_sec (0.40..1.20s) and default attack (-1.0)
+     * MUST hit strong attack peak within the first 25 ms (4 blocks), NOT fade in! */
+    static const uint16_t plucks[5] = { 3u, 11u, 21u, 24u, 31u }; /* bass_pluck, lead_pluck, harp, kalimba, gong */
+    static const float    rels[5]   = { 0.45f, 0.40f, 0.60f, 0.50f, 1.20f };
+
+    for (int i = 0; i < 5; i++) {
+        pocki_init(eng, SR, 3030u + (uint32_t)i);
+        pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
+        pocki_cmd_track_mix(eng, 1u, 0.80f, 0.0f, 0u, 0u);
+
+        PockiNoteOpts opts = default_opts((plucks[i] == 3u) ? 3 : 4);
+        opts.attack_sec  = -1.0f;
+        opts.release_sec = rels[i];
+        opts.bright      = 0.55f;
+        CHECK(pocki_cmd_note_on(eng, 0u, (uint32_t)(i + 1), 1u, plucks[i], 0.0f, 0.85f, &opts),
+              "pluck note_on");
+
+        float early_pk = 0.0f;
+        for (int b = 0; b < 4; b++) { /* first 23.2 ms */
+            pocki_render(eng, buf, 256u);
+            float p = peak_buf(buf, 256u);
+            if (p > early_pk) early_pk = p;
+        }
+        CHECK(early_pk > 0.18f, "pluck/strike hits strong transient within first 23 ms");
+
+        /* Also verify explicit short release_sec actually releases quickly */
+        pocki_cmd_note_off(eng, 0u, (uint32_t)(i + 1), 0.02f);
+        for (int b = 0; b < 12; b++) pocki_render(eng, buf, 256u);
+        PockiTelemetry t;
+        pocki_read_telemetry(eng, &t);
+        CHECK(t.active_voices == 0u, "pluck released cleanly with damp");
+    }
+
+    free(eng);
+    return 1;
+}
+
 static void run_test(const char *name, int (*fn)(void)) {
     if (fn()) {
         printf("  PASS  %s\n", name);
@@ -841,6 +884,7 @@ int main(void) {
     run_test("cancel_future_keeps_offs",    test_cancel_future_preserves_note_offs);
     run_test("n3_all_34_patches",           test_n3_all_34_patches);
     run_test("n3_all_40_drums_choke_pump",  test_n3_all_40_drums_choke_pump);
+    run_test("attack_release_not_swapped",  test_attack_release_opts_not_swapped);
     printf("Result: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -45,7 +45,7 @@ void pocki_ks_init_voice(PockiEngine *eng, PockiVoice *v, const PockiCmd *c, flo
     pocki_voice_init_common(v, c, &eng->rng,
                             0.001f, 1.55f, 0.0f, 0.50f,
                             1u, 0.0f, 0.04f);
-    v->out_gain = 1.05f;
+    v->out_gain = 1.50f;
     v->stereo_width = 0.36f;
 
     int8_t slot = alloc_ks_slot(eng);
@@ -61,8 +61,8 @@ void pocki_ks_init_voice(PockiEngine *eng, PockiVoice *v, const PockiCmd *c, flo
     if (N < 8u) N = 8u;
     if (N > POCKI_KS_MAX_LEN - 4u) N = POCKI_KS_MAX_LEN - 4u;
 
-    /* Soft low-passed pick burst (bright controls finger vs fingernail edge) */
-    float pick_a = 0.25f + 0.50f * v->bright;
+    /* Soft low-passed nylon finger pick burst (warm body + crisp pluck) */
+    float pick_a = 0.34f + 0.24f * v->bright;
     float prev = 0.0f, mean = 0.0f;
     for (uint32_t j = 0; j < N; j++) {
         float w = pocki_noise(&eng->rng);
@@ -74,17 +74,17 @@ void pocki_ks_init_voice(PockiEngine *eng, PockiVoice *v, const PockiCmd *c, flo
     for (uint32_t j = 0; j < N; j++) {
         ks->buf[j] -= mean;
     }
-    /* Subtle pick-position comb notch (1/5 of string length) for acoustic nylon tone */
+    /* Gentle pick-position comb notch (keeps warm nylon fundamental intact) */
     uint32_t pick_off = N / 5u;
     if (pick_off >= 2u) {
         for (uint32_t j = N; j > pick_off; j--) {
-            ks->buf[j - 1u] -= ks->buf[j - 1u - pick_off] * 0.32f;
+            ks->buf[j - 1u] -= ks->buf[j - 1u - pick_off] * 0.12f;
         }
     }
     ks->write_pos = N % POCKI_KS_MAX_LEN;
 
-    /* Subtle acoustic body warmth bandpass (~220 Hz) */
-    pocki_svf_init(&v->filter_l, 220.0f, 1.8f, sr);
+    /* Warm acoustic classical guitar body resonance (~210 Hz) */
+    pocki_svf_init(&v->filter_l, 210.0f, 1.5f, sr);
 }
 
 void pocki_ks_render_voice(PockiEngine *eng, PockiVoice *v, float *bl, float *br,
@@ -103,10 +103,10 @@ void pocki_ks_render_voice(PockiEngine *eng, PockiVoice *v, float *bl, float *br
     uint32_t d_int = (uint32_t)delay;
     float d_frac = delay - (float)d_int;
 
-    /* String loop damping & feedback loss (bright = brighter/longer upper harmonics) */
+    /* String loop damping & feedback loss (centered near v1's warm 0.50 2-tap averaging) */
     const float bright = pocki_clampf(v->bright_now + wob_mod * 0.6f, 0.0f, 1.0f);
-    const float lp_c = 0.50f + 0.30f * bright; /* 0.50..0.80 */
-    const float fb = 0.9985f + 0.0010f * bright;
+    const float lp_c = 0.44f + 0.18f * bright; /* 0.44..0.62 */
+    const float fb = 0.9988f + 0.0007f * bright;
     const float mask = (float)(POCKI_KS_MAX_LEN - 1u); (void)mask;
     const uint32_t M = POCKI_KS_MAX_LEN - 1u;
 
@@ -153,17 +153,17 @@ void pocki_ks_render_voice(PockiEngine *eng, PockiVoice *v, float *bl, float *br
         dc_x = x;
         dc_y = y;
 
-        /* Gentle acoustic guitar wood body resonance */
-        float body_bp = 0.0f;
-        pocki_svf_step(&v->filter_l, y, NULL, &body_bp, NULL);
-        float dry = pocki_tanhf((y * 3.8f + body_bp * 0.55f));
-        float decay_env = pocki_expf(-age * 0.65f);
+        /* Rich acoustic guitar wood body resonance (LP warmth + 210 Hz body bloom) */
+        float body_lp = 0.0f, body_bp = 0.0f;
+        pocki_svf_step(&v->filter_l, y, &body_lp, &body_bp, NULL);
+        float dry = pocki_tanhf(y * 3.2f + body_lp * 1.45f + body_bp * 0.85f);
+        float decay_env = pocki_expf(-age * 0.72f);
         float fade = (max_dur - age < 0.04f) ? ((max_dur - age) * 25.0f) : 1.0f;
         float e = env * decay_env * fade;
 
-        /* Subtle stereo body spread (dry center + resonant body offset) */
-        float out_l = (dry + body_bp * 0.25f) * e;
-        float out_r = (dry - body_bp * 0.25f) * e;
+        /* Subtle stereo body spread (full center string + gentle wood room spread) */
+        float out_l = (dry + body_bp * 0.22f) * e;
+        float out_r = (dry - body_bp * 0.22f) * e;
         bl[n] += out_l * gain_l;
         br[n] += out_r * gain_r;
     }

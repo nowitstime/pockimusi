@@ -25,13 +25,13 @@ void pocki_wave_init_voice(PockiVoice *v, const PockiCmd *c, float sr, uint32_t 
     pocki_voice_init_common(v, c, rng,
                             0.004f, 0.14f, 0.62f, 0.08f,
                             0u, 0.0f, 0.04f);
-    v->out_gain = 0.42f;
-    v->stereo_width = 0.28f;
+    v->out_gain = 0.40f;
+    v->stereo_width = 0.24f;
     v->phase[1] = 0.25f;
 
-    float fc = pocki_clampf(600.0f * pocki_exp2f(v->bright * 5.0f), 180.0f, 18000.0f);
-    pocki_svf_init(&v->filter_l, fc, 1.0f, sr);
-    pocki_svf_init(&v->filter_r, fc, 1.0f, sr);
+    float fc = pocki_clampf(1800.0f * pocki_exp2f(v->bright * 3.8f), 220.0f, 19500.0f);
+    pocki_svf_init(&v->filter_l, fc, 0.85f, sr);
+    pocki_svf_init(&v->filter_r, fc, 0.85f, sr);
 }
 
 void pocki_wave_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
@@ -40,14 +40,18 @@ void pocki_wave_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frame
     float wob_mod = 0.0f;
     float freq = pocki_voice_ctrl_freq(v, span_dt, fx_half_semis, &wob_mod);
 
+    /* Keep 4-bit staircase crisp and raw at default bright; filter only when closed/wobbled */
     const float bright = pocki_clampf(v->bright_now + wob_mod * 0.85f, 0.0f, 1.2f);
-    const float fc = pocki_clampf(600.0f * pocki_exp2f(bright * 5.0f), 160.0f, 18000.0f);
-    const float q  = pocki_clampf(0.95f + wob_mod * 1.6f, 0.7f, 4.0f);
-    pocki_svf_set(&v->filter_l, fc, q, sr);
-    pocki_svf_set(&v->filter_r, fc, q, sr);
+    const int use_svf = (bright < 0.45f || wob_mod > 0.02f);
+    if (use_svf) {
+        const float fc = pocki_clampf(1400.0f * pocki_exp2f(bright * 4.0f), 180.0f, 19000.0f);
+        const float q  = pocki_clampf(0.95f + wob_mod * 1.6f, 0.7f, 4.0f);
+        pocki_svf_set(&v->filter_l, fc, q, sr);
+        pocki_svf_set(&v->filter_r, fc, q, sr);
+    }
 
     const float inc  = pocki_clampf(freq * dt, 0.0001f, 0.45f);
-    const float det  = pocki_exp2f((4.0f + 10.0f * v->move) * (1.0f / 1200.0f));
+    const float det  = pocki_exp2f((3.0f + 9.0f * v->move) * (1.0f / 1200.0f));
     const float inc2 = pocki_clampf(inc * det, 0.0001f, 0.45f);
 
     const float atk_step = (v->attack_sec > 0.001f) ? (dt / v->attack_sec) : 1.0f;
@@ -57,7 +61,8 @@ void pocki_wave_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frame
     const float rel_from = v->release_from;
     const float gain_l = v->vel * v->out_gain * v->pan_l;
     const float gain_r = v->vel * v->out_gain * v->pan_r;
-    const float sw = v->stereo_width * (0.35f + 0.65f * v->move);
+    /* Keep pure crisp 4-bit handheld wave at low/default move; add stereo shimmer at high move */
+    const float sw = (v->move > 0.45f) ? ((v->move - 0.45f) * 0.55f * v->stereo_width) : 0.0f;
 
     float p0 = v->phase[0], p1 = v->phase[1];
     float env = v->env, age = v->age;
@@ -76,16 +81,20 @@ void pocki_wave_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frame
         }
 
         p0 += inc;  if (p0 >= 1.0f) p0 -= 1.0f;
-        p1 += inc2; if (p1 >= 1.0f) p1 -= 1.0f;
-
         float s0 = k_wave4[((uint32_t)(p0 * 32.0f)) & 31u];
-        float s1 = k_wave4[((uint32_t)(p1 * 32.0f)) & 31u];
-        float raw_l = s0 * (1.0f - sw * 0.4f) + s1 * (sw * 0.4f);
-        float raw_r = s0 * (1.0f - sw * 0.6f) + s1 * (sw * 0.6f);
+        float raw_l = s0, raw_r = s0;
+        if (sw > 0.001f) {
+            p1 += inc2; if (p1 >= 1.0f) p1 -= 1.0f;
+            float s1 = k_wave4[((uint32_t)(p1 * 32.0f)) & 31u];
+            raw_l = s0 * (1.0f - sw) + s1 * sw;
+            raw_r = s0 * (1.0f - sw * 1.4f) + s1 * (sw * 1.4f);
+        }
 
-        float ol = 0.0f, or_ = 0.0f;
-        pocki_svf_step(&v->filter_l, raw_l, &ol, NULL, NULL);
-        pocki_svf_step(&v->filter_r, raw_r, &or_, NULL, NULL);
+        float ol = raw_l, or_ = raw_r;
+        if (use_svf) {
+            pocki_svf_step(&v->filter_l, raw_l, &ol, NULL, NULL);
+            pocki_svf_step(&v->filter_r, raw_r, &or_, NULL, NULL);
+        }
 
         bl[n] += ol  * env * gain_l;
         br[n] += or_ * env * gain_r;
