@@ -385,7 +385,17 @@ local function updateExport(menu)
         end
         local state = job:step()
         if state == "done" then
-            menu:say("EXPORTED " .. (job.relPath or "WAV"))
+            local saveDir = (love and love.filesystem and love.filesystem.getSaveDirectory)
+                and love.filesystem.getSaveDirectory() or ""
+            local fullPath = (#saveDir > 0 and job.relPath)
+                and (saveDir:gsub("/+$", "") .. "/" .. job.relPath)
+                or (job.relPath or "")
+            job.fullPath = fullPath
+            if #fullPath > 0 and love and love.system and love.system.setClipboardText then
+                local okClip = pcall(love.system.setClipboardText, fullPath)
+                job.pathCopied = okClip and true or false
+            end
+            menu:say("EXPORTED " .. (job.relPath or "WAV") .. (job.pathCopied and " (PATH COPIED)" or ""))
         elseif state == "error" then
             menu:say("EXPORT FAILED: " .. tostring(job.err))
         end

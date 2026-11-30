@@ -303,14 +303,16 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
 
         for (uint32_t n = 0; n < frames; n++) {
             age += dt;
+            if (pid == 25u) {
+                stab_e1 *= stab_m1;
+                stab_e2 *= stab_m2;
+            }
             if (stage == ENV_ATTACK) {
                 env += atk_step;
                 if (env >= 1.0f) { env = 1.0f; stage = ENV_SUSTAIN; }
             } else if (stage == ENV_SUSTAIN) {
                 if (one_shot) {
                     if (pid == 25u) {
-                        stab_e1 *= stab_m1;
-                        stab_e2 *= stab_m2;
                         env = stab_e1 + stab_e2;
                         if (age >= 0.85f || env <= 0.0005f) { env = 0.0f; v->kind = VOICE_OFF; break; }
                     } else {
@@ -370,8 +372,9 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
             v->phase[map_k[k]] = ph - pocki_floorf(ph);
         }
         if (pid == 25u) {
+            /* Wrap modulo 2.0 so sub-octave ratio 0.5x stays phase-continuous across spans */
             float pd = p_det + det_inc * fn;
-            v->sub_phase = pd - pocki_floorf(pd);
+            v->sub_phase = pd - 2.0f * pocki_floorf(pd * 0.5f);
         }
     }
 
