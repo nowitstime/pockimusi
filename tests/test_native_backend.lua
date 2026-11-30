@@ -690,4 +690,77 @@ return {
         S:selectBackend("love")
         if not ok then error(err, 0) end
     end },
+
+    -- ------------------------------------------------------------------
+    -- Phase N4: All 10 per-track FX, stereo pan, master live FX & panic reset
+    -- ------------------------------------------------------------------
+    { "Phase N4: all 10 track FX slots, stereo pan, master live FX, limiter meters & panic reset work end-to-end", function()
+        local M = H.fresh({ realSynth = true })
+        local S, L = M.Synth, M.Looper
+        local BN = require("src.synth.backend_native")
+        if not requireNativeOrSkip(BN, "Phase N4 10-FX rack & master bus") then return end
+
+        local ok, err = pcall(function()
+            S:selectBackend("native")
+            H.truthy(BN:init(S, { headless = true, seed = 404 }), "native init")
+            local trk = L.tracks[1]
+            local ffi = require("ffi")
+            local buf = ffi.new("float[?]", 256 * 2)
+
+            -- Configure 4-slot stacks covering all 10 FX via real Looper track.fx shape
+            local fxStacks = {
+                { X = "tone",  Y = "drive",  A = "chorus", B = "space" },
+                { X = "hpf",   Y = "punch",  A = "flange", B = "echo"  },
+                { X = "radio", Y = "ring",   A = "echo",   B = "space" },
+            }
+            for idx, stack in ipairs(fxStacks) do
+                trk.fx.slots = stack
+                trk.fx.on = {}
+                for _, id in pairs(stack) do
+                    trk.fx.on[id] = true
+                    trk.fx[id] = 0.65
+                end
+                S:configureTrackFx(trk)
+                local v = S:noteOn("bass_saw", 0, 0.85, { track = trk, bright = 0.7 })
+                local pk, side = 0.0, 0.0
+                for _ = 1, 45 do
+                    BN:render(buf, 256)
+                    for n = 0, 255 do
+                        local l, r = buf[n * 2], buf[n * 2 + 1]
+                        H.truthy(l == l and r == r and math.abs(l) < 10 and math.abs(r) < 10, "finite")
+                        if math.abs(l) > pk then pk = math.abs(l) end
+                        if math.abs(r) > pk then pk = math.abs(r) end
+                        if math.abs(l - r) > side then side = math.abs(l - r) end
+                    end
+                end
+                H.truthy(pk > 0.02 and pk <= 1.0, "FX stack #" .. idx .. " audible & within ceiling")
+                H.truthy(side > 0.005, "FX stack #" .. idx .. " produces real stereo spread")
+                v:noteOff(0.02)
+                for _ = 1, 10 do BN:render(buf, 256) end
+            end
+
+            -- Master live FX + telemetry/limiterGr meter readback
+            S:setLiveFx(false, false, true, true)
+            S:syncState(L)
+            local vHot = S:noteOn("lead_supersaw", 0, 1.0, { track = trk, bright = 1.0 })
+            for _ = 1, 20 do BN:render(buf, 256) end
+            S:update(1 / 60)
+            H.truthy(S.meters.master.level > 0.01, "master meter level populated")
+            H.truthy(type(S.meters.master.limiterGr) == "number", "master meter exposes limiterGr")
+            vHot:noteOff(0.02)
+
+            -- Panic resets all voices, mod buffers, echo, reverb, and master FX immediately
+            S:panic()
+            BN:render(buf, 256)
+            local pAfter = 0.0
+            for i = 0, 511 do
+                if math.abs(buf[i]) > pAfter then pAfter = math.abs(buf[i]) end
+            end
+            H.eq(pAfter, 0.0, "Synth:panic() zeroes all FX/echo/reverb tails cleanly")
+        end)
+
+        BN:shutdown()
+        S:selectBackend("love")
+        if not ok then error(err, 0) end
+    end },
 }
