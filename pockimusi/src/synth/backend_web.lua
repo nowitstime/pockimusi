@@ -495,7 +495,11 @@ end
 
 function BackendWeb:_pollTelemetry(facade, dt)
     local fs = love and love.filesystem
-    if not (fs and fs.read) then return false end
+    if not (fs and fs.read and fs.getInfo) then return false end
+    -- Never read() a file that isn't there yet (the bridge creates it after
+    -- HELLO): on love.js a missing-file read raises inside the runtime,
+    -- breaks pcall, and boot never reaches the first frame (black screen)
+    if not fs.getInfo(self.TELEM_FILE) then return false end
     local ok, text = pcall(fs.read, self.TELEM_FILE)
     if not ok or type(text) ~= "string" or #text == 0 then return false end
 
