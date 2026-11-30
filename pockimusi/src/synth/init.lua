@@ -110,10 +110,16 @@ function Synth:selectBackend(want)
     local chosen
     local nativeErr = nil
     if want == "auto" then
-        -- Per Phase N rollout plan: keep "auto" on v1 (backend_love) until
-        -- Phase N3 per-group ear sign-off. Select "native" explicitly or via
-        -- Menu -> TEST: AUDIO V2 to exercise Audio Engine v2.
-        chosen = (not love or love.audio) and require("src.synth.backend_love") or nil
+        -- On Web (love.js), prefer Audio Engine v2 via WASM AudioWorklet
+        -- (falls back cleanly to backend_love if unavailable). On native
+        -- platforms, keep "auto" on v1 until Phase N7 cutover.
+        local isWeb = love and love.system and love.system.getOS and love.system.getOS() == "Web"
+        if isWeb then
+            chosen = tryLoadBackend("src.synth.backend_web")
+        end
+        if not chosen then
+            chosen = (not love or love.audio) and require("src.synth.backend_love") or nil
+        end
     elseif want == "native" then
         chosen = tryLoadBackend("src.synth.backend_native")
         if not chosen then
@@ -156,6 +162,11 @@ function Synth:runAudioBench(audioSecs, blockFrames, scene)
 end
 
 function Synth:getAudioDiagnostics()
+    if self.backendName == "web" and self.backend and self.backend.getDiagnostics then
+        local d = self.backend:getDiagnostics()
+        d.engine = "web"
+        return d
+    end
     local ok, mod = pcall(require, "src.synth.backend_native")
     local nativeDiag = (ok and type(mod) == "table" and mod.getDiagnostics) and mod:getDiagnostics() or {
         available = false, active = false, shim = "none", hostBackend = "unavailable", memBytes = 0, xruns = 0,

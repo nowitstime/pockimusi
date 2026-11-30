@@ -18,6 +18,7 @@ local FILES = {
     "test_notes",
     "test_synth_contract",
     "test_native_backend",
+    "test_web_backend",
     "test_soundcheck",
     "test_wav_export",
     "test_voices",

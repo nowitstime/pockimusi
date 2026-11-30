@@ -10,7 +10,7 @@ Part of [ROADMAP.md](../ROADMAP.md). Implements [FUTURE_PLANS.md](../FUTURE_PLAN
 
 **Test benches:** the user's everyday benches are, in order, a **Windows desktop** (the main one) and an **Android laptop** (Snapdragon, `arm64`) running the plain `.love` in **LÖVE for Android**; the RG35XX Plus is the target handheld and the CPU floor. Every native step has to work on all three from the plain `.love` (the rolling "Latest build" only rebuilds `Pockimusi.love`), not just in the per-platform release zips.
 
-**Status:** N0–N4 complete ✅ · **N5 Loop `.wav` Export complete** (`src/synth/wav_export.lua` isolated offline `PockiEngine`, 128-sample deterministic stepping with 96-sample limiter latency compensation, Seamless Loop 2-pass wrap & Loop + auto-trimmed Tail modes, 16-bit & 24-bit 44.1 kHz stereo PCM, chunked ~10 ms/frame coroutine progress UI in `EXPORT LOOP WAV` menu; Song `.wav` export deferred until Song Mode is finalized); N6–N7 next.
+**Status:** N0–N5 complete ✅ · **N6 Web Audio Engine v2 (`pockidsp.wasm` + `AudioWorklet`) code complete** (`native/src/wasm_exports.c`, `web/pockidsp-worklet.js`, `web/pockidsp-bridge.js`, `pockimusi/src/synth/backend_web.lua`, `tools/web_theme.py`, `.github/workflows/web.yml`, `README.md`; verified end-to-end under Node.js WebAssembly + LuaJIT tests; ready for live Chrome/Firefox/Safari browser check); N7 cutover & cleanup next.
 
 **Gate after N2:** N1–N2 are the decision point. If the N2 slice doesn't sound and feel clearly better than v1 on the RG35XX speaker, stop there: keep whatever stands on its own (the sample-accurate timing work, the latency numbers) and rethink before starting N3–N7.
 
@@ -415,22 +415,23 @@ Because the DSP core is headless and deterministic, offline export needs **zero 
 
 Bring the **full** Audio Engine v2 (all 10 FX, stereo, resonant filters, limiter, sample-accurate timing) to the GitHub Pages browser build without forking `love.js` and without requiring `SharedArrayBuffer` / COOP-COEP headers.
 
-- [ ] Add `native/src/wasm_exports.c`: exports a static arena `PockiEngine` instance + linear-memory command buffer + `wasm_init(sr)`, `wasm_push_cmds(ptr, len)`, `wasm_render(out_l_ptr, out_r_ptr, frames)`, `wasm_telemetry_ptr()`.
-- [ ] Verify `zig cc -target wasm32-freestanding -O3 -fno-entry --export=...` produces a self-contained **~40–70 KB `pockidsp.wasm`** with zero WASI or JS math imports.
-- [ ] Create `web/pockidsp-worklet.js`:
-  - `AudioWorkletProcessor` instantiates `pockidsp.wasm` from the `ArrayBuffer` passed via `port.postMessage` on startup (works inside `AudioWorkletGlobalScope` with no `fetch`).
-  - Processes 128-sample browser audio blocks directly into `outputs[0][0]` (L) and `outputs[0][1]` (R) on the browser's real-time audio thread.
-  - Posts a compact `Float32Array` telemetry + `sample_pos` update back to the main thread every ~16 ms (~8 blocks).
-- [ ] Create `web/pockidsp-bridge.js` & update [tools/web_theme.py](../../tools/web_theme.py):
-  - Hooks browser user gesture (first key/click/gamepad event) to `audioCtx.resume()` and register `pockidsp-worklet.js` (handling Chrome, Firefox, Safari).
-  - Intercepts compact batched command frames emitted by `backend_web.lua` (e.g. `Module.print` prefix `@@PDSP:` — zero `eval`, ~0.05 ms/frame) and forwards them via `workletNode.port.postMessage`.
-  - Feeds telemetry (`sample_pos` + meters) back into Emscripten's in-memory `MEMFS` (read by `backend_web.lua` once per frame) — spike and measure latency/reliability in N6a.
-  - Supports browser `.wav` export via a Web Worker hosting `pockidsp.wasm` + Blob download link!
-- [ ] Create `pockimusi/src/synth/backend_web.lua`:
-  - Auto-selected when `love.system.getOS() == "Web"` and bridge handshake succeeds; falls back cleanly to `backend_love.lua` if `AudioWorklet` is unavailable.
-  - Batches all commands for a frame into one compact packet per `Synth:update(dt)`.
-- [ ] Test in Chrome, Firefox, and Safari (desktop + mobile) with keyboard and USB gamepad; verify all 10 FX, stereo, meters, and zero stutter.
-- [ ] Update [README.md](../../README.md) to remove the "Browser Audio: EFX disabled" caveat!
+- [x] Update [`native/src/wasm_exports.c`](../../native/src/wasm_exports.c) & [`native/build.zig`](../../native/build.zig) (`zig build wasm`): exact compile-time BSS `PockiEngine`, 16 KB packed 32-bit word command batch buffer (`wasm_cmd_buf_ptr`/`wasm_push_cmds` covering all 14 opcodes), planar stereo L/R buffers (`wasm_render_planar`), and flat 24-float telemetry (`wasm_telemetry_f32_ptr` with exact 48-bit split `sample_pos`).
+- [x] Verify `zig build wasm` (`wasm32-freestanding`, `-OReleaseSmall`, `-fno-entry`) produces a self-contained **~144 KB (~55 KB gzipped) `pockidsp.wasm`** with **zero WASI or JS imports**.
+- [x] Create [`web/pockidsp-worklet.js`](../../web/pockidsp-worklet.js):
+  - `AudioWorkletProcessor` instantiates `pockidsp.wasm` from the `ArrayBuffer` passed via `port.postMessage` on startup (works inside `AudioWorkletGlobalScope` with no `fetch` and no `SharedArrayBuffer`).
+  - Renders 128-sample stereo blocks directly into `outputs[0][0]` (L) and `outputs[0][1]` (R) via zero-loop `TypedArray.set`.
+  - Posts a 24-float telemetry + `sample_pos` update back to the main thread every ~16 ms (6 blocks).
+- [x] Create [`web/pockidsp-bridge.js`](../../web/pockidsp-bridge.js) & update [`tools/web_theme.py`](../../tools/web_theme.py) + [`.github/workflows/web.yml`](../../.github/workflows/web.yml):
+  - Hooks browser user gesture (pointer/key/touch/gamepad) to create/resume `AudioContext` and register `pockidsp-worklet.js`.
+  - Intercepts compact batched `@@PDSP:` lines on `Module.print` (zero `eval`, zero `love.js` fork), packs into `Uint32Array`, and transfers zero-copy to `workletNode.port`.
+  - Writes telemetry back to Emscripten MEMFS (`_pockidsp_telem.txt`) and signals `-1` for automatic `backend_love` fallback if `AudioWorklet` is unavailable.
+  - Includes MEMFS Blob download (`@@PDSP:DL:`) and reusable 16/24-bit RIFF/WAVE encoder (`encodeWavBytes`).
+- [x] Create [`pockimusi/src/synth/backend_web.lua`](../../pockimusi/src/synth/backend_web.lua):
+  - Auto-selected when `love.system.getOS() == "Web"`; scales timestamps & `sample_pos` transparently between Looper's 44.1 kHz clock and 44.1/48 kHz browser hardware rates; falls back cleanly to `backend_love.lua` if `AudioWorklet` is unavailable.
+  - Batches all frame commands into one compact `@@PDSP:` line per `Synth:update(dt)`.
+- [x] Automated end-to-end verification ([`tests/test_wasm_bridge.js`](../../tests/test_wasm_bridge.js) + [`tests/test_web_backend.lua`](../../tests/test_web_backend.lua)): exercises real compiled `pockidsp.wasm` + `PockiDspProcessor` + `PockiDspBridge` + `tools/web_theme.py` + `backend_web.lua` under Node.js & LuaJIT (wired into CI).
+- [ ] Live browser smoke-check in Chrome, Firefox, and Safari (desktop + mobile) on GitHub Pages with keyboard and USB gamepad.
+- [x] Update [`README.md`](../../README.md) to remove the "Browser Audio: EFX disabled" caveat.
 
 ---
 
