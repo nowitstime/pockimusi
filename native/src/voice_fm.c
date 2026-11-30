@@ -103,8 +103,14 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
                 if (env >= 1.0f) { env = 1.0f; stage = ENV_SUSTAIN; }
             } else if (stage == ENV_SUSTAIN) {
                 if (one_shot) {
-                    env -= env * (dt / pocki_maxf(v->decay_sec, 0.05f));
-                    if (env <= 0.0003f) { env = 0.0f; v->kind = VOICE_OFF; break; }
+                    if (v->patch_idx == 21u) {
+                        /* harp: dual-stage Starlight pluck ring-out matching v1 */
+                        env = 0.72f * pocki_expf(-age * 2.8f) + 0.28f * pocki_expf(-age * 0.95f);
+                        if (age >= 1.45f || env <= 0.0005f) { env = 0.0f; v->kind = VOICE_OFF; break; }
+                    } else {
+                        env -= env * (dt / pocki_maxf(v->decay_sec, 0.05f));
+                        if (env <= 0.0003f) { env = 0.0f; v->kind = VOICE_OFF; break; }
+                    }
                 } else if (dec_coef > 0.0f && env > sus) {
                     env += (sus - env) * dec_coef;
                 }
@@ -117,7 +123,8 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
             pm1 += m1_inc; if (pm1 >= 1.0f) pm1 -= 1.0f;
             pc2 += c2_inc; if (pc2 >= 1.0f) pc2 -= 1.0f;
 
-            float mod = pocki_sinf(pm1 * POCKI_TWO_PI + fb * fb_amt) * (m1_base * e1 + m1_sus);
+            float m1_tail = (v->patch_idx == 21u) ? (m1_sus * pocki_expf(-age * 2.5f)) : m1_sus;
+            float mod = pocki_sinf(pm1 * POCKI_TWO_PI + fb * fb_amt) * (m1_base * e1 + m1_tail);
             e1 *= e1_mul;
 
             float tine = 0.0f;
@@ -125,7 +132,7 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
                 pm2 += m2_inc; if (pm2 >= 1.0f) pm2 -= 1.0f;
                 /* For Rhodes (ratio 14), add metallic tine; for Harp/Bell/Keys, add FM shimmer */
                 if (v->fparam[5] >= 10.0f) {
-                    tine = pocki_sinf(pm2 * POCKI_TWO_PI + mod * 0.25f) * m2_base * e2 * 0.55f;
+                    tine = pocki_sinf(pm2 * POCKI_TWO_PI + mod * 0.25f) * m2_base * e2 * 0.65f;
                 } else {
                     mod += pocki_sinf(pm2 * POCKI_TWO_PI) * m2_base * e2;
                 }
@@ -139,9 +146,15 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
             float mid  = (car1 * 0.72f + car2 * 0.28f) + tine;
             float side = (car1 - car2) * 0.36f * sw;
 
+            if (v->patch_idx == 21u && age < 0.010f) {
+                /* Crisp harp string pluck micro-transient */
+                float plk = pocki_noise(rng) * 0.14f * pocki_expf(-age * 380.0f);
+                mid += plk;
+            }
+
             if (sub_mix > 0.001f) {
                 psub += sub_inc; if (psub >= 1.0f) psub -= 1.0f;
-                float sub = pocki_sinf(psub * POCKI_TWO_PI) * sub_mix * pocki_expf(-age * 3.5f);
+                float sub = pocki_sinf(psub * POCKI_TWO_PI) * sub_mix * pocki_expf(-age * 3.8f);
                 mid += sub;
             }
 
@@ -157,17 +170,17 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
         /* Kalimba (patch 24) vs Struck Gong (patch 31) */
         const int is_gong = (v->patch_idx == 31u);
         static const float kal_rat[4] = { 1.0f, 2.0f, 5.6f, 9.3f };
-        static const float kal_amp[4] = { 0.85f, 0.14f, 0.26f, 0.12f };
-        static const float kal_dec[4] = { 3.8f, 7.0f, 16.0f, 38.0f };
+        static const float kal_amp[4] = { 0.85f, 0.14f, 0.32f, 0.16f };
+        static const float kal_dec[4] = { 3.8f, 7.0f, 15.0f, 34.0f };
 
         static const float gng_rat[7] = { 0.50f, 1.00f, 1.012f, 1.48f, 2.74f, 3.51f, 5.33f };
-        static const float gng_amp[7] = { 0.50f, 0.40f, 0.30f, 0.26f, 0.20f, 0.14f, 0.10f };
-        static const float gng_dec[7] = { 1.1f, 1.4f, 1.5f, 1.9f, 2.6f, 3.4f, 9.0f };
+        static const float gng_amp[7] = { 0.48f, 0.40f, 0.32f, 0.32f, 0.26f, 0.18f, 0.14f };
+        static const float gng_dec[7] = { 1.1f, 1.4f, 1.5f, 1.9f, 2.6f, 3.4f, 8.5f };
 
         const int n_modes = is_gong ? 7 : 4;
         const float max_dur = is_gong ? 2.7f : 1.15f;
         float inc_m[7], env_m[7], mul_m[7], amp_m[7];
-        const float br_tilt = 0.55f + 0.90f * bright;
+        const float br_tilt = 0.65f + 0.85f * bright;
 
         for (int k = 0; k < n_modes; k++) {
             float r = is_gong ? gng_rat[k] : kal_rat[k];
@@ -206,10 +219,13 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
                 sr_ += m * (1.0f - pan);
             }
 
-            /* Kalimba crisp thumb-nail tick at attack */
+            /* Crisp strike transient (kalimba thumbnail tick / gong mallet shimmer) */
             if (!is_gong && age < 0.012f) {
-                float tick = pocki_noise(rng) * 0.28f * pocki_expf(-age * 420.0f);
+                float tick = pocki_noise(rng) * 0.34f * pocki_expf(-age * 420.0f);
                 sl += tick; sr_ += tick;
+            } else if (is_gong && age < 0.040f) {
+                float mallet = pocki_noise(rng) * 0.14f * pocki_expf(-age * 110.0f);
+                sl += mallet; sr_ -= mallet * 0.7f;
             }
 
             float e = env * fade_end;
@@ -218,14 +234,12 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
         }
 
     } else {
-        /* FM_MODE_REVERSE (patch 32: odd_reverse — exact reversed FM pluck r = dur - t) */
+        /* FM_MODE_REVERSE (patch 32: odd_reverse — sharp reversed FM pluck r = dur - t) */
         const float dur = v->fparam[10] > 0.1f ? v->fparam[10] : 0.80f;
         const float c_inc = pocki_clampf(freq * dt, 0.0001f, 0.45f);
-        const float m_inc = pocki_clampf(freq * 2.0f * dt, 0.0001f, 0.45f);
-        const float twin_inc = pocki_clampf(c_inc * 1.003f, 0.0001f, 0.45f);
-        const float br_scale = 0.55f + 0.85f * bright;
+        const float br_scale = 0.65f + 0.85f * bright;
 
-        float pc = v->phase[0], pm = v->phase[1], pc2 = v->phase[2];
+        float pc = v->phase[0];
         for (uint32_t n = 0; n < frames; n++) {
             age += dt;
             if (age >= dur) { env = 0.0f; v->kind = VOICE_OFF; break; }
@@ -237,22 +251,21 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
                 env = 1.0f;
             }
 
-            pc  += c_inc;    if (pc  >= 1.0f) pc  -= 1.0f;
-            pm  += m_inc;    if (pm  >= 1.0f) pm  -= 1.0f;
-            pc2 += twin_inc; if (pc2 >= 1.0f) pc2 -= 1.0f;
+            pc += c_inc;
+            if (pc >= 1.0f) pc -= 1.0f;
 
-            float mod = pocki_sinf(pm * POCKI_TWO_PI) * (2.4f * pocki_expf(-r * 12.0f) + 0.2f) * br_scale;
+            /* Exact phase-locked 2:1 FM reverse pluck building to sharp cliff */
+            float w = pc * POCKI_TWO_PI;
+            float mod = pocki_sinf(w * 2.0f) * (2.9f * pocki_expf(-r * 11.0f) + 0.25f) * br_scale;
             float rev_env = (0.75f * pocki_expf(-r * 4.5f) + 0.25f * pocki_expf(-r * 1.6f));
             float win = pocki_clampf(r * 250.0f, 0.0f, 1.0f) * pocki_clampf(age * 50.0f, 0.0f, 1.0f);
-            float s1 = pocki_sinf(pc  * POCKI_TWO_PI + mod);
-            float s2 = pocki_sinf(pc2 * POCKI_TWO_PI + mod * 0.9f);
-            float mid  = (s1 + s2) * 0.5f;
-            float side = (s1 - s2) * 0.45f * sw;
+            float s_l = pocki_sinf(w + mod);
+            float s_r = pocki_sinf(w + mod * (1.0f - 0.12f * sw));
             float e = rev_env * win * env;
-            bl[n] += (mid + side) * e * gain_l;
-            br[n] += (mid - side) * e * gain_r;
+            bl[n] += s_l * e * gain_l;
+            br[n] += s_r * e * gain_r;
         }
-        v->phase[0] = pc; v->phase[1] = pm; v->phase[2] = pc2;
+        v->phase[0] = pc;
     }
 
     v->env = env;

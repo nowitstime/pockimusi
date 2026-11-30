@@ -505,6 +505,7 @@ function SoundCheck:renderV2(item, phraseId, opts)
             local patchIdx = patchDef and patchDef.index or 1
             local vid = nextVid; nextVid = nextVid + 1
             slotVid[ev.slot or 1] = vid
+            cOpts.attack_sec  = -1.0
             cOpts.glide_from  = 0.0 / 0.0
             cOpts.glide_rate  = 18.0
             cOpts.bright      = ev.bright or 0.55

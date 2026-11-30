@@ -69,9 +69,9 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
         /* Compute formant frequencies for this span */
         float morph = bright;
         if (v->fparam[9] > 0.1f) {
-            /* odd_talk automatic "oo" -> "ah" sweep blended with bright */
+            /* odd_talk automatic "oo" -> "ah" sweep (opens cleanly to full "ah") */
             float open = 1.0f - pocki_expf(-age * v->fparam[9]);
-            morph = pocki_clampf(open * (0.65f + 0.35f * bright), 0.0f, 1.0f);
+            morph = pocki_clampf(open * (0.82f + 0.18f * bright), 0.0f, 1.0f);
         }
 
         float f1, f2, f3;
@@ -131,6 +131,11 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
 
             float src_m = (s0 + s1) * 0.5f;
             float src_s = (s0 - s1) * 0.5f * sw;
+            if (v->patch_idx == 16u) {
+                /* pad_choir: velvety glottal warmth (soften raw saw buzz with pure fundamental) */
+                float glot = pocki_sinf(p0 * POCKI_TWO_PI) * 0.50f + pocki_sinf(p1 * POCKI_TWO_PI) * 0.50f;
+                src_m = src_m * (0.48f + 0.32f * morph) + glot * (0.55f - 0.25f * morph);
+            }
             if (breath_mix > 0.001f) {
                 src_m += pocki_noise(rng) * breath_mix;
             }
@@ -147,10 +152,16 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
                 float whistle = b1 * 2.2f;
                 body_l = drone + whistle + src_s * 0.25f;
                 body_r = drone + whistle - src_s * 0.25f;
-            } else {
+            } else if (exc == 1u) {
+                /* bass_neuro: FM growl + stereo formant split */
                 float fmt_sum = b1 * 1.35f + b2 * 1.15f + b3 * 0.55f + lp1 * 0.22f;
-                /* Subtle stereo formant split (F1 slightly left, F2 slightly right + detune side) */
                 float fmt_side = (b1 - b2) * 0.22f * sw + src_s * 0.35f;
+                body_l = fmt_sum + fmt_side;
+                body_r = fmt_sum - fmt_side;
+            } else {
+                /* Vocal formant patches (pad_choir, pad_vox, odd_talk): NO raw unfiltered saw bleed! */
+                float fmt_sum = b1 * 1.45f + b2 * 1.25f + b3 * 0.50f + lp1 * (v->patch_idx == 16u ? 0.36f : 0.14f);
+                float fmt_side = (b1 - b2) * 0.32f * sw;
                 body_l = fmt_sum + fmt_side;
                 body_r = fmt_sum - fmt_side;
             }
@@ -182,21 +193,21 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
         if (pid == 25u) {
             /* pluck_stab: 90s rave organ drawbars {0.5, 1, 2, 3, 4, 6, 8} */
             static const float r_stab[7] = { 0.5f, 1.0f, 2.0f, 3.0f, 4.0f, 6.0f, 8.0f };
-            static const float a_stab[7] = { 0.34f, 0.85f, 0.54f, 0.34f, 0.26f, 0.14f, 0.10f };
+            static const float a_stab[7] = { 0.35f, 0.90f, 0.58f, 0.38f, 0.30f, 0.16f, 0.12f };
             count = 7;
             for (int k = 0; k < 7; k++) {
                 ratios[k] = r_stab[k];
-                amps[k] = a_stab[k] * ((k >= 3) ? (0.45f + 0.90f * bright) : 1.0f);
+                amps[k] = a_stab[k] * ((k >= 3) ? (0.65f + 0.70f * bright) : 1.0f);
             }
         } else if (pid == 27u) {
-            /* odd_shepard: 6 pure octaves {0.5, 1, 2, 4, 8, 16}, bright shifts bell upward */
+            /* odd_shepard: balanced 6-octave Shepard blend matching v1 (never hollow or piercing) */
             static const float r_shep[6] = { 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f };
-            float center = 1.2f + bright * 2.8f; /* index 1.2 -> 4.0 */
+            static const float d_shep[6] = { 0.34f, 0.50f, 0.36f, 0.16f, 0.04f, 0.00f };
+            static const float b_shep[6] = { 0.00f, 0.00f, 0.10f, 0.38f, 0.38f, 0.20f };
             count = 6;
             for (int k = 0; k < 6; k++) {
                 ratios[k] = r_shep[k];
-                float d = ((float)k - center) * 0.65f;
-                amps[k] = pocki_expf(-d * d) * 0.55f;
+                amps[k] = d_shep[k] * (1.0f - 0.20f * bright) + b_shep[k] * bright;
             }
         } else {
             /* odd_just (28): pure-tuned 4:5:6:7 barbershop chord + bright 7th */
@@ -224,8 +235,14 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
                 if (env >= 1.0f) { env = 1.0f; stage = ENV_SUSTAIN; }
             } else if (stage == ENV_SUSTAIN) {
                 if (one_shot) {
-                    env -= env * (dt / pocki_maxf(v->decay_sec, 0.05f));
-                    if (env <= 0.0003f) { env = 0.0f; v->kind = VOICE_OFF; break; }
+                    if (pid == 25u) {
+                        /* pluck_stab: punchy 90s rave stab dual decay matching v1 */
+                        env = 0.55f * pocki_expf(-age * 9.0f) + 0.45f * pocki_expf(-age * 3.2f);
+                        if (age >= 0.85f || env <= 0.0005f) { env = 0.0f; v->kind = VOICE_OFF; break; }
+                    } else {
+                        env -= env * (dt / pocki_maxf(v->decay_sec, 0.05f));
+                        if (env <= 0.0003f) { env = 0.0f; v->kind = VOICE_OFF; break; }
+                    }
                 } else if (dec_coef > 0.0f && env > sus) {
                     env += (sus - env) * dec_coef;
                 }
@@ -235,26 +252,33 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
             }
 
             float sl = 0.0f, sr_ = 0.0f;
+            if (pid == 25u) {
+                p_det += det_inc; if (p_det >= 1.0f) p_det -= 1.0f;
+            }
             for (int k = 0; k < count; k++) {
                 if (inc_k[k] <= 0.0f) continue;
                 v->phase[k] += inc_k[k];
                 if (v->phase[k] >= 1.0f) v->phase[k] -= 1.0f;
                 float s = pocki_sinf(v->phase[k] * POCKI_TWO_PI) * amps[k];
-                float pan = (k & 1) ? sw * 0.28f : -sw * 0.28f;
-                sl  += s * (1.0f + pan);
-                sr_ += s * (1.0f - pan);
+                if (pid == 25u) {
+                    /* Detuned drawbar pair (1.0035x) on every harmonic for thick 90s organ chorus */
+                    float s_det = pocki_sinf(p_det * ratios[k] * POCKI_TWO_PI) * amps[k] * 0.55f;
+                    sl  += s + s_det * (1.0f + sw * 0.4f);
+                    sr_ += s + s_det * (1.0f - sw * 0.4f);
+                } else {
+                    float pan = (k & 1) ? sw * 0.28f : -sw * 0.28f;
+                    sl  += s * (1.0f + pan);
+                    sr_ += s * (1.0f - pan);
+                }
             }
 
-            /* Organ stab detuned pair + key click */
+            /* Organ stab crisp key click */
             if (pid == 25u) {
-                p_det += det_inc; if (p_det >= 1.0f) p_det -= 1.0f;
-                float d = pocki_sinf(p_det * POCKI_TWO_PI) * 0.42f;
-                sl += d * 0.8f; sr_ += d * 1.2f;
-                if (age < 0.015f) {
-                    float clk = pocki_sinf(age * (POCKI_TWO_PI * 3100.0f)) * 0.26f * pocki_expf(-age * 280.0f);
+                if (age < 0.018f) {
+                    float clk = pocki_sinf(age * (POCKI_TWO_PI * 3100.0f)) * 0.38f * pocki_expf(-age * 280.0f);
                     sl += clk; sr_ += clk;
                 }
-                sl *= 0.44f; sr_ *= 0.44f;
+                sl *= 0.36f; sr_ *= 0.36f;
             } else {
                 sl *= 0.56f; sr_ *= 0.56f;
             }

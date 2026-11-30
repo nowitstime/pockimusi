@@ -296,7 +296,8 @@ void pocki_pcm_bank_init(PockiPcmBank *bank, float sr, float *scratch8k) {
             int16_t *dst = alloc_pcm(bank, 16u, v, N);
             if (!dst) continue;
             vintage_init(&vs, scratch8k, sr, 10500.0f, 0.30f, 1.30f, 0.55f);
-            metal_init(&mb, 4242u + v * 31u, 28, 2600.0f, 11000.0f, 40.0f, 90.0f, sr);
+            /* Same physical hi-hat partials across variants; fresh noise gives organic stick variation */
+            metal_init(&mb, 4242u, 28, 2600.0f, 11000.0f, 40.0f, 90.0f, sr);
             PcmBiquad b_bp, b_tip;
             bq_init(&b_bp,  1, 6800.0f, 0.8f, sr);
             bq_init(&b_tip, 1, 3200.0f, 1.2f, sr);
@@ -319,7 +320,7 @@ void pocki_pcm_bank_init(PockiPcmBank *bank, float sr, float *scratch8k) {
             int16_t *dst = alloc_pcm(bank, 17u, v, N);
             if (!dst) continue;
             vintage_init(&vs, scratch8k, sr, 10000.0f, 0.35f, 1.30f, 0.48f);
-            metal_init(&mb, 777u + v * 53u, 30, 2400.0f, 10500.0f, 9.0f, 20.0f, sr);
+            metal_init(&mb, 777u, 30, 2400.0f, 10500.0f, 9.0f, 20.0f, sr);
             PcmBiquad b_bp;
             bq_init(&b_bp, 1, 6000.0f, 0.7f, sr);
             for (uint32_t i = 0; i < N; i++) {
@@ -363,7 +364,8 @@ void pocki_pcm_bank_init(PockiPcmBank *bank, float sr, float *scratch8k) {
             int16_t *dst = alloc_pcm(bank, 21u, v, N);
             if (!dst) continue;
             vintage_init(&vs, scratch8k, sr, 8500.0f, 0.40f, 1.25f, 0.55f);
-            metal_init(&mb, 9001u + v * 97u, 46, 2000.0f, 9500.0f, 3.0f, 8.0f, sr);
+            /* Same physical ride cymbal partials across variants; fresh stick/wash noise per hit */
+            metal_init(&mb, 9001u, 46, 2000.0f, 9500.0f, 3.0f, 8.0f, sr);
             PcmBiquad b_tick, b_wash;
             bq_init(&b_tick, 1, 3800.0f, 1.0f, sr);
             bq_init(&b_wash, 1, 5000.0f, 0.5f, sr);

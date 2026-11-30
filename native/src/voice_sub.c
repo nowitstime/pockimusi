@@ -44,8 +44,8 @@ void pocki_sub_init_voice(PockiVoice *v, const PockiCmd *c, float sr, uint32_t *
     float decay_mod = c->f7 > 0.0f ? pocki_clampf(c->f7, 0.15f, 4.0f) : 1.0f;
     v->fenv_dec     = p.fenv_dec * decay_mod;
     v->fenv_sus     = p.fenv_sus;
-    v->fenv_val     = (p.fenv_atk <= 0.001f) ? 1.0f : 0.0f;
-    v->fenv_stage   = (p.fenv_atk <= 0.001f) ? 1u : 0u;
+    v->fenv_val     = (p.fenv_atk <= 0.002f) ? 1.0f : 0.0f;
+    v->fenv_stage   = (p.fenv_atk <= 0.002f) ? 1u : 0u;
     v->res_q        = p.res_q;
     v->vel_to_cut   = p.vel_to_cut;
     v->drive        = p.drive;
@@ -65,7 +65,10 @@ void pocki_sub_init_voice(PockiVoice *v, const PockiCmd *c, float sr, uint32_t *
         }
     }
 
-    float init_fc = pocki_clampf(p.cutoff_base * pocki_exp2f(v->bright * p.bright_oct), 80.0f, 18000.0f);
+    float init_oct = v->bright * p.bright_oct
+                   + v->fenv_val * p.fenv_oct
+                   + (v->vel - 0.5f) * p.vel_to_cut;
+    float init_fc = pocki_clampf(p.cutoff_base * pocki_exp2f(init_oct), 65.0f, 18000.0f);
     pocki_svf_init(&v->filter_l, init_fc, p.res_q, sr);
     pocki_svf_init(&v->filter_r, init_fc, p.res_q, sr);
     if (p.air_mix > 0.001f) {
@@ -179,6 +182,9 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
         } else if (osc_mode == SUB_OSC_SINE) {
             p0 += inc; if (p0 >= 1.0f) p0 -= 1.0f;
             float s = pocki_sinf(p0 * POCKI_TWO_PI);
+            if (v->patch_idx == 2u) { /* bass_sub: warm decaying 2nd harmonic body */
+                s += pocki_sinf(p0 * (POCKI_TWO_PI * 2.0f)) * (0.07f + 0.12f * pocki_expf(-age * 6.0f));
+            }
             sl = s; sr_ = s;
         } else if (osc_mode == SUB_OSC_UNISON2) {
             p0 += inc_lo; if (p0 >= 1.0f) p0 -= 1.0f;
@@ -248,13 +254,6 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
             sr_ = sr_ * (1.0f - sub_mix * 0.45f) + sub_s * sub_mix;
         }
 
-        /* Optional crisp attack click (bass_sub / bass_dnbsub / bass_808) */
-        if (click_mix > 0.001f && age < 0.015f) {
-            float c_env = pocki_expf(-age * 160.0f);
-            float clk = pocki_sinf(age * (POCKI_TWO_PI * 1900.0f)) * click_mix * c_env;
-            sl += clk; sr_ += clk;
-        }
-
         /* Stereo resonant Cytomic ZDF SVF */
         float v3l = sl - ic2_l;
         float v1l = a1 * ic1_l + a2 * v3l;
@@ -272,6 +271,22 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
             out_r = v2r;
         } else {
             out_r = out_l;
+        }
+
+        /* Post-SVF crisp attack transient (unmuffled by low-pass cutoff) */
+        if (click_mix > 0.001f && age < 0.030f) {
+            float clk;
+            if (v->patch_idx == 2u) { /* bass_sub: 4x harmonic knock */
+                clk = pocki_sinf(p0 * (POCKI_TWO_PI * 4.0f)) * click_mix * pocki_expf(-age * 60.0f);
+            } else if (v->patch_idx == 4u) { /* bass_808: 3x beater punch */
+                clk = pocki_sinf(p0 * (POCKI_TWO_PI * 3.0f)) * click_mix * pocki_expf(-age * 90.0f);
+            } else if (v->patch_idx == 3u || v->patch_idx == 11u) { /* bass_pluck / lead_pluck: sharp pick snap */
+                float pick_nz = pocki_noise(rng) * 0.55f + pocki_sinf(p0 * (POCKI_TWO_PI * 5.0f)) * 0.45f;
+                clk = pick_nz * click_mix * pocki_expf(-age * 220.0f);
+            } else { /* bass_dnbsub: crisp 1.9 kHz transient click */
+                clk = pocki_sinf(age * (POCKI_TWO_PI * 1900.0f)) * click_mix * pocki_expf(-age * 160.0f);
+            }
+            out_l += clk; out_r += clk;
         }
 
         /* Optional filtered breath/air shimmer (pad_atmos) */
