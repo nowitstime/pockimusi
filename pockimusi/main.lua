@@ -36,7 +36,8 @@ function love.load()
     local Config = require("src.config")
     Config.NATIVE_AUDIO_SHIM = (Display.audioShim == "MINIAUDIO") and "miniaudio" or "queueable"
     if Display.audioEngine == "NATIVE" then
-        Synth:selectBackend("native")
+        local isWeb = love and love.system and love.system.getOS and love.system.getOS() == "Web"
+        Synth:selectBackend(isWeb and "web" or "native")
     end
     Synth:init()
     Looper:init(Instruments)

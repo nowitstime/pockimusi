@@ -25,8 +25,9 @@ end
 
 local function wantsNativeMiniaudio()
     if not (os and os.getenv and io and io.open) then return false end
-    -- Android uses Shim A (QueueableSource) and needs LÖVE's audio module active
+    -- Android and cross-compiled macOS libs use Shim A (QueueableSource) and need LÖVE's audio module active
     if os.getenv("ANDROID_ROOT") or os.getenv("ANDROID_DATA") then return false end
+    if jit and jit.os == "OSX" then return false end
 
     local xdg  = os.getenv("XDG_DATA_HOME")
     local home = os.getenv("HOME")

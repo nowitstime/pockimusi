@@ -517,6 +517,7 @@ function BackendWeb:_pollTelemetry(facade, dt)
         return false
     end
 
+    local wasReady = self._ready
     self._ready            = (vals[1] == 1)
     self._workletSr        = (vals[2] >= 8000 and vals[2] <= 192000) and vals[2] or Config.SAMPLE_RATE
     self._lastSamplePos    = self:_fromWorkletSample(vals[3])
@@ -525,6 +526,15 @@ function BackendWeb:_pollTelemetry(facade, dt)
     self._lastCmdDrops     = vals[6]
     self._lastNanResets    = vals[7]
     self._initMs           = vals[25] or self._initMs
+
+    -- When the browser AudioWorklet first comes online after a user gesture,
+    -- force a full mix + 4x4 track FX resync so the fresh WASM instance
+    -- matches current session state even if the page sat idle beforehand.
+    if self._ready and not wasReady and facade then
+        facade._syncCache = nil
+        if facade.syncState then facade:syncState() end
+        self:_flush()
+    end
 
     local holdDecay = math_max(0, (dt or 0.016) * 0.75)
     for slot = 1, 4 do
