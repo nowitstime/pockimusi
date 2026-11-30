@@ -238,7 +238,7 @@ The whole app is in testing, so **every** instrument gets a pass, one at a time:
 ## Immediate plan
 
 1. **Cleanup** ✅: docs brought up to date with what is built and played; the rename to Pockimusi finished (window title, launcher, `.love`, folders, save folder with a one-time copy of old saves).
-2. **Audio engine v2 (Phase N)** ✅ ([PHASE_N.md](phases/PHASE_N.md)): N0–N7 implemented (native C99 core, Web WASM AudioWorklet, `.wav` loop export, Sound Check, cross-platform CI packaging); pending final RG35XX / Android / Windows / Web user sign-off before flipping default backend to v2, followed by extra sound coverage (brass wave for Valves, etc.).
+2. **Audio engine v2 (Phase N)** ✅ ([PHASE_N.md](phases/PHASE_N.md)): N0–N7 implemented (native C99 core, Web WASM AudioWorklet, `.wav` loop export, Sound Check, cross-platform CI packaging); **v2 is the default since 2026-11-30** (V1 one menu switch away); device checks (lag, RG35XX bench and speaker, WAV reachability, browsers) and the web late-note fix still to do, then extra sound coverage (brass wave for Valves, etc.).
 3. **Visual work** (the user's): settings-page styles (PLATE and its options), typography, ornament and animation, the tape deck. The picks so far are the defaults (2026-11-29, feedback/pages.md session 4); the test looks stay in the menu until the rest is chosen.
 4. **Instrument passes**, one at a time (above), starting with the revamps: Pad, Chord Harp, Valves.
 5. **Song mode pass** (the user's own): Phase M works but is rough.

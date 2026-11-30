@@ -7,7 +7,7 @@ A gamepad-first 4-track groovebox, chord lane, and song arranger built in [LÖVE
 - **Chord-follow harmony** — record or stamp progressions on Track C and have Bass, Pad, Lead, and others follow automatically.
 - **4 swappable per-track FX slots** — 10 per-track stereo effects (`TONE`, `HPF`, `RADIO`, `DRIVE`, `PUNCH`, `CHORUS`, `FLANGE`, `RING`, `ECHO`, `SPACE`) with moon-phase gauges, audio-rate pump, and master brickwall limiter.
 - **Song Mode, Pattern Slots A–Z & `.wav` Loop Export** — queue, cut, record mutes/FX/fades/overdubs, arrange full songs without stopping the clock, and export deterministic 16/24-bit stereo `.wav` loops.
-- **Zero-sample procedural Audio Engine v2** — portable C99 real-time DSP core (`native/pockidsp`, LuaJIT FFI on native + `pockidsp.wasm` AudioWorklet on Web) synthesizing all 34 pitched patches and 40 hybrid drums live, with pure-Lua LÖVE v1 fallback.
+- **Zero-sample procedural Audio Engine v2** — portable C99 real-time DSP core (`native/pockidsp`, LuaJIT FFI on native + `pockidsp.wasm` AudioWorklet on Web) synthesizing all 34 pitched patches and 40 hybrid drums live. It is the default everywhere; the pure-Lua LÖVE v1 engine stays as a fallback and as a menu option (`AUDIO ENGINE`).
 
 ## Downloads & Try in Browser
 - **Native Releases** (Windows `.exe`, Linux / Steam Deck `.AppImage`, macOS `.app`, PortMaster `.zip`, and universal `.love`): grab a numbered release from [**GitHub Releases**](https://github.com/nowitstime/pockimusi/releases), or the newest `Pockimusi.love` from `main` in [**Latest build**](https://github.com/nowitstime/pockimusi/releases/tag/latest-build) (rebuilt on every merge).

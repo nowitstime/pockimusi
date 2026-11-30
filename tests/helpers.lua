@@ -194,8 +194,13 @@ function H.loadMain()
         end
     end
     H.installLove()
+    -- The app boots Audio Engine v2 by default; the suite drives the v1 engine
+    -- (headless, no audio device) unless a test saved its own display.txt
+    local seeded = not H.files["display.txt"]
+    if seeded then H.files["display.txt"] = "audio_v2=0\n" end
     require("main")
     love.load()
+    if seeded and H.files["display.txt"] == "audio_v2=0\n" then H.files["display.txt"] = nil end
     -- No background sound generation in tests (the fake clock never moves
     -- within a frame, so it would all run on the first one), unless asked
     if not H.keepPregen then require("src.synth"):stopPregen() end

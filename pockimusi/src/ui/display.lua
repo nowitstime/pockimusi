@@ -44,7 +44,7 @@ local Display = {
 
     style = "CRISP",
     fullscreen = false,
-    audioEngine = "LOVE",            -- "LOVE" (v1) | "NATIVE" (v2 test)
+    audioEngine = "NATIVE",          -- "NATIVE" (v2, the default since 2026-11-30) | "LOVE" (v1)
     audioShim   = defaultAudioShim(), -- "MINIAUDIO" (Linux/Win/Mac) | "QUEUEABLE" (Android)
 
     scale = 1.0, offsetX = 0, offsetY = 0,  -- where the 640x480 picture lands
@@ -70,8 +70,11 @@ function Display:load()
     local font = text:match("font=(%u+)")
     if font then Fonts:setByName(font) end
     self.look = text:match("look=([%u%- ]+)\n")
-    local eng = text:match("audio_engine=(%u+)")
-    if eng == "LOVE" or eng == "NATIVE" then self.audioEngine = eng end
+    -- audio_v2=1/0 since the v2 cutover. The older audio_engine= key was written
+    -- for everyone while v1 was the default, so it is ignored: every install
+    -- moves to v2, and V1 stays one menu switch away
+    local v2 = text:match("audio_v2=(%d)")
+    if v2 then self.audioEngine = (v2 == "0") and "LOVE" or "NATIVE" end
     local shim = text:match("audio_shim=(%u+)")
     if shim == "QUEUEABLE" or shim == "MINIAUDIO" then self.audioShim = shim end
     self.mockOpts = {}
@@ -92,9 +95,9 @@ function Display:save()
     local ch = self.chrome
     local look = ch and ch.look or self.look or "PLATE"
     local opt = ch and ch.mockOpt or {}
-    local text = string.format("style=%s\nfullscreen=%d\nfont=%s\nlook=%s\naudio_engine=%s\naudio_shim=%s\n",
+    local text = string.format("style=%s\nfullscreen=%d\nfont=%s\nlook=%s\naudio_v2=%d\naudio_shim=%s\n",
         self.style, self.fullscreen and 1 or 0, Fonts.set, look,
-        self.audioEngine or "LOVE", self.audioShim or "QUEUEABLE")
+        (self.audioEngine == "LOVE") and 0 or 1, self.audioShim or "QUEUEABLE")
     for _, key in ipairs(ch and ch.MOCK_OPT_ORDER or {}) do
         if opt[key] then text = text .. key:lower() .. "=" .. opt[key] .. "\n" end
     end
