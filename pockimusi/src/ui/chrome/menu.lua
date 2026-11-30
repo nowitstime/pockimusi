@@ -96,16 +96,18 @@ local function frame(self, title, right)
 end
 
 -- The bottom line: the latest message, or what the buttons do
-local function footer(self, hints)
+local function footer(self, hints, msg, timer)
     local C, col = Config.COLORS, accent()
     local cy = Y + H - 18
+    local showMsg = (msg ~= nil) and msg or Menu.message
+    local showTimer = (msg ~= nil) and (timer or 1.0) or Menu.messageTimer
     if plate(self) then
         cy = Y + H - 20
         self:setColor(C.SILVER, 0.18)
         love.graphics.line(X + 20, cy - 13, X + W - 20, cy - 13)
-        if Menu.message then
-            local a = clamp(Menu.messageTimer / 0.3, 0.0, 1.0)
-            self:menuText(Menu.message, X + 22, cy, self.fontSmall, C.TEXT, a)
+        if showMsg then
+            local a = clamp((showTimer or 1.0) / 0.3, 0.0, 1.0)
+            self:menuText(showMsg, X + 22, cy, self.fontSmall, C.TEXT, a)
         else
             self:menuText(hints, X + 22, cy, self.fontTiny, C.MUTED)
         end
@@ -113,12 +115,20 @@ local function footer(self, hints)
     end
     self:setColor(C.GRID)
     love.graphics.line(X + 12, cy - 16, X + W - 12, cy - 16)
-    if Menu.message then
-        local a = clamp(Menu.messageTimer / 0.3, 0.0, 1.0)
-        self:menuText(Menu.message, X + 18, cy, self.fontSmall, col, a)
+    if showMsg then
+        local a = clamp((showTimer or 1.0) / 0.3, 0.0, 1.0)
+        self:menuText(showMsg, X + 18, cy, self.fontSmall, col, a)
     else
         self:menuText(hints, X + 18, cy, self.fontTiny, C.MUTED)
     end
+end
+
+function Chrome:drawMenuFrame(title, right)
+    return frame(self, title, right)
+end
+
+function Chrome:drawMenuFooter(hints, msg, timer)
+    return footer(self, hints, msg, timer)
 end
 
 local function currentLabel()
@@ -132,7 +142,8 @@ local SECTIONS = { GOTO = "PATTERNS", COPY = "PATTERNS", CLEAR = "PATTERNS", SON
                    LANES = "TEST: TAPE DECK", ROWS = "TEST: TAPE DECK", INK = "TEST: TAPE DECK",
                    HEADER = "TEST: TAPE DECK", RIM = "TEST: TAPE DECK", PLAYHEAD = "TEST: TAPE DECK",
                    LIFE = "TEST: TAPE DECK", BEND = "TEST: TAPE DECK", FRAME = "TEST: TAPE DECK",
-                   AUDIO_BENCH = "TEST: AUDIO V2", AUDIO_ENGINE = "TEST: AUDIO V2", AUDIO_SHIM = "TEST: AUDIO V2" }
+                   AUDIO_BENCH = "TEST: AUDIO V2", SOUND_CHECK = "TEST: AUDIO V2",
+                   AUDIO_ENGINE = "TEST: AUDIO V2", AUDIO_SHIM = "TEST: AUDIO V2" }
 
 local function rootValue(self, item)
     if item.id == "SONG" then return Song:isOn() and "ON" or "OFF", Song:isOn() end
@@ -559,6 +570,8 @@ function Chrome:drawMenu()
         self:drawMenuRoot()
     elseif Menu.page == "BENCH" then
         self:drawMenuBench()
+    elseif Menu.page == "SOUND_CHECK" then
+        self:drawSoundCheck()
     else
         self:drawMenuSlots()
     end

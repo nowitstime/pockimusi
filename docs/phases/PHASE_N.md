@@ -10,7 +10,7 @@ Part of [ROADMAP.md](../ROADMAP.md). Implements [FUTURE_PLANS.md](../FUTURE_PLAN
 
 **Test benches:** the user's everyday benches are, in order, a **Windows desktop** (the main one) and an **Android laptop** (Snapdragon, `arm64`) running the plain `.love` in **LÖVE for Android**; the RG35XX Plus is the target handheld and the CPU floor. Every native step has to work on all three from the plain `.love` (the rolling "Latest build" only rebuilds `Pockimusi.love`), not just in the per-platform release zips.
 
-**Status:** N0 complete ✅ · N1 complete on RG35XX (~10% CPU, 0 xruns on `miniaudio` ALSA) & Android Snapdragon laptop (1–3% CPU, `JIT: OFF`, `QueueableSource`) ✅ · N2 implemented (sample-accurate clock bridge + `voice_sub.c` 6-sound vertical slice) — awaiting 📱 RG35XX speaker ear gate & Windows desktop check; N3–N7 not started.
+**Status:** N0 complete ✅ · N1 complete on all 3 benches — Windows desktop (`miniaudio` WASAPI, ≤ 2% CPU / 50× RT, 0 xruns, 0 drops), RG35XX Plus (`miniaudio` ALSA, ~10% CPU, 0 xruns), Android Snapdragon laptop (`QueueableSource`, 1–3% CPU, `JIT: OFF`) ✅ · N2 complete (zero-jitter hardware clock bridge + `voice_sub.c` 6-sound vertical slice) ✅ · N2b complete (`SOUND CHECK` loudness-matched A/B menu page + `v1_levels.lua` + `soundcheck.txt`) ✅ — ready for desktop headphone + 📱 RG35XX translation ear gate; N3–N7 next.
 
 **Gate after N2:** N1–N2 are the decision point. If the N2 slice doesn't sound and feel clearly better than v1 on the RG35XX speaker, stop there: keep whatever stands on its own (the sample-accurate timing work, the latency numbers) and rethink before starting N3–N7.
 
@@ -280,7 +280,8 @@ Retire the #1 risk (real-time audio stability, latency, and cross-compilation on
 - [ ] **📱 RG35XX Plus, Windows desktop & Android laptop benchmark / go-no-go gate:**
   - [x] **RG35XX Plus CPU & Shim A/B:** worst-case load dropped from ~34–35.8% to **~10% of 1 core** after block-oriented optimization; **`miniaudio` (ALSA) ran with 0 xruns** vs. ~10 xruns/press on `QueueableSource`.
   - [x] **Android Snapdragon laptop (`QueueableSource`):** verified from single `Pockimusi.love` — **1–3% CPU**, `ffi.load` from save dir + `love.thread` working cleanly.
-  - [ ] Confirm RG35XX Plus 10-minute playtest on `miniaudio` (tap-to-sound latency, headphone plug/unplug, PortMaster suspend/resume) and **Windows desktop** (`miniaudio` WASAPI) when back at desktop.
+  - [x] **Windows desktop (`miniaudio` WASAPI):** verified from single `Pockimusi.love` — **≤ 2% CPU (19 ms/1s, 50× realtime)**, `JIT: ON`, 0 xruns, 0 drops, 25 voices @ 256 frames.
+  - [ ] Confirm RG35XX Plus 10-minute playtest on `miniaudio` (tap-to-sound latency, headphone plug/unplug, PortMaster suspend/resume).
 
 ---
 
@@ -305,7 +306,20 @@ Solve timing precision *and* prove the musical leap on the RG35XX speaker before
 - [x] Implement [`native/src/voice_sub.c`](../../native/src/voice_sub.c) + [`native/src/pocki_internal.h`](../../native/src/pocki_internal.h) (PolyBLEP saw/square/sine + phase-locked `-1 oct` sub + 2/4-osc fixed-cent stereo unison + true stereo L/R resonant Cytomic ZDF SVF + independent Amp/Filter ADSR + velocity-to-cutoff + pitch envelope + wobble LFO + warm saturation) alongside track SVF, stereo ping-pong echo, shared hall reverb, and lookahead brickwall limiter.
 - [x] **`TEST: AUDIO V2` menu switch** (`AUDIO ENGINE`: `V1 LOVE` / `V2 NATIVE`, `AUDIO SHIM`: `MINIAUDIO` / `QUEUEABLE`, `AUDIO BENCH`) persisted in `display.txt` so the same session can be compared by ear on device.
 - [x] Wired all 6 representative showcase sounds end-to-end (plus siblings): `bass_saw` (saw + square sub + resonant filter snap), `bass_reese` (wide stereo detuned Reese over solid mono sine sub + wobble SVF), `lead_saw` (dual-saw with velocity-sensitive brass filter bloom for `Lead` & `Valves`), `pad_warm` (4-osc stereo ensemble with slow-bloom stereo SVF), `kick_909` (215→50 Hz fast sweep + 2nd harmonic punch + beater click), `snare_analog` (triangle body + stereo SVF snare wire), and `hat_closed` (6-osc metallic square bank + resonant HPF).
-- [ ] **📱 RG35XX Plus speaker check (Decision Gate):** jam on Drums + Bass + Pad + Wobble + Valves at 120 BPM and 174 BPM on the updated `Pockimusi.love`. Confirm that stereo width, resonant filters, master limiter, and sample-accurate timing clearly beat v1 before investing in N3.
+- [ ] **🎧 Desktop headphones + 📱 RG35XX Plus translation gate:** use `MENU -> SOUND CHECK` on desktop headphones as the primary sound-design reference for the N2 slice (`bass_saw`, `bass_reese`, `lead_saw`, `pad_warm`, `kick_909`, `snare_analog`, `hat_closed`), then confirm mono/small-speaker translation and headphone playback on the RG35XX Plus before scaling to N3.
+
+---
+
+### N2b · Sound Check Page (Loudness-Matched V1 vs V2 A/B & Sign-Off)
+
+Menu-only audition and ear sign-off tool ([`pockimusi/src/soundcheck.lua`](../../pockimusi/src/soundcheck.lua), [`pockimusi/src/ui/chrome/soundcheck.lua`](../../pockimusi/src/ui/chrome/soundcheck.lua)) so every sound in N3 (and FX/Export in N4–N5) can be compared V1 vs V2 instantaneously without restarting or relying on memory. Isolated to its own module + one menu entry so it can be hidden or removed at N7; never touches session, autosave, or track state.
+
+- [x] Add `v2 = "placeholder" | "slice" | "done"` status field to every patch (34) and drum (40) in [`pockimusi/src/synth/catalog.lua`](../../pockimusi/src/synth/catalog.lua) and every break (7) in [`pockimusi/src/breaks.lua`](../../pockimusi/src/breaks.lua).
+- [x] Offline V2 renderer ([`BackendNative.createOfflineEngine`](../../pockimusi/src/synth/backend_native.lua)) + bounded 10-slot LRU `SoundData` cache playing through static `love.audio.Source`, paired with a live V1 (`backend_love`) step sequencer sharing the exact same deterministic phrase definitions (`NOTE`, `CHORD`, `LINE`, `BEND`, `VEL`, `TONE` for pitched; `HIT`, `GROOVE`, `FAST` for drums; `120`, `174` for breaks).
+- [x] Loudness matching (`MATCH ON/OFF`, ±18 dB cap, attenuating the louder side so OpenAL gain never exceeds 1.0): committed reference table [`pockimusi/src/synth/v1_levels.lua`](../../pockimusi/src/synth/v1_levels.lua) generated by [`tools/measure_v1_levels.lua`](../../tools/measure_v1_levels.lua) (304 sound-phrase RMS entries).
+- [x] Full menu page in the PLATE look (`SOUND CHECK` next to `AUDIO BENCH`), including group progress counters, `BLIND` mode (`START`, randomized `1`/`2` sides revealed after verdict), verdicts (`L1`: `—` / `OK` / `OFF` / `GREAT`), loudness `MATCH` toggle (`R1`), multi-select character tags (`L2` cursor / `R2` toggle across 11 tags), persistent `soundcheck.txt` with auto-invalidation (`prev=`) when a sound's `v2` status changes, and one-tap clipboard report (`SELECT`).
+- [x] Extension hooks (`SoundCheck:registerExtraGroup`) reserved for N4 `FX` group and N5 `EXPORT` check.
+- [x] Covered by [`tests/test_soundcheck.lua`](../../tests/test_soundcheck.lua) with `POCKIDSP_REQUIRED=1` enforced in CI.
 
 ---
 
@@ -329,7 +343,7 @@ Scale the validated core to 100% sound-pool coverage with A/B verification again
   - Renders every patch, drum, and break through `libpockidsp` via Python `ctypes` / LuaJIT FFI.
   - Prints automated RMS loudness & peak comparison table (v1 vs. v2) so mix balance stays consistent on existing saves.
 - [ ] **Bonus readiness:** add the initial **Brass** patch wave (`brass_trumpet`, `brass_horns`, `brass_muted`, `brass_stab` from [MUSICAL_PARTS.md](../MUSICAL_PARTS.md) §7.3) cleanly as 4 `voice_sub` presets for `Valves`!
-- [ ] **📱 Ear sign-off per patch group before v2 becomes the default.** The RMS table only matches loudness, not character. For each group (Bass, Lead, Pad, Pluck, Odd, Drums, Breaks), A/B v1 vs v2 with the engine switch and either sign it off or note what's off. Aim in N3: the same character, cleaner. Deliberate redesigns of a sound belong to the instrument passes that follow, which the user wants to do on the finished engine. Until every group is signed off, `"auto"` keeps choosing v1 even when the native library is present (the test switch can still pick v2).
+- [ ] **🎧 + 📱 Ear sign-off per patch group via `SOUND CHECK` before v2 becomes the default.** The RMS table only matches loudness, not character. Work through each group (`BASS`, `LEAD`, `PAD`, `PLUCK`, `ODD`, `DRUMS`, `BREAKS`) on desktop headphones in `MENU -> SOUND CHECK` (with `MATCH ON` and optional `BLIND` mode), tag anything that's off, copy the `soundcheck.txt` report (`SELECT`) back to iterate, and follow with a quick RG35XX Plus speaker/headphone translation pass. As each preset lands in N3, flip its `v2` field in `catalog.lua` to `"done"` (which automatically clears old verdicts while keeping `prev=`). Aim in N3: the same character, cleaner. Until every group is signed off, `"auto"` keeps choosing v1 even when the native library is present.
 - [ ] Tests: C suite renders all 34 patches and 40 drums asserting non-silent, finite (no NaN/Inf), peak ≤ 0.98, clean release to silence; Lua contract suite passes on `backend_native`.
 
 ---
