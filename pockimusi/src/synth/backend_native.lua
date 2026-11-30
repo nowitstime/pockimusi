@@ -838,9 +838,13 @@ function BackendNative:update(facade, dt)
         local mm = facade.meters.master
         local ml = math_max(tonumber(t.master_rms_l), tonumber(t.master_rms_r))
         local mp = math_max(tonumber(t.master_peak_l), tonumber(t.master_peak_r))
+        local gr = tonumber(t.limiter_gr) or 0.0
         mm.level = clamp(ml * 1.4, 0.0, 1.0)
-        mm.peak  = clamp(mp, 0.0, 1.0)
+        -- Tie master hot indicator to actual limiter gain reduction / brickwall ceiling
+        local hotPeak = (gr > 0.025) and math_max(mp, (facade.METER_HOT or 0.9) + 0.05) or mp
+        mm.peak  = clamp(hotPeak, 0.0, 1.0)
         mm.hold  = math_max(mm.peak, math_max(0.0, (mm.hold or 0) - holdDecay))
+        mm.limiterGr = gr
     end
 end
 

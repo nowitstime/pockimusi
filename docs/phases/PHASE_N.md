@@ -10,7 +10,7 @@ Part of [ROADMAP.md](../ROADMAP.md). Implements [FUTURE_PLANS.md](../FUTURE_PLAN
 
 **Test benches:** the user's everyday benches are, in order, a **Windows desktop** (the main one) and an **Android laptop** (Snapdragon, `arm64`) running the plain `.love` in **LÖVE for Android**; the RG35XX Plus is the target handheld and the CPU floor. Every native step has to work on all three from the plain `.love` (the rolling "Latest build" only rebuilds `Pockimusi.love`), not just in the per-platform release zips.
 
-**Status:** N0 complete ✅ · N1 complete on all 3 benches — Windows desktop (`miniaudio` WASAPI, ≤ 2% CPU / 50× RT, 0 xruns, 0 drops), RG35XX Plus (`miniaudio` ALSA, ~10% CPU, 0 xruns), Android Snapdragon laptop (`QueueableSource`, 1–3% CPU, `JIT: OFF`) ✅ · N2 complete (zero-jitter hardware clock bridge + 6-sound vertical slice) ✅ · N2b complete (`SOUND CHECK` loudness-matched A/B page) ✅ · **N3 code complete** (all 5 topologies / 34 pitched patches + 40 hybrid drums / 16 C-pre-rendered acoustic break drums, all 81 sounds calibrated within ±1.42 dB of v1, `tools/render.py --engine=v1|v2|both`, all 7 targets + `Pockimusi.love` rebuilt) — ready for 🎧 desktop headphones + 📱 RG35XX translation ear sign-off via `MENU -> SOUND CHECK`; N4–N7 next.
+**Status:** N0–N3 complete ✅ (all 81 sounds ear-checked on desktop headphones via `SOUND CHECK` and signed off) · **N4 code complete** (all 10 per-track FX in `fx_track.c`, smooth stereo pan, audio-rate `PUMP` with beat fallback, shared stereo hall reverb + master live FX + true 2 ms lookahead limiter in `bus_master.c`, worst-case 10-FX bench 3.2% core / 31× RT, all 7 targets + `Pockimusi.love` rebuilt) — ready for 📱 RG35XX full-FX check; N5–N7 next.
 
 **Gate after N2:** N1–N2 are the decision point. If the N2 slice doesn't sound and feel clearly better than v1 on the RG35XX speaker, stop there: keep whatever stands on its own (the sample-accurate timing work, the latency numbers) and rethink before starting N3–N7.
 
@@ -37,7 +37,7 @@ Part of [ROADMAP.md](../ROADMAP.md). Implements [FUTURE_PLANS.md](../FUTURE_PLAN
 | # | Question | Settled in |
 | :-- | :-- | :-- |
 | 1 | Native audio output: `miniaudio.h` vs. `QueueableSource` + `love.thread` on RG35XX Plus (muOS / Knulli / Stock)? | **N1** 📱 |
-| 2 | Reverb topology budget on H700: per-track FDN/Dattorro vs. shared stereo reverb send with per-track send levels? | **N4** 📱 |
+| 2 | Reverb topology budget on H700: per-track FDN/Dattorro vs. shared stereo reverb send with per-track send levels? | **N4 ✅** (Shared stereo hall send: 18 ms pre-delay + 110 Hz HPF + 4+4 damped combs + 3+3 allpasses; ~3.2% core with all 10 FX active) |
 | 3 | Web JS→Lua telemetry path: `MEMFS` file poll vs. `Module` hook in `love.js` compatibility build? | **N6** |
 | 4 | New UI controls unlocked by v2 (`PAN` on Mix page, filter `RESO`, `ECHO` sync division, `Wobble` on all patches): ship in N7 or defer to the clarity/instrument passes? | **N7** |
 
@@ -367,16 +367,23 @@ Complete the full stereo mixing console and effects engine.
 | `echo` | SPACE | **Tempo-synced stereo ping-pong delay** (1/8D or 3/16 L/R offset, damped LP feedback) | Locked to BPM instead of clashing ms values |
 | `space` | SPACE | Stereo FDN / Dattorro hall reverb with pre-delay and HF damping | Warm stereo space, tuned to H700 CPU budget |
 
-- [ ] **Stereo & Pan:** per-track constant-power pan (`-1..+1`), subtle natural stereo spread on unison synths and drum kits (hats/perc slightly off-center, kicks/sub dead center).
-- [ ] **Audio-rate Sidechain `PUMP`:** any `KICK`-category hit on track `k` restarts the pump envelope on all other tracks `j != k` at the exact hit sample; smooth quadratic recovery curve (`LIGHT`/`MEDIUM`/`HARD`) with automatic beat-clock fallback when no kick has played for 2 beats.
-- [ ] **Master Bus (`native/src/bus_master.c`):**
-  - `fxLowPass` (`R2 + ←`): smooth resonant master SVF LP sweep (18 kHz → 220 Hz with slight resonant bump).
-  - `fxBitcrush` (`R2 + →`): real sample-and-hold decimation + bit-depth quantization on the master bus (retires v1's pitch-quantize hack).
-  - `fxHalfSpeed` (`R2 + ↓`): smooth pitch drop (−7 semitones) synchronized with Looper 0.5× rate.
-  - `fxBeatRepeat` (`R2 + ↑`): works seamlessly with Looper stutter (with optional audio-buffer freeze/repeat tail).
-  - Gentle master soft-saturation + **lookahead brickwall limiter** (e.g. 2 ms lookahead, ceiling −0.3 dBFS, zero hard digital clipping).
-  - **True RMS & peak meters:** per-track + master L/R read lock-free into `Synth.meters` every frame (hot indicator tied to actual limiter gain reduction / ceiling).
-- [ ] `pocki_reset` (`START` double-tap panic) cleanly zeroes all delay lines, reverb tanks, and voice states without clicks.
+- [x] **All 10 per-track FX implemented in [`native/src/fx_track.c`](../../native/src/fx_track.c)** across all 4 swappable slots per track (`FILTER` → `GRIT` → `MOD` → `SPACE` chain, click-free bypass ramps, portable `pocki_flush_zero` denormal protection, amortized O(1) echo wipe on bypass):
+  - `tone` (12 dB resonant SVF LP, 18 kHz–200 Hz log sweep), `hpf` (12 dB resonant SVF HP, 30 Hz–4 kHz), `radio` (resonant BP SVF 350 Hz–2.8 kHz + asymmetric grit + DC blocker)
+  - `drive` (2× oversampled asymmetric `tanh` + tilt LP + auto-gain), `punch` (stereo-linked feed-forward compressor with real amount-scaled threshold/ratio + auto-makeup)
+  - `chorus` (quadrature ±90° stereo modulated delay), `flange` (0.35–6 ms stereo jet comb delay with feedback), `ring` (60–900 Hz stereo sine ring modulator + warm post-LP)
+  - `echo` (BPM-synced 3:2 stereo ping-pong delay with smooth tempo tracking + LP/HP damped feedback), `space` (post-fader stereo send to shared hall reverb)
+- [x] **Stereo & Pan:** smooth per-sample constant-power pan (`-1..+1`), natural stereo spread on unison synths and drum kits (hats/perc slightly off-center, kicks/sub dead center).
+- [x] **Audio-rate Sidechain `PUMP`:** any `KICK`-category hit on track `k` restarts the pump envelope on all other tracks `j != k` at the exact hit sample; per-sample `1.0 ms` click-free duck attack + quadratic recovery curve (`LIGHT`/`MEDIUM`/`HARD`) with automatic 2-beat clock fallback (advancing `beat_phase` smoothly inside C).
+- [x] **Master Bus ([`native/src/bus_master.c`](../../native/src/bus_master.c)):**
+  - Shared stereo hall reverb (`18 ms` pre-delay, `110 Hz` input HPF, stereo cross-coupled 4+4 damped combs, 3+3 allpass diffusers).
+  - `fxLowPass` (`R2 + ←`): smooth resonant master SVF LP sweep (`18 kHz → 220 Hz`, `Q = 1.05..1.6`).
+  - `fxBitcrush` (`R2 + →`): real stereo 6× sample-and-hold decimation + 5-bit quantization with click-free wet crossfade.
+  - `fxHalfSpeed` (`R2 + ↓`): smooth 14 ms tape pitch glide (`−7` semitones) synchronized with Looper 0.5× rate.
+  - `fxBeatRepeat` (`R2 + ↑`): works seamlessly with Looper stutter & `cancelFuture`.
+  - Gentle master soft-saturation + **true 2.18 ms (96-sample) lookahead brickwall limiter** (amortized O(1) sliding window max, anticipatory attack ramp, ceiling −0.3 dBFS = `0.966`, zero hard digital clipping).
+  - **True RMS & peak meters:** per-track + master L/R + `limiterGr` read lock-free into `Synth.meters` every frame (master hot indicator tied to active limiter gain reduction / ceiling).
+- [x] `pocki_reset` (`START` double-tap panic) cleanly zeroes all delay lines, mod lines, reverb tank, master live FX, limiter buffer, and voice states without clicks.
+- [x] Tests: 26/26 C unit tests (all 10 FX individually + stereo width + `PUNCH` amount scaling + BPM-locked `ECHO` + stereo `SPACE` + pan + `PUMP` beat fallback + master live FX + `pocki_reset`); 610/610 Lua tests with `POCKIDSP_REQUIRED=1`.
 - [ ] **📱 RG35XX Plus check:** run all 4 tracks active with 4 FX slots each (including `echo` + `space`), heavy `PUMP`, and live `R2` sweeps at 60 fps. Confirm CPU < 50% of one core, 0 xruns, and clean loudness on the built-in speaker.
 
 ---

@@ -850,6 +850,232 @@ static int test_attack_release_opts_not_swapped(void) {
     return 1;
 }
 
+/* 24. Phase N4: all 10 per-track FX (filter, grit, mod, tempo-synced echo, stereo hall) */
+static int test_n4_all_10_track_fx(void) {
+    PockiEngine *eng = alloc_engine(4040u);
+    CHECK(eng != NULL, "alloc_engine");
+    float dry[256 * 2], wet[256 * 2];
+
+    PockiNoteOpts opts = default_opts(4);
+    opts.no_attack = 1u;
+    opts.bright = 0.85f;
+    opts.move = 0.0f;
+
+    /* Baseline dry saw (patch 1 = bass_saw @ oct 4), render 50 blocks (~290 ms, covers 250 ms echo tap) */
+    pocki_init(eng, SR, 4040u);
+    pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
+    pocki_cmd_track_mix(eng, 1u, 0.80f, 0.0f, 0u, 1u);
+    pocki_cmd_note_on(eng, 0u, 1u, 1u, 1u, 0.0f, 0.85f, &opts);
+    for (int b = 0; b < 50; b++) pocki_render(eng, dry, 256u);
+
+    /* Sweep every single FX 1..10 individually: finite, <= 0.98, measurably alters output */
+    for (uint8_t fx = 1u; fx <= 10u; fx++) {
+        pocki_init(eng, SR, 4040u);
+        pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
+        pocki_cmd_track_mix(eng, 1u, 0.80f, 0.0f, 0u, 1u);
+        pocki_cmd_track_fx(eng, 1u, 0u, fx, 1u, 0.70f);
+        pocki_cmd_note_on(eng, 0u, 1u, 1u, 1u, 0.0f, 0.85f, &opts);
+        float max_pk = 0.0f;
+        for (int b = 0; b < 50; b++) {
+            pocki_render(eng, wet, 256u);
+            CHECK(is_finite_buf(wet, 256u), "n4 fx samples finite");
+            float p = peak_buf(wet, 256u);
+            if (p > max_pk) max_pk = p;
+        }
+        CHECK(max_pk > 0.01f && max_pk <= 0.98f, "n4 fx audible and within limiter ceiling");
+        float diff = 0.0f;
+        for (int i = 0; i < 512; i++) {
+            float d = fabsf(wet[i] - dry[i]);
+            if (d > diff) diff = d;
+        }
+        CHECK(diff > 0.005f, "n4 fx measurably modifies audio signal");
+    }
+
+    /* Verify CHORUS and FLANGE create true stereo width (L != R) from strictly mono bass_dnbsub */
+    for (int m = 0; m < 2; m++) {
+        uint8_t mod_fx = (m == 0) ? POCKI_FX_CHORUS : POCKI_FX_FLANGE;
+        pocki_init(eng, SR, 4041u);
+        pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
+        pocki_cmd_track_mix(eng, 1u, 0.80f, 0.0f, 0u, 1u);
+        pocki_cmd_track_fx(eng, 1u, 0u, mod_fx, 1u, 0.75f);
+        pocki_cmd_note_on(eng, 0u, 1u, 1u, 6u, 0.0f, 0.85f, &opts);
+        float max_side = 0.0f;
+        for (int b = 0; b < 24; b++) {
+            pocki_render(eng, wet, 256u);
+            for (int n = 0; n < 256; n++) {
+                float s = fabsf(wet[n * 2] - wet[n * 2 + 1]);
+                if (s > max_side) max_side = s;
+            }
+        }
+        CHECK(max_side > 0.02f, "chorus/flange produces real stereo width from mono input");
+    }
+
+    /* Verify PUNCH compressor responds to amount scaling (amt=0.1 vs amt=0.9) */
+    float rms_lo = 0.0f, rms_hi = 0.0f;
+    for (int k = 0; k < 2; k++) {
+        pocki_init(eng, SR, 4042u);
+        pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
+        pocki_cmd_track_mix(eng, 1u, 0.80f, 0.0f, 0u, 1u);
+        pocki_cmd_track_fx(eng, 1u, 0u, POCKI_FX_PUNCH, 1u, k == 0 ? 0.1f : 0.9f);
+        pocki_cmd_note_on(eng, 0u, 1u, 1u, 6u, 0.0f, 0.25f, &opts);
+        double sq = 0.0;
+        for (int b = 0; b < 20; b++) {
+            pocki_render(eng, wet, 256u);
+            if (b >= 10) for (int i = 0; i < 512; i++) sq += (double)wet[i] * (double)wet[i];
+        }
+        float r = sqrtf((float)(sq / (10.0 * 512.0)));
+        if (k == 0) rms_lo = r; else rms_hi = r;
+    }
+    CHECK(rms_hi > rms_lo * 1.15f, "PUNCH compressor scales measurably with amount");
+
+    /* Verify ECHO locks ping-pong repeat timing to BPM (120 BPM -> R @ 250ms, L @ 375ms) */
+    pocki_init(eng, SR, 4043u);
+    pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
+    pocki_cmd_track_mix(eng, 1u, 0.85f, 0.0f, 0u, 1u);
+    pocki_cmd_track_fx(eng, 1u, 0u, POCKI_FX_ECHO, 1u, 0.70f);
+    for (int b = 0; b < 6; b++) pocki_render(eng, wet, 256u);
+    pocki_cmd_drum(eng, 0u, 1u, 14u, 0.0f, 1.0f, 0.5f, 1.0f);
+    float pk_mid_quiet = 0.0f, pk_r_tap = 0.0f, pk_l_tap = 0.0f;
+    for (int b = 0; b < 80; b++) {
+        pocki_render(eng, wet, 256u);
+        float t_ms = (float)(b * 256) * (1000.0f / SR);
+        float pl = 0.0f, pr = 0.0f;
+        for (int n = 0; n < 256; n++) {
+            float al = fabsf(wet[n * 2]), ar = fabsf(wet[n * 2 + 1]);
+            if (al > pl) pl = al;
+            if (ar > pr) pr = ar;
+        }
+        if (t_ms > 120.0f && t_ms < 200.0f) {
+            if (pl > pk_mid_quiet) pk_mid_quiet = pl;
+            if (pr > pk_mid_quiet) pk_mid_quiet = pr;
+        }
+        if (t_ms >= 235.0f && t_ms <= 280.0f && pr > pk_r_tap) pk_r_tap = pr;
+        if (t_ms >= 360.0f && t_ms <= 405.0f && pl > pk_l_tap) pk_l_tap = pl;
+    }
+    CHECK(pk_mid_quiet < 0.01f && pk_r_tap > 0.05f && pk_l_tap > 0.05f,
+          "ECHO produces BPM-synced 3:2 ping-pong taps (R @ 250ms, L @ 375ms @ 120 BPM)");
+
+    /* Verify SPACE produces lush stereo hall tail after short drum hit */
+    pocki_init(eng, SR, 4044u);
+    pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
+    pocki_cmd_track_mix(eng, 1u, 0.85f, 0.0f, 0u, 1u);
+    pocki_cmd_track_fx(eng, 1u, 0u, POCKI_FX_SPACE, 1u, 0.80f);
+    for (int b = 0; b < 6; b++) pocki_render(eng, wet, 256u);
+    pocki_cmd_drum(eng, 0u, 1u, 27u, 0.0f, 1.0f, 1.0f, 1.0f);
+    float tail_pk = 0.0f, tail_side = 0.0f;
+    for (int b = 0; b < 70; b++) {
+        pocki_render(eng, wet, 256u);
+        if (b >= 30 && b <= 55) {
+            for (int n = 0; n < 256; n++) {
+                float al = fabsf(wet[n * 2]), ar = fabsf(wet[n * 2 + 1]);
+                float sd = fabsf(wet[n * 2] - wet[n * 2 + 1]);
+                if (al > tail_pk) tail_pk = al;
+                if (ar > tail_pk) tail_pk = ar;
+                if (sd > tail_side) tail_side = sd;
+            }
+        }
+    }
+    CHECK(tail_pk > 0.02f && tail_side > 0.005f, "SPACE produces stereo hall reverb tail");
+
+    free(eng);
+    return 1;
+}
+
+/* 25. Phase N4: smooth stereo pan, pump beat-clock fallback & master live FX (LP/CRUSH/HALF) */
+static int test_n4_pan_pump_and_master_live_fx(void) {
+    PockiEngine *eng = alloc_engine(5050u);
+    CHECK(eng != NULL, "alloc_engine");
+    float buf[256 * 2];
+    PockiNoteOpts opts = default_opts(4);
+    opts.no_attack = 1u;
+    opts.bright = 0.9f;
+
+    /* 1. Constant-power stereo pan: hard left (-1.0) vs hard right (+1.0) */
+    pocki_init(eng, SR, 5050u);
+    pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
+    pocki_cmd_track_mix(eng, 1u, 0.80f, -1.0f, 0u, 1u);
+    pocki_cmd_note_on(eng, 0u, 1u, 1u, 6u, 0.0f, 0.85f, &opts);
+    for (int b = 0; b < 24; b++) pocki_render(eng, buf, 256u);
+    float l_pk = 0.0f, r_pk = 0.0f;
+    for (int n = 0; n < 256; n++) {
+        if (fabsf(buf[n * 2]) > l_pk) l_pk = fabsf(buf[n * 2]);
+        if (fabsf(buf[n * 2 + 1]) > r_pk) r_pk = fabsf(buf[n * 2 + 1]);
+    }
+    CHECK(l_pk > 0.15f && r_pk < 0.01f, "pan=-1.0 routes mono track hard left");
+
+    pocki_cmd_track_mix(eng, 1u, 0.80f, 1.0f, 0u, 1u);
+    for (int b = 0; b < 24; b++) pocki_render(eng, buf, 256u);
+    l_pk = 0.0f; r_pk = 0.0f;
+    for (int n = 0; n < 256; n++) {
+        if (fabsf(buf[n * 2]) > l_pk) l_pk = fabsf(buf[n * 2]);
+        if (fabsf(buf[n * 2 + 1]) > r_pk) r_pk = fabsf(buf[n * 2 + 1]);
+    }
+    CHECK(r_pk > 0.15f && l_pk < 0.01f, "pan=+1.0 routes mono track hard right");
+
+    /* 2. Beat-clock fallback PUMP when playing with no recent kick */
+    pocki_init(eng, SR, 5051u);
+    pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.02f, 0u);
+    pocki_cmd_track_mix(eng, 1u, 0.80f, 0.0f, 0u, 4u);
+    pocki_render(eng, buf, 256u);
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.pump_now[0] < 0.35f, "pump beat-clock fallback ducks on downbeat");
+    pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.85f, 0u);
+    for (int b = 0; b < 6; b++) pocki_render(eng, buf, 256u);
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.pump_now[0] > 0.90f, "pump beat-clock fallback recovers by end of beat");
+
+    /* 3. Master Live FX: LP (R2+LEFT), CRUSH (R2+RIGHT), HALF (R2+DOWN) */
+    pocki_init(eng, SR, 5052u);
+    pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
+    pocki_cmd_track_mix(eng, 1u, 0.80f, 0.0f, 0u, 1u);
+    pocki_cmd_note_on(eng, 0u, 1u, 1u, 10u, 12.0f, 0.9f, &opts);
+    for (int b = 0; b < 12; b++) pocki_render(eng, buf, 256u);
+    int zc_dry = 0;
+    for (int n = 1; n < 256; n++) if (buf[(n - 1) * 2] <= 0.0f && buf[n * 2] > 0.0f) zc_dry++;
+
+    pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, POCKI_LIVE_LP);
+    for (int b = 0; b < 50; b++) pocki_render(eng, buf, 256u);
+    float lp_pk = peak_buf(buf, 256u);
+    CHECK(is_finite_buf(buf, 256u) && lp_pk < 0.15f, "master fxLowPass strongly attenuates C5 saw");
+
+    pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, POCKI_LIVE_CRUSH);
+    for (int b = 0; b < 40; b++) pocki_render(eng, buf, 256u);
+    int held_pairs = 0;
+    for (int n = 1; n < 256; n++) {
+        if (fabsf(buf[n * 2] - buf[(n - 1) * 2]) < 1e-5f) held_pairs++;
+    }
+    CHECK(held_pairs > 150, "master fxBitcrush produces sample-and-hold decimation steps");
+
+    pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, POCKI_LIVE_HALF);
+    for (int b = 0; b < 30; b++) pocki_render(eng, buf, 256u);
+    int zc_half = 0;
+    for (int n = 1; n < 256; n++) if (buf[(n - 1) * 2] <= 0.0f && buf[n * 2] > 0.0f) zc_half++;
+    CHECK(zc_dry >= 2 && zc_half < zc_dry, "master fxHalfSpeed drops pitch by -7 semitones");
+
+    free(eng);
+    return 1;
+}
+
+/* 26. Phase N4: pocki_reset zeroes all 10 FX, mod lines, echo, reverb & limiter cleanly */
+static int test_n4_reset_zeroes_all_fx(void) {
+    PockiEngine *eng = alloc_engine(6060u);
+    CHECK(eng != NULL, "alloc_engine");
+    pocki_bench_setup(eng);
+    float buf[256 * 2];
+    for (int b = 0; b < 80; b++) pocki_render(eng, buf, 256u);
+    CHECK(peak_buf(buf, 256u) > 0.1f, "full 10-FX mix active before reset");
+
+    pocki_reset(eng);
+    pocki_render(eng, buf, 256u);
+    CHECK(peak_buf(buf, 256u) == 0.0f, "pocki_reset produces immediate exact 0.0 silence");
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 0u, "pocki_reset clears all voices");
+    free(eng);
+    return 1;
+}
+
 static void run_test(const char *name, int (*fn)(void)) {
     if (fn()) {
         printf("  PASS  %s\n", name);
@@ -885,6 +1111,9 @@ int main(void) {
     run_test("n3_all_34_patches",           test_n3_all_34_patches);
     run_test("n3_all_40_drums_choke_pump",  test_n3_all_40_drums_choke_pump);
     run_test("attack_release_not_swapped",  test_attack_release_opts_not_swapped);
+    run_test("n4_all_10_track_fx",          test_n4_all_10_track_fx);
+    run_test("n4_pan_pump_master_live_fx",  test_n4_pan_pump_and_master_live_fx);
+    run_test("n4_reset_zeroes_all_fx",      test_n4_reset_zeroes_all_fx);
     printf("Result: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

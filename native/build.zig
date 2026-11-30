@@ -40,6 +40,8 @@ fn addCoreSources(b: *std.Build, mod: *std.Build.Module, include_host_miniaudio:
         "src/voice_wave.c",
         "src/voice_drum.c",
         "src/drum_pcm_gen.c",
+        "src/fx_track.c",
+        "src/bus_master.c",
     };
     for (core_sources) |src| {
         mod.addCSourceFile(.{

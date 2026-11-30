@@ -2,7 +2,8 @@
  * native/src/pocki_internal.h — Internal DSP Core Structures & Voice Modules
  *
  * Shared across engine.c, presets.c, voice_sub.c, voice_fm.c, voice_formant.c,
- * voice_ks.c, voice_wave.c, voice_drum.c, and drum_pcm_gen.c (Phase N3).
+ * voice_ks.c, voice_wave.c, voice_drum.c, drum_pcm_gen.c, fx_track.c, and
+ * bus_master.c (Phase N4).
  * Zero external headers beyond freestanding stdint/stddef/stdatomic.
  */
 
@@ -32,6 +33,12 @@
 #ifndef POCKI_ECHO_MAX_SAMPLES
   #define POCKI_ECHO_MAX_SAMPLES 44100 /* ~1.0s stereo delay per track */
 #endif
+#ifndef POCKI_CHORUS_MAX_SAMPLES
+  #define POCKI_CHORUS_MAX_SAMPLES 2048 /* power of 2: ~46.4 ms @ 44.1 kHz */
+#endif
+#ifndef POCKI_FLANGE_MAX_SAMPLES
+  #define POCKI_FLANGE_MAX_SAMPLES 512  /* power of 2: ~11.6 ms @ 44.1 kHz */
+#endif
 #ifndef POCKI_LIMITER_LOOKAHEAD
   #define POCKI_LIMITER_LOOKAHEAD 96 /* ~2.18 ms @ 44.1 kHz */
 #endif
@@ -53,13 +60,15 @@
 #define POCKI_PCM_MAGIC 0x50434D31u /* "PCM1" */
 #define POCKI_NUM_DRUMS 40
 
-/* Freeverb-style stereo reverb comb/allpass delay lengths @ 44.1 kHz */
+/* Stereo Hall Reverb delay lengths @ 44.1 kHz (pre-delay + 4 combs + 3 diffusers) */
+#define REV_PREDELAY 794
 #define REV_C0 1116
 #define REV_C1 1188
 #define REV_C2 1277
 #define REV_C3 1356
 #define REV_A0 556
 #define REV_A1 441
+#define REV_A2 225
 #define REV_SPREAD 23
 
 /* --------------------------------------------------------------------------
@@ -338,31 +347,48 @@ typedef struct {
     float   vol_target;
     float   vol_now;
     float   pan_target;
+    float   pan_l_target;
+    float   pan_r_target;
     float   pan_l;
     float   pan_r;
     uint8_t muted;
     float   mute_gain;
     uint8_t pump_level;
     float   kick_age;
+    float   pump_cur;      /* audio-rate smoothed sidechain pump gain (click-free) */
 
     /* 4 swappable FX slots */
     uint8_t fx_id[4];
     uint8_t fx_on[4];
     float   fx_amt[4];
 
-    /* Active filter SVFs (L/R) */
+    /* Active filter SVFs (L/R) — TONE / HPF / RADIO */
     PockiSVF svf_l;
     PockiSVF svf_r;
-    uint8_t  filter_mode; /* 0=off, 1=tone(LP), 2=hpf, 3=radio(BP) */
+    uint8_t  filter_mode;      /* 0=off, 1=tone(LP), 2=hpf, 3=radio(BP) */
+    uint8_t  last_filter_mode; /* keeps running during 6 ms click-free bypass ramp */
     float    filter_amt;
+    float    filter_wet;       /* click-free bypass ramp */
+    float    radio_dc_xl, radio_dc_yl;
+    float    radio_dc_xr, radio_dc_yr;
 
-    /* Per-track FX flags & amounts (echo delay buffers live in PockiTrackEcho) */
-    float    echo_amt;
-    uint8_t  echo_on;
-    float    space_amt;
-    uint8_t  space_on;
-    float    drive_amt;
-    uint8_t  drive_on;
+    /* Per-track FX flags & amounts across all 10 FX */
+    uint8_t  drive_on;  float drive_amt;  float drive_wet;
+    uint8_t  punch_on;  float punch_amt;  float punch_wet;
+    uint8_t  chorus_on; float chorus_amt; float chorus_wet;
+    uint8_t  flange_on; float flange_amt; float flange_wet;
+    uint8_t  ring_on;   float ring_amt;   float ring_wet;
+    uint8_t  echo_on;   float echo_amt;   float echo_wet;
+    uint8_t  space_on;  float space_amt;  float space_wet;
+
+    /* Per-track FX DSP state (zero-alloc, portable FTZ) */
+    float    drive_prev_l, drive_prev_r; /* 2x oversampling previous sample */
+    float    drive_lp_l,   drive_lp_r;   /* tilt tone warmth post-saturation */
+    float    comp_env;                   /* stereo-linked feed-forward compressor detector */
+    float    chorus_phase;               /* quadrature LFO phase (0..1) */
+    float    flange_phase;               /* sweeping comb LFO phase (0..1) */
+    float    ring_phase;                 /* sine carrier phase (0..1) */
+    float    ring_lp_l, ring_lp_r;       /* post-ringmod warmth LP */
 
     /* Per-track meter accumulators (decayed per block) */
     float    rms_env;
@@ -370,28 +396,49 @@ typedef struct {
 } PockiTrackBus;
 
 typedef struct {
+    uint32_t chorus_pos;
+    uint32_t chorus_clean_rem;
+    float    chorus_l[POCKI_CHORUS_MAX_SAMPLES];
+    float    chorus_r[POCKI_CHORUS_MAX_SAMPLES];
+    uint32_t flange_pos;
+    uint32_t flange_clean_rem;
+    float    flange_l[POCKI_FLANGE_MAX_SAMPLES];
+    float    flange_r[POCKI_FLANGE_MAX_SAMPLES];
+} PockiTrackMod;
+
+typedef struct {
     uint32_t pos;
+    uint32_t clean_rem; /* amortized wipe counter after echo bypass */
     float    l[POCKI_ECHO_MAX_SAMPLES];
     float    r[POCKI_ECHO_MAX_SAMPLES];
     float    lp_l;
     float    lp_r;
+    float    hp_xl, hp_yl;
+    float    hp_xr, hp_yr;
+    float    delay_l_cur;
+    float    delay_r_cur;
 } PockiTrackEcho;
 
 typedef struct {
+    float pre_l[REV_PREDELAY], pre_r[REV_PREDELAY];
     float c0_l[REV_C0], c0_r[REV_C0 + REV_SPREAD];
     float c1_l[REV_C1], c1_r[REV_C1 + REV_SPREAD];
     float c2_l[REV_C2], c2_r[REV_C2 + REV_SPREAD];
     float c3_l[REV_C3], c3_r[REV_C3 + REV_SPREAD];
     float a0_l[REV_A0], a0_r[REV_A0 + REV_SPREAD];
     float a1_l[REV_A1], a1_r[REV_A1 + REV_SPREAD];
+    float a2_l[REV_A2], a2_r[REV_A2 + REV_SPREAD];
+    uint32_t ipre;
     uint32_t ic0_l, ic0_r, ic1_l, ic1_r, ic2_l, ic2_r, ic3_l, ic3_r;
-    uint32_t ia0_l, ia0_r, ia1_l, ia1_r;
+    uint32_t ia0_l, ia0_r, ia1_l, ia1_r, ia2_l, ia2_r;
     float lp0_l, lp0_r, lp1_l, lp1_r, lp2_l, lp2_r, lp3_l, lp3_r;
+    float hp_xl, hp_yl, hp_xr, hp_yr; /* gentle hall input HPF (keeps bass clean) */
 } PockiReverb;
 
 typedef struct {
     float buf_l[POCKI_LIMITER_LOOKAHEAD];
     float buf_r[POCKI_LIMITER_LOOKAHEAD];
+    float peak_buf[POCKI_LIMITER_LOOKAHEAD];
     uint32_t pos;
     float env;
     float last_gr;
@@ -429,6 +476,8 @@ struct PockiEngine {
     float   beat_phase;
     uint8_t live_fx_mask;
     float   lp_env;
+    float   half_semis_now; /* smoothed R2+DOWN tape pitch slowdown */
+    float   crush_wet;      /* click-free R2+RIGHT bitcrush crossfade */
     float   last_kick_age;
 
     /* Master live FX DSP state */
@@ -444,6 +493,7 @@ struct PockiEngine {
     PockiVoice     voices[POCKI_MAX_VOICES];
     PockiKsLine    ks_pool[POCKI_KS_SLOTS];
     PockiTrackBus  tracks[POCKI_NUM_BUSES];
+    PockiTrackMod  mod[POCKI_NUM_TRACKS];
     PockiTrackEcho echo[POCKI_NUM_TRACKS];
     PockiReverb    reverb;
     PockiLimiter   limiter;
@@ -496,5 +546,24 @@ int  pocki_drum_is_hat_chokeable(uint16_t drum_idx);
 void pocki_drum_init_voice(PockiEngine *eng, PockiVoice *v, const PockiCmd *c, float sr);
 void pocki_drum_render_voice(PockiEngine *eng, PockiVoice *v, float *bl, float *br,
                              uint32_t frames, float sr, float dt);
+
+/* Per-track 10-FX rack, stereo pan & audio-rate sidechain pump (fx_track.c) */
+void pocki_fx_track_refresh(PockiEngine *eng, PockiTrackBus *b);
+void pocki_fx_track_reset(PockiEngine *eng);
+void pocki_fx_track_process(PockiEngine *eng, int t,
+                            const float *in_l, const float *in_r,
+                            float *mix_l, float *mix_r,
+                            float *rev_l, float *rev_r,
+                            uint32_t frames, float sr, float dt,
+                            float beat_sec, int pump_fallback);
+
+/* Shared stereo hall reverb, master live FX & lookahead limiter (bus_master.c) */
+void pocki_bus_master_init(PockiEngine *eng, float sr);
+void pocki_bus_master_reset(PockiEngine *eng);
+void pocki_bus_master_process(PockiEngine *eng,
+                              const float *mix_l, const float *mix_r,
+                              const float *rev_l, const float *rev_r,
+                              float *out_lr, uint32_t frames,
+                              float sr, float dt);
 
 #endif /* POCKI_INTERNAL_H */
