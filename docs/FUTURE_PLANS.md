@@ -158,9 +158,9 @@ Each track switches its own loop independently (Ableton's session view). More fl
 
 ---
 
-## 9. Audio engine v2 → [PHASE_N.md](phases/PHASE_N.md)
+## 9. Audio engine v2 ✅ → [PHASE_N.md](phases/PHASE_N.md)
 
-Decided and planned in Phase N (C99 real-time DSP core + LuaJIT FFI on native + `pockidsp.wasm` AudioWorklet on Web, keeping v1 as fallback). The proposal below was the starting point and is kept for the record; where it differs, PHASE_N wins.
+Implemented across Phase N0–N7 (portable C99 real-time DSP core + LuaJIT FFI on native + `pockidsp.wasm` AudioWorklet on Web + offline `.wav` loop export + cross-platform CI packaging, keeping v1 as fallback pending final RG35XX & browser live sign-off). The proposal below was the starting point and is kept for the record; where it differs, PHASE_N wins.
 
 The current engine plays pre-rendered samples through LÖVE sources. Its limits:
 

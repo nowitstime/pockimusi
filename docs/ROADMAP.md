@@ -16,7 +16,8 @@ Played on the RG35XX Plus and a laptop with a controller throughout; every phase
 - [x] Unified Track page = sound (rows, instrument, effects); four swappable per-track effect slots from ten OpenAL EFX effects
 - [x] Transport = timing: tempo, key, scale, bars, per-track grid and swing, metronome click
 - [x] Colour belongs to the instruments; settings pages set apart by the PLATE look (still being worked out); astrolabe and constellation designs
-- [x] Thirteen instruments, track C (the chord lane) with chord-follow, pattern slots A–H and song mode (Phases A–M below)
+- [x] Thirteen instruments, track C (the chord lane) with chord-follow, pattern slots A–Z and song mode (Phases A–M below)
+- [x] Audio engine v2 (`native/pockidsp` C99 DSP core + LuaJIT FFI native + `pockidsp.wasm` AudioWorklet on Web): sample-accurate timing, 34 real-time pitched patches, 40 hybrid drums, 10 stereo per-track FX, audio-rate pump, lookahead brickwall limiter, offline `.wav` loop export, Sound Check A/B & cross-platform CI packaging (Phase N0–N7; awaiting final RG35XX & browser live sign-off before flipping default backend)
 
 ## Decisions so far
 
@@ -187,23 +188,24 @@ Device play (feel, frame rate, boot time, EFX cost, legibility) happens througho
 - [x] M5 Stopped S = writing grid; song rows on the Track page
 - [x] M6 Docs, rebuilt `.love` (1-bar patterns and borrowed loops left for later)
 
-## Phase N · Audio engine v2 — details in [PHASE_N.md](phases/PHASE_N.md)
+## Phase N · Audio engine v2 ✅ (code complete; device checks open) — details in [PHASE_N.md](phases/PHASE_N.md)
 
 - [x] N0 Synth facade hardening & dual-backend seam (`catalog.lua`, `backend_love.lua`, seal Lua leaks, contract tests)
-- [ ] N1 C99 core skeleton, `zig cc` cross-compile & RG35XX audio I/O spike (`miniaudio` vs. `QueueableSource`) 📱
-- [ ] N2 Sample-accurate clock bridge & 6-sound musical vertical slice 📱
-- [ ] N3 All 5 synthesis topologies, 34 pitched patches & 40 hybrid drums (+ A/B `tools/render.py`)
-- [ ] N4 Per-track FX rack (10), stereo pan, audio-rate pump & master bus 📱
-- [ ] N5 Offline `.wav` export (loops & full songs)
-- [ ] N6 Web Audio Engine v2 (`pockidsp.wasm` + `AudioWorklet`)
-- [ ] N7 Cross-platform CI packaging, docs & optional v2 controls
+- [x] N1 C99 core skeleton, `zig cc` cross-compile & audio I/O shims (`miniaudio` + `QueueableSource` + `AUDIO BENCH`) 📱
+- [x] N2 Sample-accurate clock bridge, 6-sound vertical slice & Sound Check V1 vs V2 A/B tool (`src/soundcheck.lua`) 📱
+- [x] N3 All 5 synthesis topologies, 34 pitched patches & 40 hybrid drums (+ per-sound V2 render hashes `v2_hashes.lua`)
+- [x] N4 Per-track FX rack (10), stereo pan, audio-rate pump, master limiter & non-finite/CPU hardening 📱
+- [x] N5 Offline deterministic `.wav` loop export (`EXPORT LOOP WAV`, 16/24-bit, Seamless Loop & Loop + Tail, Android `t.externalstorage`); song export deferred until Song Mode finalizes
+- [x] N6 Web Audio Engine v2 (`pockidsp.wasm` + `AudioWorklet` + GitHub Pages deploy, zero `love.js` fork)
+- [x] N7 Cross-platform release CI packaging (`release.yml`, `Pockimusi.sh`), Wobble v2 `NEEDS_BRIGHT` lift, and docs (`SPEC.md`, `ROADMAP.md`, `FUTURE_PLANS.md`)
+- [ ] 📱 Device sign-off before flipping default to v2: RG35XX HEAVY bench / N4 FX / N2 speaker gate, lag measurements across test machines, Windows & Android WAV export reachability, live browser smoke-check
 
 ## Phase J · Later
 
-- [x] Menu on `SELECT + START` (hold 0.3 s): save / load pattern slots A–H, font set, song mode placeholder
-- [x] Pattern slots A–H: each one a whole session (= a scene in FUTURE_PLANS §8.1), its own file
+- [x] Menu on `SELECT + START` (hold 0.3 s): save / load pattern slots A–Z, export loop `.wav`, font set, look, song mode, audio engine tools
+- [x] Pattern slots A–Z: each one a whole session (= a scene in FUTURE_PLANS §8.1), its own file
 - [x] Song mode → built as Phase M (rough; the next song pass is the user's own)
-- [ ] Export loop / song to `.wav` → planned in Phase N5
+- [x] Export loop to `.wav` → built in Phase N5 (song `.wav` export deferred until Song Mode finalizes)
 - [ ] Optional `.wav` sample loading
 
 ---
@@ -236,7 +238,7 @@ The whole app is in testing, so **every** instrument gets a pass, one at a time:
 ## Immediate plan
 
 1. **Cleanup** ✅: docs brought up to date with what is built and played; the rename to Pockimusi finished (window title, launcher, `.love`, folders, save folder with a one-time copy of old saves).
-2. **Audio engine v2 (Phase N)** ([PHASE_N.md](phases/PHASE_N.md)): starting with N0 (facade hardening) and N1 (RG35XX audio I/O spike) so sound quality can guide the polish passes; onboarding (§5) can run in parallel once N0 lands.
+2. **Audio engine v2 (Phase N)** ✅ ([PHASE_N.md](phases/PHASE_N.md)): N0–N7 implemented (native C99 core, Web WASM AudioWorklet, `.wav` loop export, Sound Check, cross-platform CI packaging); pending final RG35XX / Android / Windows / Web user sign-off before flipping default backend to v2, followed by extra sound coverage (brass wave for Valves, etc.).
 3. **Visual work** (the user's): settings-page styles (PLATE and its options), typography, ornament and animation, the tape deck. The picks so far are the defaults (2026-11-29, feedback/pages.md session 4); the test looks stay in the menu until the rest is chosen.
 4. **Instrument passes**, one at a time (above), starting with the revamps: Pad, Chord Harp, Valves.
 5. **Song mode pass** (the user's own): Phase M works but is rough.
