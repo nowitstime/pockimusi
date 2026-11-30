@@ -12,10 +12,14 @@ if jit and jit.os == "Windows" then
     end)
 end
 
--- Phase N1 Shim B (miniaudio.h): on ALSA handhelds (RG35XX Plus), OpenAL and
--- miniaudio cannot both hold exclusive hardware playback. Check persisted
--- display.txt before LÖVE initializes OpenAL; disable t.modules.audio ONLY when
--- the user explicitly chose V2 NATIVE + MINIAUDIO AND libpockidsp is present.
+-- Audio Engine v2 is the default (cutover 2026-11-30). On ALSA handhelds
+-- (RG35XX Plus) OpenAL and miniaudio (Shim B) cannot both hold the playback
+-- device, so before LÖVE starts OpenAL, decide from display.txt whether v2 +
+-- MINIAUDIO will run, and only then switch t.modules.audio off.
+--   * Linux only: Windows shares the device (WASAPI), so OpenAL stays on there
+--     and a failed v2 load still falls back to v1 with sound
+--   * v2 unless display.txt says audio_v2=0; MINIAUDIO unless audio_shim=QUEUEABLE
+--   * only when libpockidsp is actually on disk
 local function fileExists(path)
     if not (io and io.open and path and path ~= "") then return false end
     local f = io.open(path, "rb")
@@ -25,13 +29,12 @@ end
 
 local function wantsNativeMiniaudio()
     if not (os and os.getenv and io and io.open) then return false end
-    -- Android and cross-compiled macOS libs use Shim A (QueueableSource) and need LÖVE's audio module active
+    if not (jit and jit.os == "Linux") then return false end
+    -- Android reports Linux to LuaJIT; it uses Shim A (QueueableSource)
     if os.getenv("ANDROID_ROOT") or os.getenv("ANDROID_DATA") then return false end
-    if jit and jit.os == "OSX" then return false end
 
     local xdg  = os.getenv("XDG_DATA_HOME")
     local home = os.getenv("HOME")
-    local appd = os.getenv("APPDATA")
     local saveDirs = {}
     if xdg and xdg ~= "" then
         saveDirs[#saveDirs + 1] = xdg .. "/love/pockimusi"
@@ -40,12 +43,6 @@ local function wantsNativeMiniaudio()
     if home and home ~= "" then
         saveDirs[#saveDirs + 1] = home .. "/.local/share/love/pockimusi"
         saveDirs[#saveDirs + 1] = home .. "/.local/share/pockimusi"
-        saveDirs[#saveDirs + 1] = home .. "/Library/Application Support/LOVE/pockimusi"
-        saveDirs[#saveDirs + 1] = home .. "/Library/Application Support/pockimusi"
-    end
-    if appd and appd ~= "" then
-        saveDirs[#saveDirs + 1] = appd .. "/LOVE/pockimusi"
-        saveDirs[#saveDirs + 1] = appd .. "/pockimusi"
     end
 
     local text, foundSaveDir = nil, nil
@@ -58,34 +55,26 @@ local function wantsNativeMiniaudio()
             break
         end
     end
-    if not text then return false end
-    if text:match("audio_engine=NATIVE") == nil then return false end
-    if text:match("audio_shim=MINIAUDIO") == nil then return false end
+    text = text or ""
+    if text:match("audio_v2=0") then return false end            -- the player chose v1
+    if text:match("audio_shim=QUEUEABLE") then return false end  -- v2 through OpenAL
 
     -- Confirm the native library actually exists before disabling love.audio
-    local envLib = os.getenv("POCKIDSP_LIB")
-    if fileExists(envLib) then return true end
-    local osName = jit and jit.os or "Linux"
-    local arch   = jit and jit.arch or "x64"
-    local target, libName
-    if osName == "Windows" then
-        target, libName = "windows-x64", "pockidsp.dll"
-    elseif osName == "OSX" then
-        target = (arch == "arm64") and "macos-aarch64" or "macos-x86_64"
-        libName = "libpockidsp.dylib"
-    else
-        target = (arch == "arm64") and "linux-aarch64" or "linux-x86_64"
-        libName = "libpockidsp.so"
-    end
-
+    if fileExists(os.getenv("POCKIDSP_LIB")) then return true end
+    local arch = jit.arch or "x64"
+    local target = (arch == "arm64") and "linux-aarch64" or "linux-x86_64"
+    local libName = "libpockidsp.so"
     local libCandidates = {
-        foundSaveDir and (foundSaveDir .. "/native_libs/" .. target .. "/" .. libName) or nil,
         "libs/" .. target .. "/" .. libName,
         "libs/" .. libName,
         "pockimusi/libs/" .. target .. "/" .. libName,
         "pockimusi/libs/" .. libName,
         "./" .. libName,
     }
+    local dirs = foundSaveDir and { foundSaveDir } or saveDirs
+    for _, dir in ipairs(dirs) do
+        table.insert(libCandidates, 1, dir .. "/native_libs/" .. target .. "/" .. libName)
+    end
     for _, p in ipairs(libCandidates) do
         if fileExists(p) then return true end
     end

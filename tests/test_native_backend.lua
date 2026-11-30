@@ -44,30 +44,41 @@ return {
     -- ------------------------------------------------------------------
     -- Display persistence & Menu TEST: AUDIO V2 controls + BENCH page
     -- ------------------------------------------------------------------
-    { "Display persists audio_engine and audio_shim in display.txt", function()
+    { "Display defaults to Audio Engine v2, persists audio_v2 + audio_shim, and moves legacy installs to v2", function()
         local M = H.fresh()
         local Display = require("src.ui.display")
         local Chrome  = require("src.ui.chrome")
         Chrome:init()
         Display:init(Chrome)
 
-        H.eq(Display.audioEngine, "LOVE", "default audio engine is LOVE")
+        H.eq(Display.audioEngine, "NATIVE", "default audio engine is v2 (cutover)")
         H.eq(Display.audioShim, "MINIAUDIO", "default audio shim is MINIAUDIO on desktop/Linux")
 
         local msg1 = Display:cycleAudioEngine()
-        H.truthy(msg1:find("V2 NATIVE", 1, true), "engine toggle announces V2 NATIVE")
-        H.eq(Display.audioEngine, "NATIVE", "engine switched to NATIVE")
+        H.truthy(msg1:find("V1 LOVE", 1, true), "engine toggle announces V1 LOVE")
+        H.eq(Display.audioEngine, "LOVE", "engine switched to v1")
+        H.truthy(H.files["display.txt"]:find("audio_v2=0", 1, true), "v1 choice saved as audio_v2=0")
 
         local msg2 = Display:cycleAudioShim()
         H.truthy(msg2:find("QUEUEABLE", 1, true), "shim toggle announces QUEUEABLE")
         H.eq(Display.audioShim, "QUEUEABLE", "shim switched to QUEUEABLE")
 
         -- Reset in-memory fields and reload from mock love.filesystem
-        Display.audioEngine = "LOVE"
+        Display.audioEngine = "NATIVE"
         Display.audioShim   = "MINIAUDIO"
         Display:load()
-        H.eq(Display.audioEngine, "NATIVE", "audio_engine reloaded from display.txt")
+        H.eq(Display.audioEngine, "LOVE", "v1 choice reloaded from display.txt")
         H.eq(Display.audioShim, "QUEUEABLE", "audio_shim reloaded from display.txt")
+
+        -- Legacy display.txt (audio_engine=LOVE was written for everyone while v1
+        -- was the default) moves to v2; an explicit audio_v2=0 keeps v1
+        H.files["display.txt"] = "style=CRISP\naudio_engine=LOVE\naudio_shim=MINIAUDIO\n"
+        Display.audioEngine = "NATIVE"
+        Display:load()
+        H.eq(Display.audioEngine, "NATIVE", "legacy audio_engine=LOVE install moves to v2")
+        Display:save()
+        H.truthy(H.files["display.txt"]:find("audio_v2=1", 1, true), "saved back as audio_v2=1")
+        H.falsy(H.files["display.txt"]:find("audio_engine=", 1, true), "legacy key no longer written")
     end },
 
     { "Menu AUDIO BENCH screen opens, runs benchmark, handles B/Y/X/A, and draws cleanly", function()

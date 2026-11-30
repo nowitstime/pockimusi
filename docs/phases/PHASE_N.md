@@ -10,7 +10,7 @@ Part of [ROADMAP.md](../ROADMAP.md). Implements [FUTURE_PLANS.md](../FUTURE_PLAN
 
 **Test benches:** the user's everyday benches are, in order, a **Windows desktop** (the main one) and an **Android laptop** (Snapdragon, `arm64`) running the plain `.love` in **LÖVE for Android**; the RG35XX Plus is the target handheld and the CPU floor. Every native step has to work on all three from the plain `.love` (the rolling "Latest build" only rebuilds `Pockimusi.love`), not just in the per-platform release zips.
 
-**Status:** N0–N5 complete ✅ · **N6 Web Audio Engine v2 (`pockidsp.wasm` + `AudioWorklet`) code complete** (`native/src/wasm_exports.c`, `web/pockidsp-worklet.js`, `web/pockidsp-bridge.js`, `pockimusi/src/synth/backend_web.lua`, `tools/web_theme.py`, `.github/workflows/web.yml`, `README.md`; verified end-to-end under Node.js WebAssembly + LuaJIT tests; ready for live Chrome/Firefox/Safari browser check); N7 cutover & cleanup next.
+**Status:** N0–N7 complete ✅ · **Audio Engine v2 is the default** on every platform since 2026-11-30 (the user's call, made before the device checks below; `MENU → AUDIO ENGINE` switches back to V1 on the next boot). Still to do: the 📱 device checks (lag on all three test machines, RG35XX HEAVY bench + full-FX jam + speaker check, WAV reachability, live browser listening) and the web late-note fix (Lua reads a ~17 ms-stale worklet clock).
 
 **Gate after N2:** N1–N2 are the decision point. If the N2 slice doesn't sound and feel clearly better than v1 on the RG35XX speaker, stop there: keep whatever stands on its own (the sample-accurate timing work, the latency numbers) and rethink before starting N3–N7.
 
@@ -455,7 +455,7 @@ Bring the **full** Audio Engine v2 (all 10 FX, stereo, resonant filters, limiter
   - [x] **Wobble (`src/instruments/patches.lua`):** lifted `NEEDS_BRIGHT` restriction on Audio Engine v2 (`native`/`web`) so every sustaining pitched patch can wobble via v2's real-time resonant filter & audio-rate wobble LFO (V1 keeps the bright-layer gate).
   - [ ] *Deferred for uncluttered playtesting:* Mix page per-track `PAN` (L/C/R), Track FX `ECHO` sync division (`1/8`, `1/8D`, `1/4`, `3/16`), optional filter `RESO` feel.
 - [x] Update [SPEC.md](../SPEC.md) (§6, §9, §10, §12), [ROADMAP.md](../ROADMAP.md), and [FUTURE_PLANS.md](../FUTURE_PLANS.md).
-- [ ] **Final default-backend cutover (after user device checks):** flip default `"auto"` to Audio Engine v2 once RG35XX HEAVY bench / N4 FX / N2 speaker gate, lag measurements across test machines, Windows/Android WAV reachability, and GitHub Pages browser checks are signed off.
+- [x] **Default-backend cutover (2026-11-30, user decision, ahead of the device checks):** the app boots Audio Engine v2 by default. `display.txt` stores `audio_v2=1/0` (the old `audio_engine=` key was written for everyone while v1 was the default, so it is ignored and existing installs move to v2); `MENU → AUDIO ENGINE` picks V1 for the next boot. `conf.lua` only switches LÖVE audio off on Linux (ALSA can't share the device with miniaudio), so on Windows a failed v2 load still falls back to v1 with sound. `Synth:selectBackend("auto")` itself still means v1 on native, which keeps the headless test suite on v1 (`H.loadMain` seeds `audio_v2=0`). The device checks above still apply.
 
 ---
 

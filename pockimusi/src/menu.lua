@@ -64,7 +64,7 @@ local Menu = {
         { id = "OPT", key = "LIFE",     label = "DECK: LIFE",     hint = "NOTES FLARE, RING OR GLOW AS THEY PLAY (TEST)" },
         { id = "AUDIO_BENCH",  label = "AUDIO BENCH",  hint = "V2 C99 DSP BENCHMARK & DIAGNOSTICS (TEST)" },
         { id = "SOUND_CHECK",  label = "SOUND CHECK",  hint = "A/B EVERY SOUND, V1 VS V2 (TEST)" },
-        { id = "AUDIO_ENGINE", label = "AUDIO ENGINE", hint = "V1 LOVE OR V2 NATIVE ON NEXT BOOT (TEST)" },
+        { id = "AUDIO_ENGINE", label = "AUDIO ENGINE", hint = "V2 (DEFAULT) OR V1 ON NEXT BOOT" },
         { id = "AUDIO_SHIM",   label = "AUDIO SHIM",   hint = "V2 OUTPUT: QUEUEABLE (A) OR MINIAUDIO (B) (TEST)" },
     },
 
