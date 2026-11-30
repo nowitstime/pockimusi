@@ -126,6 +126,7 @@ for _, part in ipairs({
     "electronic",
     "song",
     "menu",
+    "soundcheck",
 }) do
     require("src.ui.chrome." .. part)(Chrome)
 end

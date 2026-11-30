@@ -977,6 +977,17 @@ function BackendNative.runBench(audioSecs, blockFrames)
     }
 end
 
+-- Allocate an isolated headless PockiEngine for offline rendering (Sound Check)
+-- without disturbing any active audio shim or duplicating FFI declarations.
+function BackendNative.createOfflineEngine(seed)
+    local lib, path = loadNativeLib()
+    if not lib then return nil, nil, nil, lastLoadError or "libpockidsp not found" end
+    local sz = tonumber(lib.pocki_mem_size())
+    local arena, eng = allocAlignedEngine(sz)
+    lib.pocki_init(eng, Config.SAMPLE_RATE, seed or 1337)
+    return lib, eng, arena, path
+end
+
 function BackendNative:getDiagnostics()
     local lib, path = loadNativeLib()
     local target = detectPlatform()

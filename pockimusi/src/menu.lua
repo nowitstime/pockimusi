@@ -62,6 +62,7 @@ local Menu = {
         { id = "OPT", key = "PLAYHEAD", label = "DECK: PLAYHEAD", hint = "THE BRIGHT BAR OR A THIN MERIDIAN WITH A SUN (TEST)" },
         { id = "OPT", key = "LIFE",     label = "DECK: LIFE",     hint = "NOTES FLARE, RING OR GLOW AS THEY PLAY (TEST)" },
         { id = "AUDIO_BENCH",  label = "AUDIO BENCH",  hint = "V2 C99 DSP BENCHMARK & DIAGNOSTICS (TEST)" },
+        { id = "SOUND_CHECK",  label = "SOUND CHECK",  hint = "A/B EVERY SOUND, V1 VS V2 (TEST)" },
         { id = "AUDIO_ENGINE", label = "AUDIO ENGINE", hint = "V1 LOVE OR V2 NATIVE ON NEXT BOOT (TEST)" },
         { id = "AUDIO_SHIM",   label = "AUDIO SHIM",   hint = "V2 OUTPUT: QUEUEABLE (A) OR MINIAUDIO (B) (TEST)" },
     },
@@ -108,6 +109,10 @@ end
 
 -- Close; `toast` shows in the footer once the menu is gone
 function Menu:close(toast)
+    if self.page == "SOUND_CHECK" then
+        local SC = package.loaded["src.soundcheck"]
+        if SC and SC.active then SC:close() end
+    end
     self.open, self.closing, self.confirm = false, true, nil
     if toast then Looper:showToast(toast) end
 end
@@ -169,6 +174,11 @@ function Menu:openBench(blockFrames)
     self:runBench(blockFrames or 256)
 end
 
+function Menu:openSoundCheck()
+    self.page, self.confirm = "SOUND_CHECK", nil
+    require("src.soundcheck"):open()
+end
+
 -- ---------------------------------------------------------------------------
 -- Pages
 -- ---------------------------------------------------------------------------
@@ -204,6 +214,8 @@ local function updateRoot(menu)
         menu:openSlots(item.id)
     elseif item.id == "AUDIO_BENCH" then
         menu:openBench(256)
+    elseif item.id == "SOUND_CHECK" then
+        menu:openSoundCheck()
     elseif item.id == "AUDIO_ENGINE" then
         menu:say(require("src.ui.display"):cycleAudioEngine())
     elseif item.id == "AUDIO_SHIM" then
@@ -328,11 +340,15 @@ function Menu:update(dt)
         if not anyDown() then self.waitRelease = false end
         return
     end
-    if Input.pressed.START then return self:close() end
+    if self.page ~= "SOUND_CHECK" and Input.pressed.START then return self:close() end
     if self.page == "ROOT" then
         updateRoot(self)
     elseif self.page == "BENCH" then
         updateBench(self)
+    elseif self.page == "SOUND_CHECK" then
+        if require("src.soundcheck"):update(dt) then
+            self.page, self.confirm = "ROOT", nil
+        end
     else
         updateSlots(self)
     end
