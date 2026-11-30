@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Style the love.js dist-web output with the Pockimusi celestial dark shell."""
+"""Style the love.js dist-web output with the Pockimusi celestial dark shell
+and wire up the Phase N6 pockidsp.wasm + AudioWorklet bridge."""
+import argparse
 import pathlib
 import re
+import shutil
 import sys
 
 CSS = r"""
@@ -121,14 +124,16 @@ footer { display: none !important; }
   max-width: 820px;
   background: #111116;
   border: 1px solid #2a2a35;
-  border-left: 3px solid #fcd34d;
+  border-left: 3px solid #5eead4;
   border-radius: 10px;
   padding: 10px 14px;
   font-size: 13px;
   line-height: 1.45;
   color: #c8c6d8;
 }
-.pm-notice strong { color: #fcd34d; }
+.pm-notice strong { color: #5eead4; }
+.pm-notice[data-state="fallback"] { border-left-color: #fcd34d; }
+.pm-notice[data-state="fallback"] strong { color: #fcd34d; }
 .pm-notice a { color: #5eead4; text-decoration: none; border-bottom: 1px solid rgba(94, 234, 212, 0.4); }
 .pm-notice a:hover { border-bottom-color: #5eead4; }
 
@@ -203,12 +208,12 @@ SHELL_TOP = r"""
 SHELL_BOTTOM = r"""
   </div>
 
-  <div class="pm-notice">
-    <strong>Browser Audio Note:</strong>
-    Per-track effects (Tone, HPF, Radio, Chorus, Flange, Ring, Echo, Space, Punch) require native OpenAL EFX and are disabled in WebAudio.
-    Click the screen once to wake audio, or
-    <a href="https://github.com/nowitstime/pockimusi/releases" target="_blank" rel="noopener">download a native build</a>
-    (Windows, Linux / Steam Deck, macOS, PortMaster) for the full engine.
+  <div class="pm-notice" id="pmAudioBanner" data-state="waiting">
+    <strong>Audio Engine v2 (WASM AudioWorklet):</strong>
+    Click the screen or press any key / gamepad button to wake the full stereo synth, 10-FX rack, hall reverb &amp; limiter.
+    Also available as a
+    <a href="https://github.com/nowitstime/pockimusi/releases" target="_blank" rel="noopener">native release</a>
+    for Windows, Linux / Steam Deck, macOS, Android &amp; PortMaster.
   </div>
 
   <section class="pm-card">
@@ -244,11 +249,42 @@ window.addEventListener("keydown", function(e) {
 """
 
 
+BRIDGE_HOOK = """<script>
+(function () {
+  if (window.PockiDspBridge && typeof Module !== "undefined") {
+    window.PockiDspBridge.attachModule(Module);
+  }
+})();
+</script>
+"""
+
+
+def stage_wasm_assets(dist: pathlib.Path, repo_root: pathlib.Path, wasm_path: pathlib.Path | None):
+    web_dir = repo_root / "web"
+    for name in ("pockidsp-worklet.js", "pockidsp-bridge.js"):
+        src = web_dir / name
+        if src.is_file():
+            shutil.copy2(src, dist / name)
+            print("Copied", src, "->", dist / name)
+    if wasm_path and wasm_path.is_file():
+        shutil.copy2(wasm_path, dist / "pockidsp.wasm")
+        print("Copied", wasm_path, "->", dist / "pockidsp.wasm")
+
+
 def main():
-    dist = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "dist-web")
+    parser = argparse.ArgumentParser(description="Theme dist-web and wire Phase N6 WASM AudioWorklet.")
+    parser.add_argument("dist", nargs="?", default="dist-web", help="Path to love.js dist-web directory")
+    parser.add_argument("--wasm", default=None, help="Optional path to compiled pockidsp.wasm")
+    args = parser.parse_args()
+
+    repo_root = pathlib.Path(__file__).resolve().parent.parent
+    dist = pathlib.Path(args.dist)
     theme_dir = dist / "theme"
     theme_dir.mkdir(parents=True, exist_ok=True)
     (theme_dir / "love.css").write_text(CSS.strip() + "\n", encoding="utf-8")
+
+    wasm_candidate = pathlib.Path(args.wasm) if args.wasm else (repo_root / "native" / "zig-out" / "libs" / "wasm" / "pockidsp.wasm")
+    stage_wasm_assets(dist, repo_root, wasm_candidate if wasm_candidate.is_file() else None)
 
     index_path = dist / "index.html"
     html = index_path.read_text(encoding="utf-8")
@@ -256,6 +292,13 @@ def main():
     # Remove love.js's default <h1> and <footer> inside <center>
     html = re.sub(r"<h1[^>]*>.*?</h1>", "", html, flags=re.IGNORECASE | re.DOTALL)
     html = re.sub(r"<footer[^>]*>.*?</footer>", "", html, flags=re.IGNORECASE | re.DOTALL)
+
+    # Inject pockidsp-bridge.js before love.js's inline Module script (idempotent)
+    bridge_tag = '<script src="pockidsp-bridge.js"></script>\n'
+    if "pockidsp-bridge.js" not in html:
+        m_head_end = re.search(r"</head>", html, flags=re.IGNORECASE)
+        if m_head_end:
+            html = html[:m_head_end.start()] + bridge_tag + html[m_head_end.start():]
 
     # Wrap the canvases inside our bezel shell
     m_open = re.search(r"<body[^>]*>", html, flags=re.IGNORECASE)
@@ -269,6 +312,17 @@ def main():
         canvas_chunk = re.sub(r"<div[^>]*>", "", canvas_chunk, flags=re.IGNORECASE)
         canvas_chunk = re.sub(r"</div>", "", canvas_chunk, flags=re.IGNORECASE)
         html = html[:body_start] + SHELL_TOP + canvas_chunk + SHELL_BOTTOM + html[script_pos:]
+
+    # Hook Module.print right before love.js script loads so @@PDSP: frames are intercepted
+    if "PockiDspBridge.attachModule" not in html:
+        m_love = re.search(r'<script[^>]+src=["\']love\.js["\'][^>]*>', html, flags=re.IGNORECASE)
+        if m_love:
+            html = html[:m_love.start()] + BRIDGE_HOOK + html[m_love.start():]
+        else:
+            m_body_end = re.search(r"</body>", html, flags=re.IGNORECASE)
+            if m_body_end:
+                html = html[:m_body_end.start()] + BRIDGE_HOOK + html[m_body_end.start():]
+
     index_path.write_text(html, encoding="utf-8")
     print("Styled", index_path)
 

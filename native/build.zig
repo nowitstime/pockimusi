@@ -304,6 +304,9 @@ pub fn build(b: *std.Build) void {
     });
     libs_step.dependOn(&wasm_inst.step);
 
+    const wasm_step = b.step("wasm", "Build standalone wasm32-freestanding pockidsp.wasm");
+    wasm_step.dependOn(&wasm_inst.step);
+
     // -------------------------------------------------------------------------
     // 5. Build all libs & pack them into pockimusi/Pockimusi.love (`zig build love`)
     // -------------------------------------------------------------------------
