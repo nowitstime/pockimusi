@@ -115,9 +115,18 @@ footer { display: none !important; }
   aspect-ratio: 4 / 3;
   border-radius: 8px;
   background: #08080b;
-  image-rendering: pixelated;
+  /* smooth if the canvas is ever stretched; pmSyncCanvas() keeps it at real pixels */
+  image-rendering: auto;
   outline: none;
 }
+
+.pm-pad {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #9a98ae;
+}
+.pm-pad[data-state="on"] { color: #5eead4; }
+.pm-pad[data-state="odd"] { color: #fcd34d; }
 
 .pm-notice {
   width: 100%;
@@ -231,6 +240,7 @@ SHELL_BOTTOM = r"""
       <div class="pm-row"><span>Play / Clock (START)</span><span class="pm-kbd">Enter</span></div>
       <div class="pm-row"><span>Mix / Erase</span><span class="pm-kbd">Tab+Space / Shift+Space</span></div>
     </div>
+    <div class="pm-pad" id="pmPad" data-state="none">🎮 No controller seen yet. Click the page, then press any button on the controller (browsers only share a controller after a button press).</div>
   </section>
 </div>
 
@@ -239,6 +249,59 @@ function pmFullscreen() {
   var el = document.getElementById("canvas") || document.getElementById("pmBezel");
   if (el && el.requestFullscreen) el.requestFullscreen();
 }
+// Draw at the canvas's real on-screen pixels. LÖVE starts at 640x480 (x DPR) and the
+// page stretches it, which looks chunky; a resize event makes SDL size the canvas to
+// its CSS box x devicePixelRatio, and the game redraws sharp at that size.
+(function () {
+  function canvasOff() {
+    var c = document.getElementById("canvas");
+    if (!c || !c.clientWidth) return false;
+    var dpr = window.devicePixelRatio || 1;
+    return Math.abs(c.width - Math.round(c.clientWidth * dpr)) > 2 ||
+           Math.abs(c.height - Math.round(c.clientHeight * dpr)) > 2;
+  }
+  function pmSyncCanvas() {
+    if (canvasOff()) window.dispatchEvent(new Event("resize"));
+  }
+  window.pmSyncCanvas = pmSyncCanvas;
+  // Keep trying while LÖVE boots (its resize handler appears once the window exists)
+  var tries = 0;
+  var boot = setInterval(function () {
+    pmSyncCanvas();
+    if (++tries > 60 || (tries > 6 && !canvasOff())) clearInterval(boot);
+  }, 500);
+  window.addEventListener("load", function () {
+    var c = document.getElementById("canvas");
+    if (c && typeof ResizeObserver !== "undefined") new ResizeObserver(pmSyncCanvas).observe(c);
+  });
+})();
+
+// Show whether the browser is sharing a controller with the page
+(function () {
+  function show(pad) {
+    var el = document.getElementById("pmPad");
+    if (!el) return;
+    if (!pad) {
+      el.dataset.state = "none";
+      el.textContent = "🎮 No controller seen yet. Click the page, then press any button on the controller (browsers only share a controller after a button press).";
+    } else if (pad.mapping === "standard") {
+      el.dataset.state = "on";
+      el.textContent = "🎮 Controller connected: " + pad.id;
+    } else {
+      el.dataset.state = "odd";
+      el.textContent = "🎮 Controller connected without the browser's standard layout: " + pad.id +
+        ". Some buttons may be in other places; try the controller's XInput / X-mode if it has one.";
+    }
+  }
+  function firstPad() {
+    var pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (var i = 0; i < pads.length; i++) if (pads[i]) return pads[i];
+    return null;
+  }
+  window.addEventListener("gamepadconnected", function (e) { show(e.gamepad || firstPad()); });
+  window.addEventListener("gamepaddisconnected", function () { show(firstPad()); });
+})();
+
 // Keep Tab, Space, and Arrow keys inside the groovebox instead of scrolling/focusing the browser
 window.addEventListener("keydown", function(e) {
   if (["Tab", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].indexOf(e.code) !== -1) {
