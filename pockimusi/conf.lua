@@ -94,6 +94,7 @@ end
 function love.conf(t)
     t.identity = "pockimusi"
     t.appendidentity = true
+    t.externalstorage = true     -- Android: keep saves & WAV exports in user-reachable external app storage
     t.version = "11.5"
     t.console = false
 

@@ -151,6 +151,48 @@ local function readManifestTag(fs, arcPath)
     return nil
 end
 
+local function extractToInternalAndroid(fs, arcPath, name, tag)
+    if not (io and io.open and fs and fs.getAppdataDirectory) then return nil end
+    local appData = fs.getAppdataDirectory()
+    if type(appData) ~= "string" or appData == "" then return nil end
+    -- Skip if appData itself points to external storage (noexec on Android)
+    if appData:match("^/storage/") or appData:match("^/sdcard/") or appData:match("^/mnt/") then
+        return nil
+    end
+    appData = appData:gsub("/+$", "")
+    local dstPath = appData .. "/" .. name
+    local tagPath = dstPath .. ".tag"
+
+    local needCopy = true
+    local tf = io.open(tagPath, "rb")
+    if tf then
+        local curTag = tf:read("*a")
+        tf:close()
+        if curTag == tag then
+            local df = io.open(dstPath, "rb")
+            if df then
+                df:close()
+                needCopy = false
+            end
+        end
+    end
+
+    if needCopy then
+        local okRead, bytes = pcall(fs.read, arcPath)
+        if not okRead or type(bytes) ~= "string" or #bytes == 0 then
+            return nil
+        end
+        local out = io.open(dstPath, "wb")
+        if not out then return nil end
+        local okW = out:write(bytes)
+        out:close()
+        if not okW then return nil end
+        local tout = io.open(tagPath, "wb")
+        if tout then tout:write(tag); tout:close() end
+    end
+    return dstPath
+end
+
 local function extractEmbeddedLib()
     local fs = love and love.filesystem
     if not (fs and fs.getInfo and fs.read and fs.write and fs.getSaveDirectory) then
@@ -162,6 +204,15 @@ local function extractEmbeddedLib()
     if not info then return nil end
 
     local tag = readManifestTag(fs, arcPath) or tostring(info.size or 0)
+
+    -- On Android with t.externalstorage = true, getSaveDirectory() lives on
+    -- external storage which is mounted noexec; dlopen requires internal app
+    -- storage (getAppdataDirectory()). Extract there first before falling back.
+    if target:sub(1, 8) == "android-" then
+        local internalDst = extractToInternalAndroid(fs, arcPath, name, tag)
+        if internalDst then return internalDst end
+    end
+
     local dstDir  = "native_libs/" .. target
     local dstRel  = dstDir .. "/" .. name
     local tagRel  = dstRel .. ".tag"

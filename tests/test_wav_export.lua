@@ -399,6 +399,10 @@ return {
         H.eq(Menu.exportBitIdx, 1, "back to 16-BIT")
 
         -- Start export via B with advancing wall-clock timer so export spans multiple frames
+        local copiedClip = nil
+        love.system = love.system or {}
+        love.system.setClipboardText = function(txt) copiedClip = txt end
+        love.system.getClipboardText = function() return copiedClip end
         local fakeT = H.time
         local origGetTime = love.timer.getTime
         love.timer.getTime = function()
@@ -430,8 +434,20 @@ return {
         local rel = Menu.exportJob.relPath
         H.truthy(rel and rel:match("^exports/pockimusi_.*%.wav$") ~= nil, "expected exports filename: " .. tostring(rel))
         H.truthy(H.files[rel], "exported file exists in filesystem")
+        H.truthy(Menu.exportJob.pathCopied == true, "export copies full path to clipboard")
+        H.eq(love.system.getClipboardText(), Menu.exportJob.fullPath, "clipboard contains exported full path")
+        H.truthy(Menu.exportJob.fullPath:find(rel, 1, true) ~= nil, "fullPath includes relPath")
         local wav = parseWav(H.files[rel])
         H.eq(wav.bitDepth, 16, "menu exported 16-bit wav")
+
+        -- Verify conf.lua enables Android external storage for user-reachable WAV exports
+        local confChunk = assert(loadfile("pockimusi/conf.lua"))
+        local fakeT = { audio = {}, window = {}, modules = {} }
+        local origConf = love.conf
+        confChunk()
+        love.conf(fakeT)
+        love.conf = origConf
+        H.eq(fakeT.externalstorage, true, "conf.lua enables t.externalstorage for Android WAV reachability")
 
         -- Disk-full write error surfaces cleanly without crashing UI
         H.diskFull = true

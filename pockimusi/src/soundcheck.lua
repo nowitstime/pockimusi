@@ -27,6 +27,8 @@ local Looper  = require("src.looper")
 local okFfi, ffi = pcall(require, "ffi")
 local okV1, V1Levels = pcall(require, "src.synth.v1_levels")
 if not okV1 or type(V1Levels) ~= "table" then V1Levels = {} end
+local okV2H, V2Hashes = pcall(require, "src.synth.v2_hashes")
+if not okV2H or type(V2Hashes) ~= "table" then V2Hashes = {} end
 
 local math_floor = math.floor
 local math_max   = math.max
@@ -44,6 +46,8 @@ local SoundCheck = {
     MAX_CACHE = 10,             -- LRU cap (~7 MB max on RG35XX Plus)
     MAX_MATCH_DB = 18.0,
     V2_SEED = 1337,
+    -- Sounds whose render changed after the N3 ear sign-off (before `h=` existed)
+    LEGACY_INVALIDATE = { pluck_stab = true },
 
     -- Future N4/N5 extension hooks (populated when FX/Export checks land)
     FUTURE_GROUPS = { "FX", "EXPORT" },
@@ -142,6 +146,7 @@ function SoundCheck:rebuildCatalog()
                 kind  = "patch",
                 group = p.group,
                 v2    = p.v2 or "placeholder",
+                hash  = V2Hashes[p.id],
                 def   = p,
             }
             g.items[#g.items + 1] = item
@@ -157,6 +162,7 @@ function SoundCheck:rebuildCatalog()
             kind  = "drum",
             group = "DRUMS",
             v2    = d.v2 or "placeholder",
+            hash  = V2Hashes[d.id],
             def   = d,
         }
         byGroup.DRUMS.items[#byGroup.DRUMS.items + 1] = item
@@ -171,6 +177,7 @@ function SoundCheck:rebuildCatalog()
             kind  = "break",
             group = "BREAKS",
             v2    = b.v2 or "placeholder",
+            hash  = V2Hashes[b.id],
             def   = b,
         }
         byGroup.BREAKS.items[#byGroup.BREAKS.items + 1] = item
@@ -625,7 +632,13 @@ function SoundCheck:getRecord(soundId)
     local r = self.records[soundId]
     if not r then
         local item = self.itemById[soundId]
-        r = { verdict = nil, tags = {}, v2 = item and item.v2 or "placeholder", prev = nil }
+        r = {
+            verdict = nil,
+            tags = {},
+            v2 = item and item.v2 or "placeholder",
+            hash = item and item.hash or nil,
+            prev = nil,
+        }
         self.records[soundId] = r
     end
     return r
@@ -654,9 +667,11 @@ function SoundCheck:serialize(dateStr)
                 if r.verdict or #tags > 0 or r.prev then
                     local vStr = r.verdict or "-"
                     local tagStr = table.concat(tags, ",")
+                    local hVal = item.hash or r.hash
+                    local hashPart = hVal and (" h=" .. hVal) or ""
                     local prevPart = r.prev and (" prev=" .. r.prev) or ""
-                    lines[#lines + 1] = string.format("%-15s %-6s %-20s v2=%s%s",
-                        item.id, vStr, tagStr, item.v2 or r.v2 or "placeholder", prevPart)
+                    lines[#lines + 1] = string.format("%-15s %-6s %-20s v2=%s%s%s",
+                        item.id, vStr, tagStr, item.v2 or r.v2 or "placeholder", hashPart, prevPart)
                 end
             end
         end
@@ -672,12 +687,15 @@ function SoundCheck:parseText(text)
         if line ~= "" and line:sub(1, 1) ~= "#" then
             local savedPrev = line:match("%s+prev=(%S+)")
             if savedPrev then line = line:gsub("%s+prev=%S+", "") end
+            local savedHash = line:match("%s+h=(%S+)")
+            if savedHash then line = line:gsub("%s+h=%S+", "") end
             local savedV2 = line:match("%s+v2=(%S+)")
             if savedV2 then line = line:gsub("%s+v2=%S+", "") end
             local id, verdict, rest = line:match("^(%S+)%s+(%S+)%s*(.-)%s*$")
             if id then
                 local item = self.itemById[id]
                 local curV2 = item and item.v2 or savedV2 or "placeholder"
+                local curHash = item and item.hash or savedHash
                 local validVerdict = (verdict == "OK" or verdict == "OFF" or verdict == "GREAT") and verdict or nil
                 local tags = {}
                 if rest and rest ~= "" then
@@ -686,9 +704,12 @@ function SoundCheck:parseText(text)
                         if t ~= "" then tags[t] = true end
                     end
                 end
-                local rec = { verdict = validVerdict, tags = tags, v2 = curV2, prev = savedPrev }
-                -- Auto-invalidate verdict when the sound's catalog `v2` status changed
-                if savedV2 and item and savedV2 ~= curV2 then
+                local rec = { verdict = validVerdict, tags = tags, v2 = curV2, hash = curHash, prev = savedPrev }
+                -- Auto-invalidate verdict when the sound's catalog `v2` status OR render hash changed
+                local v2Changed   = savedV2 and item and savedV2 ~= curV2
+                local hashChanged = savedHash and curHash and savedHash ~= curHash
+                local legacyDirty = (not savedHash) and item and self.LEGACY_INVALIDATE[id]
+                if v2Changed or hashChanged or legacyDirty then
                     if validVerdict then rec.prev = validVerdict end
                     rec.verdict = nil
                     rec.tags = {}

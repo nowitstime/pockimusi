@@ -600,6 +600,8 @@ function Chrome:drawMenuExport()
     self:menuTextRight(string.format("%d BPM   %s   %.2fs", info.bpm, barsTag, info.durationSec),
         bx + bw - 14, y1 + 22, self.fontSmall, C.SILVER)
 
+    local Synth = require("src.synth")
+    local liveIsV1 = (Synth.backendName == "love")
     if info.totalNotes > 0 then
         self:menuText(string.format("%d ACTIVE TRACK%s   %d NOTE%s",
             info.activeTracks, info.activeTracks == 1 and "" or "S",
@@ -609,8 +611,8 @@ function Chrome:drawMenuExport()
         self:menuText("NO NOTES RECORDED YET (WILL EXPORT SILENCE)",
             bx + 14, y1 + 50, self.fontSmall, C.AMBER)
     end
-    self:menuTextRight(string.format("44.1 KHZ  %d-BIT  STEREO", bitDepth),
-        bx + bw - 14, y1 + 50, self.fontTiny, C.MUTED)
+    self:menuTextRight("RENDERED WITH AUDIO ENGINE V2",
+        bx + bw - 14, y1 + 50, self.fontTiny, liveIsV1 and C.AMBER or C.MINT)
 
     -- Middle option rows: MODE and BIT DEPTH
     local rows = {
@@ -713,22 +715,31 @@ function Chrome:drawMenuExport()
         local pkText = (job.peak and job.peak > 1e-6)
             and string.format("PEAK %.1f dBFS", job.peakDb or -120)
             or "SILENT"
-        self:menuText(string.format("%s   %d FRAMES   44.1 KHZ  %d-BIT STEREO",
+        self:menuText(string.format("%s   %d FRAMES   44.1 KHZ  %d-BIT",
             pkText, job.frames or 0, job.bitDepth or 16),
             bx + 14, y3 + 104, self.fontTiny, C.MINT)
+        if job.pathCopied then
+            self:menuTextRight("PATH COPIED", bx + bw - 14, y3 + 104, self.fontTiny, C.MINT)
+        end
     elseif job and job.state == "error" then
         self:menuText("EXPORT FAILED", bx + 14, y3 + 34, self.fontMed, C.RED)
         self:menuText(self:fitText(tostring(job.err or "UNKNOWN ERROR"), self.fontSmall, bw - 28),
             bx + 14, y3 + 68, self.fontSmall, C.AMBER)
     else
-        self:menuText("READY TO EXPORT", bx + 14, y3 + 28, self.fontMed, C.TEXT)
+        self:menuText("READY TO EXPORT", bx + 14, y3 + 22, self.fontMed, C.TEXT)
+        self:menuTextRight(string.format("44.1 KHZ  %d-BIT  STEREO", bitDepth),
+            bx + bw - 14, y3 + 22, self.fontTiny, C.MUTED)
         self:menuText("PRESS B TO RENDER A 44.1 KHZ STEREO .WAV OF THIS LOOP",
-            bx + 14, y3 + 58, self.fontSmall, C.SILVER)
+            bx + 14, y3 + 50, self.fontSmall, C.SILVER)
+        if liveIsV1 then
+            self:menuText("LIVE ENGINE IS V1 LOVE - FILE IS RENDERED WITH AUDIO ENGINE V2",
+                bx + 14, y3 + 74, self.fontTiny, C.AMBER)
+        end
         local saveDir = (love and love.filesystem and love.filesystem.getSaveDirectory)
             and love.filesystem.getSaveDirectory() or ""
         local dest = (#saveDir > 0) and (saveDir .. "/" .. WavExport.EXPORT_DIR) or WavExport.EXPORT_DIR
         self:menuText("SAVES TO: " .. self:fitText(dest, self.fontTiny, bw - 100),
-            bx + 14, y3 + 90, self.fontTiny, C.MUTED)
+            bx + 14, y3 + 100, self.fontTiny, C.MUTED)
     end
 
     if running then

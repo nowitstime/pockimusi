@@ -405,9 +405,12 @@ Because the DSP core is headless and deterministic, offline export needs **zero 
     - **Loop + Tail (`tail`):** renders 1 pass + reverb/echo ring-out tail (auto-trimmed once silent below −72 dBFS, with gentle 20 ms fade-out if hitting max tail cap).
   - Writes standard **16-bit or 24-bit PCM 44.1 kHz stereo `.wav`** to `exports/pockimusi_<slot>_<timestamp>.wav` inside the save/port folder.
   - Runs chunked (~10 ms per frame via coroutine) so the UI stays responsive with a live export progress bar (`EXPORTING 42%...`) and clean `A` cancel.
-- [x] Add `EXPORT LOOP WAV` page (`EXPORT` sub-page with Mode/Bit-Depth selectors, loop summary, live progress bar, and post-export stats) to the `SELECT + START` Menu ([`src/menu.lua`](../../pockimusi/src/menu.lua) & [`src/ui/chrome/menu.lua`](../../pockimusi/src/ui/chrome/menu.lua)).
+- [x] Add `EXPORT LOOP WAV` page (`EXPORT` sub-page with Mode/Bit-Depth selectors, loop summary, `RENDERED WITH AUDIO ENGINE V2` indicator, live progress bar, post-export stats, and automatic clipboard copy of full exported path) to the `SELECT + START` Menu ([`src/menu.lua`](../../pockimusi/src/menu.lua) & [`src/ui/chrome/menu.lua`](../../pockimusi/src/ui/chrome/menu.lua)).
+- [x] Android WAV export reachability: enabled `t.externalstorage = true` in [`pockimusi/conf.lua`](../../pockimusi/conf.lua), one-time non-destructive Android internal→external save migration in [`src/migrate.lua`](../../pockimusi/src/migrate.lua), and executable internal-storage `.so` extraction in [`src/synth/backend_native.lua`](../../pockimusi/src/synth/backend_native.lua) (avoiding Android's `noexec` external storage on `dlopen`).
+- [x] Per-sound V2 render fingerprint & Sound Check drift guard: committed [`src/synth/v2_hashes.lua`](../../pockimusi/src/synth/v2_hashes.lua) + [`tools/update_v2_hashes.lua`](../../tools/update_v2_hashes.lua) + [`tests/test_sound_hashes.lua`](../../tests/test_sound_hashes.lua); Sound Check now stores `h=<hash>` and auto-invalidates verdicts (preserving `prev=`) on *any* sound render change, including legacy invalidation of `pluck_stab` after fixing its sub-octave span phase-wrap & attack-decay step in [`native/src/voice_formant.c`](../../native/src/voice_formant.c).
 - [ ] **Song export (`EXPORT SONG WAV`):** deferred until Song Mode is finalized (reuses the same isolated offline engine, context swapper, tail trimmer, and WAV writer built here).
-- [x] Tests ([`tests/test_wav_export.lua`](../../tests/test_wav_export.lua)): exports a 2-bar loop with drums + bass + pad + echo/reverb + pump; verifies valid 16-bit & 24-bit RIFF/WAVE headers, exact expected sample count, non-silent stereo separation, peak ≤ −0.3 dBFS, bit-for-bit determinism across runs, tail capture/auto-trim, live-session non-interference across multi-frame chunks, and full Menu UI flow.
+- [ ] User export reachability check on Windows desktop and Android laptop (confirm exported `.wav` opens cleanly).
+- [x] Tests ([`tests/test_wav_export.lua`](../../tests/test_wav_export.lua)): exports a 2-bar loop with drums + bass + pad + echo/reverb + pump; verifies valid 16-bit & 24-bit RIFF/WAVE headers, exact expected sample count, non-silent stereo separation, peak ≤ −0.3 dBFS, bit-for-bit determinism across runs, tail capture/auto-trim, live-session non-interference across multi-frame chunks, clipboard path copy, `t.externalstorage = true`, and full Menu UI flow.
 
 ---
 
@@ -437,8 +440,8 @@ Bring the **full** Audio Engine v2 (all 10 FX, stereo, resonant filters, limiter
 
 ### N7 · Cross-Platform CI Packaging, Docs & Optional v2 Controls
 
-- [ ] Update [.github/workflows/ci.yml](../../.github/workflows/ci.yml):
-  - Install Zig, run `zig build test` (C unit tests), run `luajit tests/run.lua` (both `backend_love` and `backend_native`!).
+- [x] Update [.github/workflows/ci.yml](../../.github/workflows/ci.yml):
+  - Install Zig, run `zig build test` (C unit tests), run `luajit tests/run.lua` (both `backend_love` and `backend_native`!), and run `node tests/test_wasm_bridge.js`.
 - [ ] Update [.github/workflows/release.yml](../../.github/workflows/release.yml):
   - Cross-compile `native/` once and bundle the matching shared library into every platform package:
     - **PortMaster (`Pockimusi-portmaster.zip`):** `pockimusi/libs/libpockidsp.so` (`aarch64-linux-gnu.2.31`), set library path in [Pockimusi.sh](../../Pockimusi.sh).
@@ -446,7 +449,7 @@ Bring the **full** Audio Engine v2 (all 10 FX, stereo, resonant filters, limiter
     - **Windows (`Pockimusi-win64.zip`):** `pockidsp.dll` (`x86_64-windows-gnu`) beside `Pockimusi.exe`.
     - **macOS (`Pockimusi-macos.zip`):** universal `libpockidsp.dylib` (`lipo` of `x86_64` + `arm64`) inside `Pockimusi.app/Contents/Frameworks/`.
     - **Universal `Pockimusi.love`:** stays pure-Lua universal (auto-uses `backend_native` if a platform lib is beside it, otherwise cleanly falls back to `backend_love`).
-- [ ] Update [.github/workflows/web.yml](../../.github/workflows/web.yml):
+- [x] Update [.github/workflows/web.yml](../../.github/workflows/web.yml):
   - Compile `pockidsp.wasm` with Zig and copy `pockidsp.wasm`, `pockidsp-worklet.js`, `pockidsp-bridge.js` into `dist-web/`.
 - [ ] **Optional v2-unlocked UI rows (evaluate before adding — keep pages uncluttered per §4):**
   - Mix page: per-track `PAN` (L/C/R).

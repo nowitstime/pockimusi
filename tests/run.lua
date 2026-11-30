@@ -20,6 +20,7 @@ local FILES = {
     "test_native_backend",
     "test_web_backend",
     "test_soundcheck",
+    "test_sound_hashes",
     "test_wav_export",
     "test_voices",
     "test_bass",
