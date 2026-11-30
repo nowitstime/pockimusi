@@ -94,6 +94,7 @@ typedef struct {
     uint32_t active_voices;
     uint32_t xruns;       /* audio buffer underruns (diagnostics) */
     uint32_t cmd_drops;   /* dropped commands if SPSC ring or pending queue overflowed */
+    uint32_t nan_resets;  /* self-heal resets triggered by any non-finite DSP output */
 } PockiTelemetry;
 
 /* Lifecycle & memory (zero malloc inside core) */
@@ -136,8 +137,9 @@ POCKI_API void pocki_render_i16(PockiEngine *eng, int16_t *interleaved_lr, uint3
 POCKI_API void pocki_read_telemetry(const PockiEngine *eng, PockiTelemetry *out);
 POCKI_API void pocki_record_xrun(PockiEngine *eng);
 
-/* Worst-case 24-voice + full FX benchmark helper (runs on an isolated engine) */
+/* Worst-case 24-voice + full FX benchmark helpers (run on an isolated engine) */
 POCKI_API void pocki_bench_setup(PockiEngine *eng);
+POCKI_API void pocki_bench_setup_heavy(PockiEngine *eng);
 
 /* Optional native audio output shim (Shim B: miniaudio.h).
  * Available in desktop/PortMaster shared libs; stubbed out on wasm32/MCU. */

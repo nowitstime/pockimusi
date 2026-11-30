@@ -99,6 +99,7 @@ static void pocki_publish_telemetry(PockiEngine *eng) {
     snap.active_voices = active;
     snap.xruns = atomic_load_explicit(&eng->xruns, memory_order_relaxed);
     snap.cmd_drops = atomic_load_explicit(&eng->cmd_drops, memory_order_relaxed);
+    snap.nan_resets = atomic_load_explicit(&eng->nan_resets, memory_order_relaxed);
 
     uint32_t seq = atomic_load_explicit(&eng->telem_seq, memory_order_relaxed);
     atomic_store_explicit(&eng->telem_seq, seq + 1u, memory_order_release);
@@ -109,7 +110,7 @@ static void pocki_publish_telemetry(PockiEngine *eng) {
 
 int pocki_init(PockiEngine *eng, float sample_rate, uint32_t seed) {
     if (!eng) return 0;
-    if (sample_rate < 8000.0f || sample_rate > 192000.0f) sample_rate = 44100.0f;
+    if (!pocki_isfinite(sample_rate) || sample_rate < 8000.0f || sample_rate > 192000.0f) sample_rate = 44100.0f;
     int keep_pcm = (eng->pcm_bank.magic == POCKI_PCM_MAGIC && eng->pcm_bank.sr == sample_rate);
     pocki_memzero(eng, offsetof(PockiEngine, pcm_bank));
     eng->sample_rate = sample_rate;
@@ -121,6 +122,7 @@ int pocki_init(PockiEngine *eng, float sample_rate, uint32_t seed) {
     atomic_init(&eng->telem_seq, 0u);
     atomic_init(&eng->xruns, 0u);
     atomic_init(&eng->cmd_drops, 0u);
+    atomic_init(&eng->nan_resets, 0u);
     eng->cmd_seq = 0u;
     if (!keep_pcm) {
         pocki_pcm_bank_init(&eng->pcm_bank, sample_rate, eng->echo[0].l);
@@ -163,11 +165,12 @@ void pocki_read_telemetry(const PockiEngine *eng, PockiTelemetry *out) {
 }
 
 /* --------------------------------------------------------------------------
- * Public Lock-Free Producer Command Functions
+ * Public Lock-Free Producer Command Functions (validated against NaN / Inf)
  * -------------------------------------------------------------------------- */
 int pocki_cmd_note_on(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,
                       uint8_t track, uint16_t patch_idx, float semis, float vel,
                       const PockiNoteOpts *opts) {
+    if (!pocki_isfinite(semis)) return 0;
     PockiCmd cmd;
     pocki_memzero(&cmd, sizeof(cmd));
     cmd.type = CMD_NOTE_ON;
@@ -175,20 +178,29 @@ int pocki_cmd_note_on(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,
     cmd.voice_id = voice_id;
     cmd.track = track;
     cmd.idx = patch_idx;
-    cmd.f0 = semis;
-    cmd.f1 = pocki_clampf(vel, 0.0f, 1.0f);
+    cmd.f0 = pocki_clampf(semis, -96.0f, 96.0f);
+    cmd.f1 = pocki_sanitize(vel, 0.0f, 0.0f, 1.0f);
     if (opts) {
-        cmd.f2 = opts->attack_sec;
-        cmd.f3 = opts->release_sec;
-        cmd.f4 = opts->glide_from;
-        cmd.f5 = opts->glide_rate;
-        cmd.f6 = pocki_clampf(opts->bright, 0.0f, 1.0f);
-        cmd.f7 = opts->decay_mod > 0.0f ? opts->decay_mod : 1.0f;
+        cmd.f2 = (!pocki_isfinite(opts->attack_sec) || opts->attack_sec < 0.0f)
+               ? -1.0f : pocki_clampf(opts->attack_sec, 0.0f, 10.0f);
+        cmd.f3 = (!pocki_isfinite(opts->release_sec) || opts->release_sec < 0.0f)
+               ? -1.0f : pocki_clampf(opts->release_sec, 0.0f, 20.0f);
+        /* glide_from: non-finite (NaN or Inf) means "no glide" */
+        cmd.f4 = pocki_isfinite(opts->glide_from)
+               ? pocki_clampf(opts->glide_from, -96.0f, 96.0f) : (0.0f / 0.0f);
+        cmd.f5 = (!pocki_isfinite(opts->glide_rate) || opts->glide_rate <= 0.0f)
+               ? 18.0f : pocki_clampf(opts->glide_rate, 0.01f, 500.0f);
+        cmd.f6 = pocki_sanitize(opts->bright, 0.5f, 0.0f, 1.0f);
+        cmd.f7 = (!pocki_isfinite(opts->decay_mod) || opts->decay_mod <= 0.0f)
+               ? 1.0f : pocki_clampf(opts->decay_mod, 0.05f, 8.0f);
         /* Pack move into u8_a (0..255) to keep PockiCmd compact */
-        cmd.u8_a = (uint8_t)(pocki_clampf(opts->move, 0.0f, 1.0f) * 255.0f + 0.5f);
+        cmd.u8_a = (uint8_t)(pocki_sanitize(opts->move, 0.0f, 0.0f, 1.0f) * 255.0f + 0.5f);
         cmd.u8_b = (uint8_t)((opts->vibrato ? 1u : 0u) | (opts->no_attack ? 2u : 0u));
         cmd.u8_c = opts->voice_budget;
-        cmd.i8_a = opts->register_oct;
+        int8_t roct = opts->register_oct;
+        if (roct < -2) roct = -2;
+        if (roct > 9)  roct = 9;
+        cmd.i8_a = roct;
     } else {
         cmd.f2 = -1.0f;
         cmd.f3 = -1.0f;
@@ -210,7 +222,7 @@ int pocki_cmd_note_off(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id, 
     cmd.type = CMD_NOTE_OFF;
     cmd.at_sample = at_sample;
     cmd.voice_id = voice_id;
-    cmd.f0 = damp_sec;
+    cmd.f0 = pocki_sanitize(damp_sec, 0.0f, 0.0f, 20.0f);
     return pocki_push_cmd(eng, &cmd);
 }
 
@@ -230,8 +242,10 @@ int pocki_cmd_voice_pitch(PockiEngine *eng, uint64_t at_sample, uint32_t voice_i
     cmd.type = CMD_VOICE_PITCH;
     cmd.at_sample = at_sample;
     cmd.voice_id = voice_id;
-    cmd.f0 = semis;
-    cmd.f1 = glide_rate;
+    /* Non-finite semis (NaN or Inf) leaves pitch unchanged */
+    cmd.f0 = pocki_isfinite(semis) ? pocki_clampf(semis, -96.0f, 96.0f) : (0.0f / 0.0f);
+    cmd.f1 = (!pocki_isfinite(glide_rate) || glide_rate <= 0.0f)
+           ? 0.0f : pocki_clampf(glide_rate, 0.01f, 500.0f);
     cmd.u8_a = instant ? 1u : 0u;
     return pocki_push_cmd(eng, &cmd);
 }
@@ -243,8 +257,9 @@ int pocki_cmd_voice_tone(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id
     cmd.type = CMD_VOICE_TONE;
     cmd.at_sample = at_sample;
     cmd.voice_id = voice_id;
-    cmd.f0 = bright;
-    cmd.f1 = move;
+    /* Non-finite bright/move (NaN or Inf) leaves that parameter unchanged */
+    cmd.f0 = pocki_isfinite(bright) ? pocki_clampf(bright, 0.0f, 1.0f) : (0.0f / 0.0f);
+    cmd.f1 = pocki_isfinite(move)   ? pocki_clampf(move,   0.0f, 1.0f) : (0.0f / 0.0f);
     return pocki_push_cmd(eng, &cmd);
 }
 
@@ -255,8 +270,8 @@ int pocki_cmd_voice_wobble(PockiEngine *eng, uint64_t at_sample, uint32_t voice_
     cmd.type = CMD_VOICE_WOBBLE;
     cmd.at_sample = at_sample;
     cmd.voice_id = voice_id;
-    cmd.f0 = rate_hz;
-    cmd.f1 = pocki_clampf(depth, 0.0f, 1.0f);
+    cmd.f0 = pocki_sanitize(rate_hz, 0.0f, 0.0f, 40.0f);
+    cmd.f1 = pocki_sanitize(depth, 0.0f, 0.0f, 1.0f);
     cmd.u8_a = shape;
     cmd.u8_b = open ? 1u : 0u;
     return pocki_push_cmd(eng, &cmd);
@@ -265,16 +280,19 @@ int pocki_cmd_voice_wobble(PockiEngine *eng, uint64_t at_sample, uint32_t voice_
 int pocki_cmd_drum(PockiEngine *eng, uint64_t at_sample, uint8_t track,
                    uint16_t drum_idx, float semis, float vel,
                    float decay_mod, float tone) {
+    if (!pocki_isfinite(semis)) return 0;
     PockiCmd cmd;
     pocki_memzero(&cmd, sizeof(cmd));
     cmd.type = CMD_DRUM;
     cmd.at_sample = at_sample;
     cmd.track = track;
     cmd.idx = drum_idx;
-    cmd.f0 = semis;
-    cmd.f1 = pocki_clampf(vel, 0.0f, 1.0f);
-    cmd.f2 = decay_mod > 0.0f ? decay_mod : 1.0f;
-    cmd.f3 = pocki_clampf(tone > 0.0f ? tone : 1.0f, 0.05f, 1.0f);
+    cmd.f0 = pocki_clampf(semis, -96.0f, 96.0f);
+    cmd.f1 = pocki_sanitize(vel, 0.0f, 0.0f, 1.0f);
+    cmd.f2 = (!pocki_isfinite(decay_mod) || decay_mod <= 0.0f)
+           ? 1.0f : pocki_clampf(decay_mod, 0.05f, 8.0f);
+    cmd.f3 = (!pocki_isfinite(tone) || tone <= 0.0f)
+           ? 1.0f : pocki_clampf(tone, 0.05f, 1.0f);
     return pocki_push_cmd(eng, &cmd);
 }
 
@@ -284,7 +302,8 @@ int pocki_cmd_choke_track(PockiEngine *eng, uint64_t at_sample, uint8_t track, f
     cmd.type = CMD_CHOKE_TRACK;
     cmd.at_sample = at_sample;
     cmd.track = track;
-    cmd.f0 = fade_sec > 0.001f ? fade_sec : 0.02f;
+    cmd.f0 = (!pocki_isfinite(fade_sec) || fade_sec <= 0.001f)
+           ? 0.02f : pocki_clampf(fade_sec, 0.001f, 5.0f);
     return pocki_push_cmd(eng, &cmd);
 }
 
@@ -303,15 +322,16 @@ int pocki_cmd_track_mix(PockiEngine *eng, uint8_t track, float vol, float pan,
     cmd.type = CMD_TRACK_MIX;
     cmd.at_sample = 0u;
     cmd.track = track;
-    cmd.f0 = pocki_clampf(vol, 0.0f, 1.5f);
-    cmd.f1 = pocki_clampf(pan, -1.0f, 1.0f);
+    cmd.f0 = pocki_sanitize(vol, 0.8f, 0.0f, 1.5f);
+    cmd.f1 = pocki_sanitize(pan, 0.0f, -1.0f, 1.0f);
     cmd.u8_a = muted ? 1u : 0u;
-    cmd.u8_b = pump_level;
+    cmd.u8_b = (pump_level >= 1u && pump_level <= 4u) ? pump_level : 1u;
     return pocki_push_cmd(eng, &cmd);
 }
 
 int pocki_cmd_track_fx(PockiEngine *eng, uint8_t track, uint8_t slot,
                        uint8_t fx_id, uint8_t on, float amount) {
+    if (slot >= 4u) return 0;
     PockiCmd cmd;
     pocki_memzero(&cmd, sizeof(cmd));
     cmd.type = CMD_TRACK_FX;
@@ -320,7 +340,7 @@ int pocki_cmd_track_fx(PockiEngine *eng, uint8_t track, uint8_t slot,
     cmd.u8_a = slot;
     cmd.u8_b = fx_id;
     cmd.u8_c = on ? 1u : 0u;
-    cmd.f0 = pocki_clampf(amount, 0.0f, 1.0f);
+    cmd.f0 = pocki_sanitize(amount, 0.5f, 0.0f, 1.0f);
     return pocki_push_cmd(eng, &cmd);
 }
 
@@ -330,10 +350,10 @@ int pocki_cmd_master(PockiEngine *eng, float vol, float fade, float bpm,
     pocki_memzero(&cmd, sizeof(cmd));
     cmd.type = CMD_MASTER;
     cmd.at_sample = 0u;
-    cmd.f0 = pocki_clampf(vol, 0.0f, 1.0f);
-    cmd.f1 = pocki_clampf(fade, 0.0f, 1.0f);
-    cmd.f2 = pocki_clampf(bpm, 30.0f, 300.0f);
-    cmd.f3 = pocki_clampf(beat_phase, 0.0f, 1.0f);
+    cmd.f0 = pocki_sanitize(vol, 0.85f, 0.0f, 1.0f);
+    cmd.f1 = pocki_sanitize(fade, 1.0f, 0.0f, 1.0f);
+    cmd.f2 = pocki_sanitize(bpm, 115.0f, 30.0f, 300.0f);
+    cmd.f3 = pocki_sanitize(beat_phase, 0.0f, 0.0f, 1.0f);
     cmd.u8_a = playing ? 1u : 0u;
     cmd.u8_b = live_fx_mask;
     return pocki_push_cmd(eng, &cmd);
@@ -649,8 +669,14 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
     float mix_l[64], mix_r[64];
     float rev_l[64], rev_r[64];
     for (uint32_t n = 0; n < frames; n++) {
-        mix_l[n] = bus_l[POCKI_NUM_TRACKS][n];
-        mix_r[n] = bus_r[POCKI_NUM_TRACKS][n];
+        float al = bus_l[POCKI_NUM_TRACKS][n];
+        float ar = bus_r[POCKI_NUM_TRACKS][n];
+        if (!pocki_isfinite(al) || !pocki_isfinite(ar)) {
+            al = 0.0f; ar = 0.0f;
+            atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
+        }
+        mix_l[n] = al;
+        mix_r[n] = ar;
         rev_l[n] = 0.0f;
         rev_r[n] = 0.0f;
     }
@@ -835,6 +861,58 @@ void pocki_bench_setup(PockiEngine *eng) {
         opts.register_oct = (t == 3u) ? 3 : 4;
         for (int n = 0; n < 6; n++) {
             pocki_cmd_note_on(eng, 0u, vid++, t, patch, chord[n], 0.45f, &opts);
+        }
+    }
+}
+
+/* Heavy worst-case scene (review item #2): 4 tracks x 6-voice chords on the
+ * heaviest patches (odd_just, bass_neuro, odd_gong, odd_shepard), all 4 FX
+ * slots active with chorus/punch/flange/space + PUMP on. */
+void pocki_bench_setup_heavy(PockiEngine *eng) {
+    if (!eng) return;
+    pocki_cmd_master(eng, 0.85f, 1.0f, 140.0f, 1u, 0.0f, 0u);
+
+    pocki_cmd_track_mix(eng, 1u, 0.75f, -0.45f, 0u, 4u);
+    pocki_cmd_track_fx(eng, 1u, 0u, POCKI_FX_PUNCH,  1u, 0.65f);
+    pocki_cmd_track_fx(eng, 1u, 1u, POCKI_FX_CHORUS, 1u, 0.55f);
+    pocki_cmd_track_fx(eng, 1u, 2u, POCKI_FX_FLANGE, 1u, 0.45f);
+    pocki_cmd_track_fx(eng, 1u, 3u, POCKI_FX_SPACE,  1u, 0.50f);
+
+    pocki_cmd_track_mix(eng, 2u, 0.75f, -0.15f, 0u, 3u);
+    pocki_cmd_track_fx(eng, 2u, 0u, POCKI_FX_PUNCH,  1u, 0.65f);
+    pocki_cmd_track_fx(eng, 2u, 1u, POCKI_FX_CHORUS, 1u, 0.55f);
+    pocki_cmd_track_fx(eng, 2u, 2u, POCKI_FX_FLANGE, 1u, 0.45f);
+    pocki_cmd_track_fx(eng, 2u, 3u, POCKI_FX_SPACE,  1u, 0.50f);
+
+    pocki_cmd_track_mix(eng, 3u, 0.75f,  0.15f, 0u, 4u);
+    pocki_cmd_track_fx(eng, 3u, 0u, POCKI_FX_PUNCH,  1u, 0.65f);
+    pocki_cmd_track_fx(eng, 3u, 1u, POCKI_FX_CHORUS, 1u, 0.55f);
+    pocki_cmd_track_fx(eng, 3u, 2u, POCKI_FX_FLANGE, 1u, 0.45f);
+    pocki_cmd_track_fx(eng, 3u, 3u, POCKI_FX_SPACE,  1u, 0.50f);
+
+    pocki_cmd_track_mix(eng, 4u, 0.75f,  0.45f, 0u, 3u);
+    pocki_cmd_track_fx(eng, 4u, 0u, POCKI_FX_PUNCH,  1u, 0.65f);
+    pocki_cmd_track_fx(eng, 4u, 1u, POCKI_FX_CHORUS, 1u, 0.55f);
+    pocki_cmd_track_fx(eng, 4u, 2u, POCKI_FX_FLANGE, 1u, 0.45f);
+    pocki_cmd_track_fx(eng, 4u, 3u, POCKI_FX_SPACE,  1u, 0.50f);
+
+    static const float chord[6] = { 0.0f, 4.0f, 7.0f, 11.0f, 14.0f, 19.0f };
+    static const uint16_t heavy_patches[4] = { 28u, 7u, 31u, 27u }; /* odd_just, bass_neuro, odd_gong, odd_shepard */
+    PockiNoteOpts opts;
+    pocki_memzero(&opts, sizeof(opts));
+    opts.attack_sec = 0.01f;
+    opts.release_sec = 0.5f;
+    opts.glide_from = 0.0f / 0.0f;
+    opts.glide_rate = 18.0f;
+    opts.bright = 0.70f;
+    opts.move = 0.65f;
+    opts.vibrato = 1u;
+
+    uint32_t vid = 1u;
+    for (uint8_t t = 1u; t <= 4u; t++) {
+        opts.register_oct = (t == 2u) ? 3 : 4;
+        for (int n = 0; n < 6; n++) {
+            pocki_cmd_note_on(eng, 0u, vid++, t, heavy_patches[t - 1u], chord[n], 0.45f, &opts);
         }
     }
 }

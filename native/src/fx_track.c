@@ -97,30 +97,40 @@ void pocki_fx_track_refresh(PockiEngine *eng, PockiTrackBus *b) {
         pocki_svf_set(&b->svf_l, fc, q, sr);
         pocki_svf_set(&b->svf_r, fc, q, sr);
     }
+    b->is_idle = 0u;
+    b->idle_samples = 0u;
+}
+
+void pocki_fx_track_reset_one(PockiEngine *eng, int t) {
+    if (t < 0 || t >= POCKI_NUM_TRACKS) return;
+    pocki_memzero(&eng->mod[t], sizeof(eng->mod[t]));
+    pocki_memzero(&eng->echo[t], sizeof(eng->echo[t]));
+    PockiTrackBus *b = &eng->tracks[t];
+    b->svf_l.ic1eq = b->svf_l.ic2eq = 0.0f;
+    b->svf_r.ic1eq = b->svf_r.ic2eq = 0.0f;
+    b->radio_dc_xl = b->radio_dc_yl = 0.0f;
+    b->radio_dc_xr = b->radio_dc_yr = 0.0f;
+    b->drive_prev_l = b->drive_prev_r = 0.0f;
+    b->drive_lp_l   = b->drive_lp_r   = 0.0f;
+    b->comp_env     = 0.0f;
+    b->ring_lp_l    = b->ring_lp_r    = 0.0f;
+    b->rms_env      = 0.0f;
+    b->peak_env     = 0.0f;
+    b->pump_cur     = 1.0f;
+    b->kick_age     = 10.0f;
+    b->idle_samples = POCKI_ECHO_MAX_SAMPLES + 256u;
+    b->is_idle      = 1u;
+    /* Pre-seed echo delay cursor so first wet note starts locked to current BPM */
+    float bpm = pocki_sanitize(eng->bpm, 115.0f, 30.0f, 300.0f);
+    float d_l = pocki_clampf(0.75f * (60.0f / bpm) * eng->sample_rate, 64.0f,
+                             (float)(POCKI_ECHO_MAX_SAMPLES - 4u));
+    eng->echo[t].delay_l_cur = d_l;
+    eng->echo[t].delay_r_cur = pocki_maxf(48.0f, d_l * (2.0f / 3.0f));
 }
 
 void pocki_fx_track_reset(PockiEngine *eng) {
-    pocki_memzero(eng->mod, sizeof(eng->mod));
-    pocki_memzero(eng->echo, sizeof(eng->echo));
     for (int t = 0; t < POCKI_NUM_TRACKS; t++) {
-        PockiTrackBus *b = &eng->tracks[t];
-        b->svf_l.ic1eq = b->svf_l.ic2eq = 0.0f;
-        b->svf_r.ic1eq = b->svf_r.ic2eq = 0.0f;
-        b->radio_dc_xl = b->radio_dc_yl = 0.0f;
-        b->radio_dc_xr = b->radio_dc_yr = 0.0f;
-        b->drive_prev_l = b->drive_prev_r = 0.0f;
-        b->drive_lp_l   = b->drive_lp_r   = 0.0f;
-        b->comp_env     = 0.0f;
-        b->ring_lp_l    = b->ring_lp_r    = 0.0f;
-        b->rms_env      = 0.0f;
-        b->peak_env     = 0.0f;
-        b->pump_cur     = 1.0f;
-        b->kick_age     = 10.0f;
-        /* Pre-seed echo delay cursor so first wet note starts locked to current BPM */
-        float d_l = pocki_clampf(0.75f * (60.0f / eng->bpm) * eng->sample_rate, 64.0f,
-                                 (float)(POCKI_ECHO_MAX_SAMPLES - 4u));
-        eng->echo[t].delay_l_cur = d_l;
-        eng->echo[t].delay_r_cur = pocki_maxf(48.0f, d_l * (2.0f / 3.0f));
+        pocki_fx_track_reset_one(eng, t);
     }
 }
 
@@ -137,6 +147,57 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
     const float span_dt = (float)frames * dt;
     const float inv_n   = 1.0f / (float)frames;
     const float fall    = pocki_maxf(0.0f, 1.0f - span_dt * 6.0f);
+
+    /* Detect active or non-finite track input before entering per-sample FX */
+    int in_active = 0;
+    for (uint32_t n = 0; n < frames; n++) {
+        float l = in_l[n], r = in_r[n];
+        if (!pocki_isfinite(l) || !pocki_isfinite(r)) {
+            pocki_fx_track_reset_one(eng, t);
+            atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
+            return;
+        }
+        if (l != 0.0f || r != 0.0f) in_active = 1;
+    }
+
+    const int wipe_pending_top =
+        (!(b->chorus_on || b->chorus_wet > 1e-4f) && md->chorus_clean_rem > 0u) ||
+        (!(b->flange_on || b->flange_wet > 1e-4f) && md->flange_clean_rem > 0u) ||
+        (!(b->echo_on   || b->echo_wet   > 1e-4f) && ec->clean_rem        > 0u);
+
+    if (in_active) {
+        b->idle_samples = 0u;
+        b->is_idle = 0u;
+    } else if (b->is_idle && !wipe_pending_top) {
+        /* Fast idle gate: input is 0 and all FX/delay/filter tails have flushed to 0 */
+        b->vol_now    = b->vol_target;
+        b->mute_gain  = b->muted ? 0.0f : 1.0f;
+        b->pan_l      = b->pan_l_target;
+        b->pan_r      = b->pan_r_target;
+        b->filter_wet = (b->filter_mode != 0u) ? 1.0f : 0.0f;
+        b->drive_wet  = b->drive_on  ? 1.0f : 0.0f;
+        b->punch_wet  = b->punch_on  ? 1.0f : 0.0f;
+        b->chorus_wet = b->chorus_on ? 1.0f : 0.0f;
+        b->flange_wet = b->flange_on ? 1.0f : 0.0f;
+        b->ring_wet   = b->ring_on   ? 1.0f : 0.0f;
+        b->echo_wet   = b->echo_on   ? 1.0f : 0.0f;
+        b->space_wet  = b->space_on  ? 1.0f : 0.0f;
+        b->kick_age  += span_dt;
+        if (b->pump_level >= 2u && b->pump_level <= 4u && (pump_fallback || b->kick_age < 0.5f || b->pump_cur < 0.999f)) {
+            static const float p_depths[5] = { 0.0f, 0.0f, 0.35f, 0.60f, 0.85f };
+            static const float p_recovs[5] = { 1.0f, 1.0f, 0.16f, 0.24f, 0.32f };
+            float rec = pump_fallback ? pocki_minf(p_recovs[b->pump_level], beat_sec * 0.9f) : p_recovs[b->pump_level];
+            float age = pump_fallback ? (eng->beat_phase * beat_sec) : b->kick_age;
+            float x   = pocki_clampf(age / pocki_maxf(rec, 0.001f), 0.0f, 1.0f);
+            b->pump_cur = 1.0f - p_depths[b->pump_level] * (1.0f - x) * (1.0f - x);
+        } else {
+            b->pump_cur = 1.0f;
+        }
+        if (b->rms_env  > 0.0f) b->rms_env  = pocki_flush_zero(b->rms_env  * fall);
+        if (b->peak_env > 0.0f) b->peak_env = pocki_flush_zero(b->peak_env * fall);
+        return;
+    }
+
     const float wet_step = pocki_minf(1.0f, dt * 160.0f); /* ~6 ms click-free bypass ramp */
 
     /* Active bypass targets */
@@ -443,6 +504,13 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
         xl *= g * pan_l;
         xr *= g * pan_r;
 
+        /* Self-heal: never let any non-finite FX output poison mix or reverb */
+        if (!pocki_isfinite(xl) || !pocki_isfinite(xr)) {
+            pocki_fx_track_reset_one(eng, t);
+            atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
+            return;
+        }
+
         /* 9. SPACE: Shared stereo hall reverb send (post-fader, post-pan, post-pump) */
         if (do_space) {
             spc_wet += (spc_tgt - spc_wet) * wet_step;
@@ -497,4 +565,24 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
     float rms = pocki_sqrtf(sq * inv_n);
     b->rms_env  = pocki_flush_zero(pocki_maxf(rms, b->rms_env * fall));
     b->peak_env = pocki_flush_zero(pocki_maxf(pk,  b->peak_env * fall));
+
+    const int wipe_pending_end =
+        (!do_chorus && md->chorus_clean_rem > 0u) ||
+        (!do_flange && md->flange_clean_rem > 0u) ||
+        (!do_echo   && ec->clean_rem        > 0u);
+
+    if (!in_active && pk == 0.0f && !wipe_pending_end) {
+        uint32_t max_tail = do_echo ? (POCKI_ECHO_MAX_SAMPLES + 256u)
+                          : ((do_chorus || do_flange) ? (uint32_t)(sr * 0.15f)
+                                                      : (uint32_t)(sr * 0.05f));
+        b->idle_samples += frames;
+        if (b->idle_samples >= max_tail) {
+            b->is_idle = 1u;
+            md->chorus_clean_rem = 0u;
+            md->flange_clean_rem = 0u;
+            ec->clean_rem        = 0u;
+        }
+    } else if (pk > 0.0f) {
+        b->idle_samples = 0u;
+    }
 }

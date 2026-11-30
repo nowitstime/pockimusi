@@ -147,12 +147,12 @@ function Synth:shutdown()
     end
 end
 
-function Synth:runAudioBench(audioSecs, blockFrames)
+function Synth:runAudioBench(audioSecs, blockFrames, scene)
     local ok, mod = pcall(require, "src.synth.backend_native")
     if not (ok and type(mod) == "table" and mod.runBench) then
         return { ok = false, err = "backend_native unavailable" }
     end
-    return mod.runBench(audioSecs, blockFrames)
+    return mod.runBench(audioSecs, blockFrames, scene)
 end
 
 function Synth:getAudioDiagnostics()

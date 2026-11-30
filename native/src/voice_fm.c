@@ -179,18 +179,33 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
 
         const int n_modes = is_gong ? 7 : 4;
         const float max_dur = is_gong ? 2.7f : 1.15f;
-        float inc_m[7], env_m[7], mul_m[7], amp_m[7];
+        float inc_m[7], re_m[7], im_m[7], dr_m[7], di_m[7];
+        float pan_l_m[7], pan_r_m[7];
         const float br_tilt = 0.65f + 0.85f * bright;
 
+        /* Span-start damped complex-phasor bank: 0 sinf & 0 expf per sample! */
         for (int k = 0; k < n_modes; k++) {
-            float r = is_gong ? gng_rat[k] : kal_rat[k];
-            float d = is_gong ? gng_dec[k] : kal_dec[k];
-            float a = is_gong ? gng_amp[k] : kal_amp[k];
-            inc_m[k] = pocki_clampf(freq * r * dt, 0.00005f, 0.46f);
-            env_m[k] = pocki_expf(-age * d);
-            mul_m[k] = pocki_expf(-dt * d);
-            amp_m[k] = (k >= 2) ? (a * br_tilt) : a;
+            float r  = is_gong ? gng_rat[k] : kal_rat[k];
+            float d  = is_gong ? gng_dec[k] : kal_dec[k];
+            float a  = is_gong ? gng_amp[k] : kal_amp[k];
+            float ik = pocki_clampf(freq * r * dt, 0.00005f, 0.46f);
+            float ea = ((k >= 2) ? (a * br_tilt) : a) * pocki_expf(-age * d);
+            float dm = pocki_expf(-dt * d);
+            float w  = v->phase[k] * POCKI_TWO_PI;
+            float dw = ik * POCKI_TWO_PI;
+            inc_m[k] = ik;
+            re_m[k]  = pocki_cosf(w) * ea;
+            im_m[k]  = pocki_sinf(w) * ea;
+            dr_m[k]  = pocki_cosf(dw) * dm;
+            di_m[k]  = pocki_sinf(dw) * dm;
+            float pan = (k & 1) ? sw * 0.35f : -sw * 0.35f;
+            pan_l_m[k] = 1.0f + pan;
+            pan_r_m[k] = 1.0f - pan;
         }
+
+        float bloom_rem = is_gong ? pocki_expf(-age * 7.0f) : 0.0f;
+        const float bloom_mul = is_gong ? pocki_expf(-dt * 7.0f) : 1.0f;
+        uint32_t rendered_n = 0u;
 
         for (uint32_t n = 0; n < frames; n++) {
             age += dt;
@@ -203,20 +218,19 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
                 if (env <= 0.0002f) { env = 0.0f; v->kind = VOICE_OFF; break; }
             }
 
-            float bloom = is_gong ? (1.0f - pocki_expf(-age * 7.0f)) : 1.0f;
+            bloom_rem *= bloom_mul;
+            float bloom = is_gong ? (1.0f - bloom_rem) : 1.0f;
             float fade_end = (max_dur - age < 0.05f) ? ((max_dur - age) * 20.0f) : 1.0f;
             float sl = 0.0f, sr_ = 0.0f;
 
             for (int k = 0; k < n_modes; k++) {
-                v->phase[k] += inc_m[k];
-                if (v->phase[k] >= 1.0f) v->phase[k] -= 1.0f;
-                float m = pocki_sinf(v->phase[k] * POCKI_TWO_PI) * amp_m[k] * env_m[k];
+                float nr = re_m[k] * dr_m[k] - im_m[k] * di_m[k];
+                im_m[k]  = re_m[k] * di_m[k] + im_m[k] * dr_m[k];
+                re_m[k]  = nr;
+                float m = im_m[k];
                 if (is_gong && k >= 3 && k <= 5) m *= bloom;
-                env_m[k] *= mul_m[k];
-                /* Alternate partials gently across stereo image */
-                float pan = (k & 1) ? sw * 0.35f : -sw * 0.35f;
-                sl  += m * (1.0f + pan);
-                sr_ += m * (1.0f - pan);
+                sl  += m * pan_l_m[k];
+                sr_ += m * pan_r_m[k];
             }
 
             /* Crisp strike transient (kalimba thumbnail tick / gong mallet shimmer) */
@@ -231,6 +245,13 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
             float e = env * fade_end;
             bl[n] += sl  * e * gain_l;
             br[n] += sr_ * e * gain_r;
+            rendered_n++;
+        }
+
+        const float fn = (float)rendered_n;
+        for (int k = 0; k < n_modes; k++) {
+            float ph = v->phase[k] + inc_m[k] * fn;
+            v->phase[k] = ph - pocki_floorf(ph);
         }
 
     } else {

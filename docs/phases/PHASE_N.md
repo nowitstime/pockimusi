@@ -383,8 +383,13 @@ Complete the full stereo mixing console and effects engine.
   - Gentle master soft-saturation + **true 2.18 ms (96-sample) lookahead brickwall limiter** (amortized O(1) sliding window max, anticipatory attack ramp, ceiling −0.3 dBFS = `0.966`, zero hard digital clipping).
   - **True RMS & peak meters:** per-track + master L/R + `limiterGr` read lock-free into `Synth.meters` every frame (master hot indicator tied to active limiter gain reduction / ceiling).
 - [x] `pocki_reset` (`START` double-tap panic) cleanly zeroes all delay lines, mod lines, reverb tank, master live FX, limiter buffer, and voice states without clicks.
-- [x] Tests: 26/26 C unit tests (all 10 FX individually + stereo width + `PUNCH` amount scaling + BPM-locked `ECHO` + stereo `SPACE` + pan + `PUMP` beat fallback + master live FX + `pocki_reset`); 610/610 Lua tests with `POCKIDSP_REQUIRED=1`.
-- [ ] **📱 RG35XX Plus check:** run all 4 tracks active with 4 FX slots each (including `echo` + `space`), heavy `PUMP`, and live `R2` sweeps at 60 fps. Confirm CPU < 50% of one core, 0 xruns, and clean loudness on the built-in speaker.
+- [x] **N2b–N4 Review Hardening:**
+  - Strict finite/range validation at every `pocki_cmd_*` entry point, bounds-safe `double`-position PCM drum player (`voice_drum.c`), and bus/master non-finite self-healing counted in `PockiTelemetry.nan_resets` (`NAN` on `AUDIO BENCH`).
+  - Span-start recursive complex-phasor oscillators for `odd_just`, `odd_shepard`, `pluck_stab`, `odd_gong`, `kalimba`, and `bass_neuro` — eliminates the 5× heavy-patch CPU cliff (`HEAVY 24v` scene runs at **3.0% core / 33× RT** on VM, matching `TYPICAL 24v` at **3.3% / 30× RT**).
+  - Per-track & master **idle / silent-tail gating** drops pure idle & drained silent-tail CPU from ~5–10 ms/s down to **~0.28 ms/s (0.03% core)** for handheld battery & thermals.
+  - Startup `pocki_init` latency logged at boot (`[Pockimusi] native init N ms`) and shown alongside `TYPICAL` / `HEAVY` / `IDLE` / `NAN RST` on `AUDIO BENCH`.
+- [x] Tests: 30/30 C unit tests (incl. non-finite command hardening, 200-block randomized adversarial stress, idle-gate wake & tail preservation, heavy bench smoke); 611/611 Lua tests with `POCKIDSP_REQUIRED=1`.
+- [ ] **📱 RG35XX Plus check:** run `AUDIO BENCH` (`B` TYPICAL + `Y` HEAVY + `INIT ms` + `IDLE ms`) and play all 4 tracks active with 4 FX slots each (including `echo` + `space`), heavy `PUMP`, and live `R2` sweeps at 60 fps. Confirm TYPICAL < 35%, HEAVY < 50%, 0 xruns, 0 `nan_resets`, and clean loudness on the built-in speaker.
 
 ---
 

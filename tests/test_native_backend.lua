@@ -97,9 +97,11 @@ return {
         Chrome:setLook("CLASSIC")
         Chrome:drawMenu()
 
-        -- Y runs 128-frame block bench; X fires tap test; A returns to ROOT
+        -- Y runs HEAVY scene; L1 toggles 128/256 block; X fires tap test; A returns to ROOT
         H.tap("Y")
-        H.eq(Menu.benchBlock, 128, "Y selects 128-frame block benchmark")
+        H.eq(Menu.benchScene, "heavy", "Y selects HEAVY scene benchmark")
+        H.tap("L1")
+        H.eq(Menu.benchBlock, 128, "L1 toggles 128-frame block benchmark")
         H.tap("X")
         H.truthy(Menu.message and Menu.message:find("TAP TEST", 1, true), "X triggers tap test")
         H.tap("A")
@@ -762,5 +764,44 @@ return {
         BN:shutdown()
         S:selectBackend("love")
         if not ok then error(err, 0) end
+    end },
+
+    -- ------------------------------------------------------------------
+    -- N2b-N4 review hardening: HEAVY bench, initMs, idleMs, nanResets telemetry
+    -- ------------------------------------------------------------------
+    { "AUDIO BENCH runs HEAVY scene, reports initMs/idleMs/nanResets, and draws cleanly", function()
+        local M = H.loadMain()
+        local BN = require("src.synth.backend_native")
+        if not requireNativeOrSkip(BN, "heavy audio bench & diagnostics") then return end
+
+        local S = M.Synth
+        local res = S:runAudioBench(0.25, 256, "heavy")
+        H.truthy(res and res.ok, "heavy bench ok")
+        H.eq(res.scene, "heavy", "scene is heavy")
+        H.eq(res.gatePct, 50.0, "heavy gate is 50%")
+        H.eq(res.nanResets, 0, "heavy bench has 0 nan_resets")
+        H.truthy(type(res.initMs) == "number" and res.initMs >= 0, "initMs reported")
+        H.truthy(type(res.idleMs) == "number" and res.idleMs >= 0, "idleMs reported")
+        H.truthy(res.peakL > 0.1 and res.peakL <= 0.968, "heavy bench peak valid & limited")
+        H.truthy(res.pass, "heavy bench passes")
+
+        local diag = S:getAudioDiagnostics()
+        H.eq(diag.nanResets, 0, "diagnostics exposes nanResets")
+        H.truthy(type(diag.initMs) == "number", "diagnostics exposes initMs")
+
+        local Menu = require("src.menu")
+        local Chrome = require("src.ui.chrome")
+        Menu:openMenu()
+        Menu.waitRelease = false
+        Menu:openBench(256, "heavy")
+        H.eq(Menu.page, "BENCH", "on BENCH page")
+        H.eq(Menu.benchScene, "heavy", "heavy scene active")
+        Chrome:draw()
+        H.tap("L1")
+        H.eq(Menu.benchBlock, 128, "L1 toggled block to 128f")
+        Chrome:draw()
+        H.tap("B")
+        H.eq(Menu.benchScene, "typical", "B ran typical scene")
+        Chrome:draw()
     end },
 }
