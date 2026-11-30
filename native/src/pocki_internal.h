@@ -1,7 +1,8 @@
 /*
  * native/src/pocki_internal.h — Internal DSP Core Structures & Voice Modules
  *
- * Shared across engine.c, voice_sub.c (and Phase N3/N4 voice/FX modules).
+ * Shared across engine.c, presets.c, voice_sub.c, voice_fm.c, voice_formant.c,
+ * voice_ks.c, voice_wave.c, voice_drum.c, and drum_pcm_gen.c (Phase N3).
  * Zero external headers beyond freestanding stdint/stddef/stdatomic.
  */
 
@@ -34,9 +35,23 @@
 #ifndef POCKI_LIMITER_LOOKAHEAD
   #define POCKI_LIMITER_LOOKAHEAD 96 /* ~2.18 ms @ 44.1 kHz */
 #endif
+#ifndef POCKI_KS_SLOTS
+  #define POCKI_KS_SLOTS 12
+#endif
+#ifndef POCKI_KS_MAX_LEN
+  #define POCKI_KS_MAX_LEN 1024 /* down to ~43 Hz @ 44.1 kHz */
+#endif
+#ifndef POCKI_ENABLE_PCM_DRUMS
+  #define POCKI_ENABLE_PCM_DRUMS 1
+#endif
+#ifndef POCKI_PCM_POOL_SAMPLES
+  #define POCKI_PCM_POOL_SAMPLES 524288 /* ~11.88 s mono int16_t (~1.0 MB) */
+#endif
 
 #define POCKI_CMD_MASK (POCKI_CMD_QUEUE_SIZE - 1u)
 #define POCKI_NUM_BUSES (POCKI_NUM_TRACKS + 1) /* 0..3 = tracks 1..4, 4 = aux/click */
+#define POCKI_PCM_MAGIC 0x50434D31u /* "PCM1" */
+#define POCKI_NUM_DRUMS 40
 
 /* Freeverb-style stereo reverb comb/allpass delay lengths @ 44.1 kHz */
 #define REV_C0 1116
@@ -71,7 +86,7 @@ typedef struct {
     uint64_t at_sample;
     uint64_t seq;          /* render-thread arrival order for strict FIFO at equal at_sample */
     uint32_t voice_id;
-    uint16_t idx;          /* patch_idx or drum_idx */
+    uint16_t idx;          /* patch_idx (1..34) or drum_idx (1..40) */
     uint8_t  type;
     uint8_t  track;        /* 1..4, 0/5 = aux */
     uint8_t  u8_a;         /* slot / instant / shape / muted / fx_id / playing */
@@ -89,7 +104,7 @@ typedef struct {
 } PockiCmd;
 
 /* --------------------------------------------------------------------------
- * Voice & Subtractive Preset Types
+ * Voice Topologies & Preset Structs (Phase N3: all 5 pitched + 40 drums)
  * -------------------------------------------------------------------------- */
 enum {
     VOICE_OFF = 0,
@@ -104,19 +119,45 @@ enum {
 };
 
 enum {
+    TOPO_SUB = 0,
+    TOPO_FM = 1,
+    TOPO_FORMANT = 2,
+    TOPO_KS = 3,
+    TOPO_WAVE = 4
+};
+
+enum {
     SUB_OSC_SAW = 0,
     SUB_OSC_SQUARE = 1,
     SUB_OSC_SINE = 2,
     SUB_OSC_UNISON2 = 3,   /* stereo pair (+/- detune) + optional sub */
-    SUB_OSC_UNISON4 = 4    /* lush 4-saw stereo ensemble (pad_warm / supersaw) */
+    SUB_OSC_UNISON4 = 4,   /* lush 4-saw stereo ensemble */
+    SUB_OSC_HOOVER3 = 5,   /* 3 detuned 30%-width pulses (bass_hoover) */
+    SUB_OSC_SUPERSAW5 = 6, /* 5 wide detuned saws (lead_supersaw) */
+    SUB_OSC_SWARM3 = 7     /* 3 tight beating saws (odd_swarm) */
+};
+
+enum {
+    FM_MODE_DUAL = 0,      /* carrier + mod1 + mod2 (keys, bell, harp, rhodes) */
+    FM_MODE_MODAL = 1,     /* multi-partial inharmonic modal (kalimba, gong) */
+    FM_MODE_REVERSE = 2    /* reverse FM pluck r = dur - t (odd_reverse) */
+};
+
+enum {
+    FORMANT_MODE_VOWEL = 0,    /* saw/FM excitation -> parallel F1/F2/F3 SVFs + air */
+    FORMANT_MODE_ADDITIVE = 1  /* drawbar / harmonic ratio additive bank (stab/shepard/just) */
 };
 
 typedef struct {
     uint8_t osc_mode;       /* SUB_OSC_* */
     uint8_t sub_wave;       /* 0=none, 1=sine -1oct, 2=square -1oct */
+    uint8_t one_shot;       /* 1 if decays naturally without held loop */
     float   sub_mix;        /* 0..1 */
     float   detune_cents;   /* fixed-cent stereo detune */
     float   stereo_width;   /* 0..1 */
+    float   pulse_width;    /* 0.1..0.9 for square/pulse modes */
+    float   air_mix;        /* filtered breath/noise mix (pad_atmos) */
+    float   click_mix;      /* short transient click (bass_sub / bass_dnbsub) */
     float   cutoff_base;    /* base cutoff Hz when bright=0, fenv=0 */
     float   bright_oct;     /* octaves swept by bright (0..1) */
     float   fenv_oct;       /* octaves swept by filter envelope */
@@ -126,7 +167,7 @@ typedef struct {
     float   res_q;          /* filter resonance Q */
     float   vel_to_cut;     /* velocity -> extra cutoff octaves */
     float   drive;          /* gentle post-filter saturation (1.0 = clean) */
-    float   pitch_env_semi; /* initial pitch drop semitones (e.g. +14 for 808) */
+    float   pitch_env_semi; /* initial pitch drop/dip semitones */
     float   pitch_env_dec;  /* pitch envelope decay sec */
     float   amp_atk;        /* default amp attack sec */
     float   amp_dec;        /* amp decay to sustain (0 = none) */
@@ -136,24 +177,66 @@ typedef struct {
 } PockiSubPreset;
 
 typedef struct {
+    uint8_t fm_mode;        /* FM_MODE_* */
+    uint8_t one_shot;       /* 1 for harp/kalimba/gong/reverse */
+    float   carrier_ratio;  /* 1.0 (or 2.0 for C5 glass bell) */
+    float   mod1_ratio;
+    float   mod1_index;
+    float   mod1_sus;       /* sustained residual index */
+    float   mod1_dec;       /* decay rate (1/s) */
+    float   mod2_ratio;
+    float   mod2_index;
+    float   mod2_dec;       /* decay rate (1/s) */
+    float   feedback;       /* carrier/mod self-feedback */
+    float   sub_mix;        /* optional -1 oct sine warmth (harp) */
+    float   stereo_width;
+    float   amp_atk;
+    float   amp_dec;        /* sec (or total dur for reverse) */
+    float   amp_sus;
+    float   amp_rel;
+    float   out_gain;
+} PockiFmPreset;
+
+typedef struct {
+    uint8_t fmt_mode;       /* FORMANT_MODE_* */
+    uint8_t one_shot;       /* 1 for pluck_stab */
+    uint8_t exc_type;       /* 0=saw, 1=FM growl (neuro), 2=harmonic pulse (throat) */
+    float   f1_dark, f2_dark, f3_dark;
+    float   f1_bright, f2_bright, f3_bright;
+    float   q1, q2, q3;
+    float   env_open_rate;  /* attack formant sweep speed (odd_talk: oo->ah) */
+    float   breath_mix;     /* filtered breath air (pad_vox/choir) */
+    float   sub_mix;        /* -1 oct sine sub anchor (bass_neuro) */
+    float   detune_cents;
+    float   stereo_width;
+    float   drive;
+    float   amp_atk;
+    float   amp_dec;
+    float   amp_sus;
+    float   amp_rel;
+    float   out_gain;
+} PockiFormantPreset;
+
+typedef struct {
     uint8_t  kind;         /* VOICE_OFF / VOICE_PITCHED / VOICE_DRUM */
+    uint8_t  topo;         /* TOPO_* for pitched voices */
     uint8_t  track_bus;    /* 0..3 = tracks 1..4, 4 = aux */
     uint8_t  env_stage;
-    uint8_t  osc_mode;     /* SUB_OSC_* */
+    uint8_t  osc_mode;     /* SUB_OSC_* / FM_MODE_* / FORMANT_MODE_* */
     uint8_t  sub_wave;     /* 0=none, 1=sine, 2=square */
+    uint8_t  one_shot;     /* 1 = decays to VOICE_OFF automatically */
     uint8_t  vibrato;
     uint8_t  wob_shape;
     uint8_t  wob_open;
-    uint8_t  drum_cat;     /* 0=kick, 1=snare, 2=hat, 3=perc */
+    uint8_t  drum_cat;     /* 0=kick, 1=snare, 2=hat, 3=cym/perc, 4=pcm */
+    uint8_t  mode_b;       /* extra topology/drum flag */
+    int8_t   ks_slot;      /* 0..POCKI_KS_SLOTS-1 for TOPO_KS, else -1 */
     uint16_t patch_idx;
     uint16_t drum_idx;
     uint32_t voice_id;
     uint64_t born_sample;
 
-    float phase;
-    float phase2;
-    float phase3;
-    float phase4;
+    float phase[8];        /* multi-osc / FM / modal / hat phases */
     float sub_phase;
     float vib_phase;
     float drift_phase;
@@ -164,6 +247,7 @@ typedef struct {
     float reg_shift;
     float glide_rate;
     float vel;
+    float age;
     float env;
     float attack_sec;
     float decay_sec;
@@ -177,41 +261,78 @@ typedef struct {
     float wob_depth;
     float pan_l;
     float pan_r;
+    float out_gain;
 
-    /* Subtractive voice parameters & envelopes (voice_sub.c) */
-    float sub_mix;
-    float detune_cents;
-    float stereo_width;
-    float cutoff_base;
-    float bright_oct;
+    /* Pitch envelope & shared filter envelope */
+    float pitch_env_semi;
+    float pitch_env_val;
+    float pitch_env_dec;
     float fenv_oct;
     float fenv_atk;
     float fenv_dec;
     float fenv_sus;
     float fenv_val;
-    uint8_t fenv_stage; /* 0=atk, 1=dec/sus */
+    uint8_t fenv_stage;
+
+    /* Subtractive / topology parameters */
+    float sub_mix;
+    float detune_cents;
+    float stereo_width;
+    float cutoff_base;
+    float bright_oct;
     float res_q;
     float vel_to_cut;
     float drive;
-    float pitch_env_semi;
-    float pitch_env_val;
-    float pitch_env_dec;
-    float out_gain;
+    float fparam[12];      /* topology-specific runtime state & params */
 
-    /* Drum one-shot state (incl. 6-osc metallic hat bank) */
-    float drum_age;
-    float drum_dur;
-    float drum_f0;
-    float drum_f1;
-    float drum_sweep_k;
-    float drum_decay_k;
-    float drum_tone;
-    float hat_p[6];
+    /* Drum one-shot / PCM state */
+    float    drum_age;
+    float    drum_dur;
+    float    drum_f0;
+    float    drum_f1;
+    float    drum_sweep_k;
+    float    drum_decay_k;
+    float    drum_tone;
+    uint32_t pcm_offset;
+    uint32_t pcm_length;
+    float    pcm_pos;
+    float    pcm_step;
 
-    /* True stereo ZDF SVF pair */
+    /* True stereo SVF pair + 3rd SVF (for 3-formant parallel bank / air HPF) */
     PockiSVF filter_l;
     PockiSVF filter_r;
+    PockiSVF filter_c;
 } PockiVoice;
+
+/* Karplus-Strong plucked string delay pool (voice_ks.c) */
+typedef struct {
+    float    buf[POCKI_KS_MAX_LEN];
+    uint32_t write_pos;
+    float    lp_state;
+    float    dc_x;
+    float    dc_y;
+    uint8_t  in_use;
+} PockiKsLine;
+
+/* C-pre-rendered acoustic break PCM bank (drum_pcm_gen.c) */
+typedef struct {
+    uint32_t offset[3];
+    uint32_t length[3];
+    uint8_t  variant_count;
+    uint8_t  rr_cursor;
+} PockiPcmSlot;
+
+typedef struct {
+    uint32_t     magic;
+    float        sr;
+    uint32_t     used_samples;
+    PockiPcmSlot slots[POCKI_NUM_DRUMS + 1]; /* indexed 1..40 by Catalog drum_idx */
+#if POCKI_ENABLE_PCM_DRUMS
+    int16_t      pool[POCKI_PCM_POOL_SAMPLES];
+#else
+    int16_t      pool[1];
+#endif
+} PockiPcmBank;
 
 typedef struct {
     float   vol_target;
@@ -321,15 +442,59 @@ struct PockiEngine {
     float master_peak_l, master_peak_r;
 
     PockiVoice     voices[POCKI_MAX_VOICES];
+    PockiKsLine    ks_pool[POCKI_KS_SLOTS];
     PockiTrackBus  tracks[POCKI_NUM_BUSES];
     PockiTrackEcho echo[POCKI_NUM_TRACKS];
     PockiReverb    reverb;
     PockiLimiter   limiter;
+
+    /* Keep pcm_bank LAST so pocki_init can preserve pre-rendered PCM across resets */
+    PockiPcmBank   pcm_bank;
 };
 
-/* Subtractive voice module (native/src/voice_sub.c) */
+/* --------------------------------------------------------------------------
+ * Shared Voice Helper & Module Declarations (Phase N3)
+ * -------------------------------------------------------------------------- */
+uint8_t pocki_patch_topology(uint16_t patch_idx);
+void    pocki_get_sub_preset(uint16_t patch_idx, PockiSubPreset *p);
+void    pocki_get_fm_preset(uint16_t patch_idx, PockiFmPreset *p);
+void    pocki_get_formant_preset(uint16_t patch_idx, PockiFormantPreset *p);
+
+/* Common control-rate pitch/envelope helper used by pitched topologies */
+void pocki_voice_init_common(PockiVoice *v, const PockiCmd *c, uint32_t *rng,
+                             float amp_atk, float amp_dec, float amp_sus, float amp_rel,
+                             uint8_t one_shot, float pitch_semi, float pitch_dec);
+float pocki_voice_ctrl_freq(PockiVoice *v, float span_dt, float fx_half_semis,
+                            float *out_wob_mod);
+
+/* 5 pitched topologies */
 void pocki_sub_init_voice(PockiVoice *v, const PockiCmd *c, float sr, uint32_t *rng);
 void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
-                            float sr, float dt, float fx_half_semis);
+                            float sr, float dt, float fx_half_semis, uint32_t *rng);
+
+void pocki_fm_init_voice(PockiVoice *v, const PockiCmd *c, float sr, uint32_t *rng);
+void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
+                           float sr, float dt, float fx_half_semis, uint32_t *rng);
+
+void pocki_formant_init_voice(PockiVoice *v, const PockiCmd *c, float sr, uint32_t *rng);
+void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
+                                float sr, float dt, float fx_half_semis, uint32_t *rng);
+
+void pocki_ks_init_voice(PockiEngine *eng, PockiVoice *v, const PockiCmd *c, float sr);
+void pocki_ks_render_voice(PockiEngine *eng, PockiVoice *v, float *bl, float *br,
+                           uint32_t frames, float sr, float dt, float fx_half_semis);
+
+void pocki_wave_init_voice(PockiVoice *v, const PockiCmd *c, float sr, uint32_t *rng);
+void pocki_wave_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
+                             float sr, float dt, float fx_half_semis);
+
+/* Hybrid drums: 24 real-time electronic + 16 C-pre-rendered acoustic PCM */
+void pocki_pcm_bank_init(PockiPcmBank *bank, float sr, float *scratch8k);
+int  pocki_drum_is_kick(uint16_t drum_idx);
+int  pocki_drum_is_hat_choker(uint16_t drum_idx);
+int  pocki_drum_is_hat_chokeable(uint16_t drum_idx);
+void pocki_drum_init_voice(PockiEngine *eng, PockiVoice *v, const PockiCmd *c, float sr);
+void pocki_drum_render_voice(PockiEngine *eng, PockiVoice *v, float *bl, float *br,
+                             uint32_t frames, float sr, float dt);
 
 #endif /* POCKI_INTERNAL_H */

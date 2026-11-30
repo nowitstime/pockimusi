@@ -100,6 +100,20 @@ static int test_dsp_math_accuracy(void) {
     CHECK(pocki_sqrtf(0.0f) == 0.0f && pocki_sqrtf(-1.0f) == 0.0f, "pocki_sqrtf edge cases");
     CHECK(fabsf(pocki_tanhf(0.0f)) < 1e-6f, "pocki_tanhf(0)");
     CHECK(pocki_tanhf(10.0f) == 1.0f && pocki_tanhf(-10.0f) == -1.0f, "pocki_tanhf saturation");
+    /* Verify tiny-negative expf precision (multiplied 44100x in decay envelopes) */
+    CHECK(fabsf(pocki_expf(0.0f) - 1.0f) < 1e-6f, "pocki_expf(0) exact");
+    {
+        float dm = pocki_expf(-3.5f / 44100.0f);
+        float dm_ref = expf(-3.5f / 44100.0f);
+        CHECK(fabsf(dm - dm_ref) < 1e-6f, "pocki_expf tiny negative precision");
+        float acc = 1.0f;
+        for (int i = 0; i < 44100; i++) acc *= dm;
+        CHECK(fabsf(acc - expf(-3.5f)) < 0.005f, "pocki_expf 1s recursive decay drift < 0.005");
+    }
+    for (int i = 1; i <= 40; i++) {
+        float x = (float)i * 0.37f;
+        CHECK(fabsf(pocki_log2f(x) - log2f(x)) < 1e-4f, "pocki_log2f accuracy");
+    }
     return 1;
 }
 
@@ -665,6 +679,134 @@ static int test_cancel_future_preserves_note_offs(void) {
     return 1;
 }
 
+/* 21. Phase N3: render all 34 pitched patches across all 5 topologies */
+static int test_n3_all_34_patches(void) {
+    PockiEngine *eng = alloc_engine(1337u);
+    CHECK(eng != NULL, "alloc_engine");
+    float buf[256 * 2];
+
+    for (uint16_t pid = 1u; pid <= 34u; pid++) {
+        pocki_init(eng, SR, 1337u + (uint32_t)pid);
+        pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
+        pocki_cmd_track_mix(eng, 1u, 0.80f, 0.0f, 0u, 0u);
+
+        int8_t oct = (pid <= 8u || pid == 29u) ? 3 : 4;
+        PockiNoteOpts opts = default_opts(oct);
+        opts.attack_sec = -1.0f;  /* use preset attack */
+        opts.release_sec = 0.08f; /* fast release for clean silence check */
+        opts.bright = 0.55f;
+        opts.move = 0.35f;
+
+        CHECK(pocki_cmd_note_on(eng, 0u, 100u + (uint32_t)pid, 1u, pid, 0.0f, 0.85f, &opts),
+              "n3 patch note_on");
+
+        /* Render 0.90s active (155 blocks * 256 = 39680 frames, covers odd_reverse @ 0.80s) */
+        float pk = 0.0f;
+        double sq = 0.0;
+        for (int b = 0; b < 155; b++) {
+            if (b == 60) {
+                /* Sweep bright up mid-note to exercise tone control across all topologies */
+                pocki_cmd_voice_tone(eng, 0u, 100u + (uint32_t)pid, 0.85f, 0.45f);
+            }
+            pocki_render(eng, buf, 256u);
+            CHECK(is_finite_buf(buf, 256u), "n3 patch samples finite");
+            float p = peak_buf(buf, 256u);
+            if (p > pk) pk = p;
+            for (int k = 0; k < 512; k++) sq += (double)buf[k] * (double)buf[k];
+        }
+
+        if (pid == 26u) { /* silent patch */
+            CHECK(pk == 0.0f, "patch 26 (silent) outputs exact 0.0");
+        } else {
+            float rms = sqrtf((float)(sq / (double)(155 * 512)));
+            CHECK(pk > 0.02f && rms > 0.005f, "n3 non-silent patch audible");
+            CHECK(pk <= 0.98f, "n3 patch peak <= 0.98");
+        }
+
+        /* Release and render 1.2s -> must reach 0 active voices */
+        pocki_cmd_note_off(eng, 0u, 100u + (uint32_t)pid, 0.05f);
+        for (int b = 0; b < 210; b++) {
+            pocki_render(eng, buf, 256u);
+            CHECK(is_finite_buf(buf, 256u), "n3 patch release finite");
+        }
+        PockiTelemetry t;
+        pocki_read_telemetry(eng, &t);
+        CHECK(t.active_voices == 0u, "n3 patch released cleanly to 0 active voices");
+    }
+
+    free(eng);
+    return 1;
+}
+
+/* 22. Phase N3: render all 40 drums (24 RT + 16 acoustic PCM), hat choke, pump, round-robin */
+static int test_n3_all_40_drums_choke_pump(void) {
+    PockiEngine *eng = alloc_engine(2026u);
+    CHECK(eng != NULL, "alloc_engine");
+    float buf[256 * 2];
+
+    for (uint16_t did = 1u; did <= 40u; did++) {
+        pocki_init(eng, SR, 2026u + (uint32_t)did);
+        pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
+        pocki_cmd_track_mix(eng, 1u, 0.80f, 0.0f, 0u, 0u);
+        CHECK(pocki_cmd_drum(eng, 0u, 1u, did, 0.0f, 0.90f, 1.0f, 0.85f), "n3 drum cmd");
+
+        float pk = 0.0f;
+        /* Render up to 1.6s (276 blocks) covering longest crash (1.40s) + tail */
+        for (int b = 0; b < 276; b++) {
+            pocki_render(eng, buf, 256u);
+            CHECK(is_finite_buf(buf, 256u), "n3 drum samples finite");
+            float p = peak_buf(buf, 256u);
+            if (p > pk) pk = p;
+        }
+        CHECK(pk > 0.01f, "n3 drum audible");
+        CHECK(pk <= 0.98f, "n3 drum peak <= 0.98");
+        PockiTelemetry t;
+        pocki_read_telemetry(eng, &t);
+        CHECK(t.active_voices == 0u, "n3 drum finished cleanly");
+    }
+
+    /* Acoustic hat choke: hat_acoustic (16) must choke hat_half (17) within ~25 ms */
+    pocki_init(eng, SR, 777u);
+    pocki_cmd_drum(eng, 0u, 1u, 17u, 0.0f, 0.95f, 1.0f, 0.85f); /* hat_half (0.32s) */
+    for (int b = 0; b < 6; b++) pocki_render(eng, buf, 256u);    /* ~35 ms */
+    pocki_cmd_drum(eng, 0u, 1u, 16u, 0.0f, 0.95f, 1.0f, 0.85f); /* hat_acoustic (0.14s) chokes hat_half */
+    for (int b = 0; b < 32; b++) pocki_render(eng, buf, 256u);   /* ~185 ms -> both done (hat_half would still be ringing without choke) */
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 0u, "hat_acoustic choked hat_half cleanly");
+
+    /* kick_funk (6) must trigger sidechain PUMP on other tracks (level 4 = HARD) */
+    pocki_init(eng, SR, 888u);
+    pocki_cmd_master(eng, 0.9f, 1.0f, 120.0f, 1u, 0.0f, 0u);
+    pocki_cmd_track_mix(eng, 1u, 0.8f, 0.0f, 0u, 1u);
+    pocki_cmd_track_mix(eng, 2u, 0.8f, 0.0f, 0u, 4u); /* HARD pump on track 2 */
+    pocki_cmd_drum(eng, 0u, 1u, 6u, 0.0f, 1.0f, 1.0f, 0.85f);
+    pocki_render(eng, buf, 128u);
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.pump_now[1] < 0.30f && t.pump_now[0] > 0.99f,
+          "kick_funk triggers sidechain pump ducking on other tracks");
+
+    /* Round-robin variants on snare_funk (12): two consecutive hits must differ */
+    pocki_init(eng, SR, 999u);
+    pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
+    pocki_cmd_track_mix(eng, 1u, 0.80f, 0.0f, 0u, 0u);
+    float h1[512 * 2], h2[512 * 2];
+    pocki_cmd_drum(eng, 0u, 1u, 12u, 0.0f, 0.9f, 1.0f, 0.85f);
+    pocki_render(eng, h1, 512u);
+    for (int b = 0; b < 80; b++) pocki_render(eng, buf, 256u);
+    pocki_cmd_drum(eng, 0u, 1u, 12u, 0.0f, 0.9f, 1.0f, 0.85f);
+    pocki_render(eng, h2, 512u);
+    float max_diff = 0.0f;
+    for (int i = 0; i < 1024; i++) {
+        float d = fabsf(h1[i] - h2[i]);
+        if (d > max_diff) max_diff = d;
+    }
+    CHECK(max_diff > 0.01f, "snare_funk round-robin variants produce distinct hits");
+
+    free(eng);
+    return 1;
+}
+
 static void run_test(const char *name, int (*fn)(void)) {
     if (fn()) {
         printf("  PASS  %s\n", name);
@@ -697,6 +839,8 @@ int main(void) {
     run_test("cmd_drops_telemetry",         test_cmd_drops_telemetry);
     run_test("note_off_cancels_pending",    test_note_off_cancels_pending_note_on);
     run_test("cancel_future_keeps_offs",    test_cancel_future_preserves_note_offs);
+    run_test("n3_all_34_patches",           test_n3_all_34_patches);
+    run_test("n3_all_40_drums_choke_pump",  test_n3_all_40_drums_choke_pump);
     printf("Result: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

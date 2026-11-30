@@ -77,15 +77,15 @@ static inline float pocki_tanf(float x) {
     return pocki_sinf(x) / (pocki_fabsf(c) < 1e-6f ? 1e-6f : c);
 }
 
-/* Fast 2^x via IEEE-754 integer exponent + 5th-order polynomial (< 2e-6 rel error) */
+/* Fast 2^x via centered IEEE-754 exponent + 6th-order polynomial (~1.2e-7 rel error, exact at x=0) */
 static inline float pocki_exp2f(float x) {
     if (x < -126.0f) return 0.0f;
-    if (x > 127.0f)  x = 127.0f;
-    float kf = pocki_floorf(x);
+    if (x > 126.5f)  x = 126.5f;
+    float kf = pocki_floorf(x + 0.5f);
     int32_t k = (int32_t)kf;
-    float f = x - kf;
+    float f = x - kf; /* f in [-0.5, 0.5] -> zero discontinuity at x = 0 */
     float p = 1.0f + f * (0.69314718f + f * (0.24022651f + f * (0.05550411f +
-              f * (0.00961813f + f * 0.00133336f))));
+              f * (0.00961813f + f * (0.00133336f + f * 0.00015404f)))));
     union { uint32_t u; float f; } scale;
     scale.u = (uint32_t)(k + 127) << 23;
     return p * scale.f;
@@ -93,6 +93,24 @@ static inline float pocki_exp2f(float x) {
 
 static inline float pocki_expf(float x) {
     return pocki_exp2f(x * POCKI_LOG2_E);
+}
+
+/* Fast log2(x) for x > 0 via IEEE-754 exponent + atanh series on [1, 2) (< 2e-5 abs error) */
+static inline float pocki_log2f(float x) {
+    if (x <= 0.0f) return -126.0f;
+    union { float f; uint32_t u; } v = { x };
+    float e = (float)((int32_t)((v.u >> 23) & 0xFFu) - 127);
+    v.u = (v.u & 0x007FFFFFu) | 0x3F800000u; /* m in [1, 2) */
+    float u = (v.f - 1.0f) / (v.f + 1.0f);   /* u in [0, 1/3) */
+    float u2 = u * u;
+    float ln_m = 2.0f * u * (1.0f + u2 * (0.33333334f + u2 * (0.20000000f + u2 * 0.14285715f)));
+    return e + ln_m * POCKI_LOG2_E;
+}
+
+/* Zeroing helper (no libc memset dependency for wasm32 / freestanding Android) */
+static inline void pocki_memzero(void *ptr, size_t bytes) {
+    uint8_t *p = (uint8_t *)ptr;
+    for (size_t i = 0; i < bytes; i++) p[i] = 0u;
 }
 
 static inline float pocki_semis_to_hz(float semis, float base_hz) {

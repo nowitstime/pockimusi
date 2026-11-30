@@ -10,7 +10,7 @@ Part of [ROADMAP.md](../ROADMAP.md). Implements [FUTURE_PLANS.md](../FUTURE_PLAN
 
 **Test benches:** the user's everyday benches are, in order, a **Windows desktop** (the main one) and an **Android laptop** (Snapdragon, `arm64`) running the plain `.love` in **LÖVE for Android**; the RG35XX Plus is the target handheld and the CPU floor. Every native step has to work on all three from the plain `.love` (the rolling "Latest build" only rebuilds `Pockimusi.love`), not just in the per-platform release zips.
 
-**Status:** N0 complete ✅ · N1 complete on all 3 benches — Windows desktop (`miniaudio` WASAPI, ≤ 2% CPU / 50× RT, 0 xruns, 0 drops), RG35XX Plus (`miniaudio` ALSA, ~10% CPU, 0 xruns), Android Snapdragon laptop (`QueueableSource`, 1–3% CPU, `JIT: OFF`) ✅ · N2 complete (zero-jitter hardware clock bridge + `voice_sub.c` 6-sound vertical slice) ✅ · N2b complete (`SOUND CHECK` loudness-matched A/B menu page + `v1_levels.lua` + `soundcheck.txt`) ✅ — ready for desktop headphone + 📱 RG35XX translation ear gate; N3–N7 next.
+**Status:** N0 complete ✅ · N1 complete on all 3 benches — Windows desktop (`miniaudio` WASAPI, ≤ 2% CPU / 50× RT, 0 xruns, 0 drops), RG35XX Plus (`miniaudio` ALSA, ~10% CPU, 0 xruns), Android Snapdragon laptop (`QueueableSource`, 1–3% CPU, `JIT: OFF`) ✅ · N2 complete (zero-jitter hardware clock bridge + 6-sound vertical slice) ✅ · N2b complete (`SOUND CHECK` loudness-matched A/B page) ✅ · **N3 code complete** (all 5 topologies / 34 pitched patches + 40 hybrid drums / 16 C-pre-rendered acoustic break drums, all 81 sounds calibrated within ±1.42 dB of v1, `tools/render.py --engine=v1|v2|both`, all 7 targets + `Pockimusi.love` rebuilt) — ready for 🎧 desktop headphones + 📱 RG35XX translation ear sign-off via `MENU -> SOUND CHECK`; N4–N7 next.
 
 **Gate after N2:** N1–N2 are the decision point. If the N2 slice doesn't sound and feel clearly better than v1 on the RG35XX speaker, stop there: keep whatever stands on its own (the sample-accurate timing work, the latency numbers) and rethink before starting N3–N7.
 
@@ -327,24 +327,24 @@ Menu-only audition and ear sign-off tool ([`pockimusi/src/soundcheck.lua`](../..
 
 Scale the validated core to 100% sound-pool coverage with A/B verification against v1.
 
-- [ ] Implement the remaining 4 pitched topologies in C:
-  - `voice_sub.c` — finish unison stereo spread, PWM, noise layer, velocity-to-cutoff, pitch env, resonant LP/BP/HP SVF, wobble LFO hook.
-  - `voice_fm.c` — 2–3 operator phase modulation with feedback, per-op exponential decay, inharmonic ratios (bells/kalimba/gong), and reverse envelope mode (`odd_reverse`).
-  - `voice_formant.c` — harmonic/saw/FM excitation into 2–3 parallel resonant bandpass formant filters (`F1`, `F2`, `F3` morphable via `bright`) + filtered breath noise + drawbar additive mode.
-  - `voice_ks.c` — Karplus-Strong fractional-delay string with pick position & 1-pole damping (`pluck_nylon`, extensible to guitar/bowed strings).
-  - `voice_wave.c` — 32-step 4-bit wavetable with optional SVF (`odd_wave`).
-- [ ] Author declarative preset structs for all **34 pitched patches** in `native/src/presets.c` (mapping table in §6 below), preserving `octave`, `rings`, `sustains`, `overlap`, and `silent` semantics.
-- [ ] Implement `voice_drum.c`:
-  - **24 real-time electronic drums** with continuous velocity-to-filter-cutoff and subtle per-hit noise/pitch micro-variation (no 3× RAM duplication needed).
-  - **PCM one-shot player voice** (linear/Hermite pitch interpolation, velocity low-pass SVF, choke group support, decay envelope).
-- [ ] Implement `drum_pcm_gen.c`: port the **16 acoustic break drum generators** (`snare_funk`, `hat_acoustic`, `hat_half`, `hat_pedal`, `cym_ride_ac`, `cym_bell`, `tom_high`, `tom_low`, `bongo_high`, `bongo_low`, `perc_tamb`, `perc_sidestick`, `cym_crash_ac`, `kick_funk`, `fx_revsnare`, `fx_revcym`, plus `vintage()` room/tape chain) into C startup pre-render (~15 ms on H700, ~2 MB RAM as `int16_t` mono buffers). Keep 2–3 round-robin variants on snares/hats/tambourine/ride/bongos.
-- [ ] Implement choke groups (`hat` group: closed/tick/acoustic/pedal choke open/half) and `KICK`-category sidechain triggers inside C.
-- [ ] Extend [tools/render.py](../../tools/render.py) with `--engine=v1|v2|both`:
-  - Renders every patch, drum, and break through `libpockidsp` via Python `ctypes` / LuaJIT FFI.
+- [x] Implement the remaining 4 pitched topologies in C:
+  - [`native/src/voice_sub.c`](../../native/src/voice_sub.c) — unison stereo spread (`SAW`/`SQUARE`/`SINE`/`UNISON2`/`UNISON4`/`HOOVER3`/`SUPERSAW5`/`SWARM3`), PWM, sub & click/air noise layer, velocity-to-cutoff, pitch env, stereo resonant ZDF SVF, wobble LFO hook.
+  - [`native/src/voice_fm.c`](../../native/src/voice_fm.c) — 2–3 operator phase modulation with feedback, per-op exponential decay, modal inharmonic bank (`pluck_kalimba`, `odd_gong`), and reverse envelope mode (`odd_reverse`).
+  - [`native/src/voice_formant.c`](../../native/src/voice_formant.c) — saw/FM/throat excitation into 3 parallel resonant bandpass formant filters (`F1`, `F2`, `F3` morphable via `bright` / attack envelope) + filtered breath noise + drawbar/additive mode (`pluck_stab`, `odd_shepard`, `odd_just`).
+  - [`native/src/voice_ks.c`](../../native/src/voice_ks.c) — Karplus-Strong fractional-delay string (`12`-slot pool in `PockiEngine`) with pick-position comb notch, DC blocker, 1-pole loop damping, and guitar body resonance (`pluck_nylon`).
+  - [`native/src/voice_wave.c`](../../native/src/voice_wave.c) — 32-step 4-bit quantized handheld wavetable with stereo `move` detune + SVF (`odd_wave`).
+- [x] Author declarative preset structs for all **34 pitched patches** in [`native/src/presets.c`](../../native/src/presets.c) (mapping table in §6 below), preserving `octave`, `rings`, `sustains`, `overlap`, and `silent` semantics, calibrated to within ±1.42 dB of v1 across all 81 catalog sounds (`maxPk ≤ 0.905`).
+- [x] Implement [`native/src/voice_drum.c`](../../native/src/voice_drum.c):
+  - **24 real-time electronic drums** with continuous velocity-to-filter-cutoff, subtle per-hit micro-variation, and natural stereo kit pan.
+  - **PCM one-shot player voice** (linear pitch interpolation, round-robin variant cursor, velocity low-pass SVF, choke group support, decay envelope).
+- [x] Implement [`native/src/drum_pcm_gen.c`](../../native/src/drum_pcm_gen.c): ported all **16 acoustic break drum generators** (`kick_funk`, `snare_funk`, `hat_acoustic`, `hat_half`, `hat_pedal`, `cym_ride_ac`, `cym_bell`, `cym_crash_ac`, `tom_high`, `tom_low`, `bongo_high`, `bongo_low`, `perc_tamb`, `perc_sidestick`, `fx_revsnare`, `fx_revcym`, plus `vintage()` room/tape chain) into C startup pre-render (~1.0 MB `int16_t` mono pool inside `PockiEngine`, stack < 4 KB, preserved across resets) with 2–3 round-robin noise variants.
+- [x] Implement choke groups (`hat` group: closed/tick/acoustic/pedal choke open/half) and `KICK`-category sidechain triggers (including `kick_funk`) inside C.
+- [x] Extend [tools/render.py](../../tools/render.py) with `--engine=v1|v2|both`:
+  - Renders every patch, drum, and break through `libpockidsp` via Python `ctypes` (works with or without `lupa` for `--engine=v2`).
   - Prints automated RMS loudness & peak comparison table (v1 vs. v2) so mix balance stays consistent on existing saves.
-- [ ] **Bonus readiness:** add the initial **Brass** patch wave (`brass_trumpet`, `brass_horns`, `brass_muted`, `brass_stab` from [MUSICAL_PARTS.md](../MUSICAL_PARTS.md) §7.3) cleanly as 4 `voice_sub` presets for `Valves`!
-- [ ] **🎧 + 📱 Ear sign-off per patch group via `SOUND CHECK` before v2 becomes the default.** The RMS table only matches loudness, not character. Work through each group (`BASS`, `LEAD`, `PAD`, `PLUCK`, `ODD`, `DRUMS`, `BREAKS`) on desktop headphones in `MENU -> SOUND CHECK` (with `MATCH ON` and optional `BLIND` mode), tag anything that's off, copy the `soundcheck.txt` report (`SELECT`) back to iterate, and follow with a quick RG35XX Plus speaker/headphone translation pass. As each preset lands in N3, flip its `v2` field in `catalog.lua` to `"done"` (which automatically clears old verdicts while keeping `prev=`). Aim in N3: the same character, cleaner. Until every group is signed off, `"auto"` keeps choosing v1 even when the native library is present.
-- [ ] Tests: C suite renders all 34 patches and 40 drums asserting non-silent, finite (no NaN/Inf), peak ≤ 0.98, clean release to silence; Lua contract suite passes on `backend_native`.
+- [ ] **Bonus readiness (deferred post-N3 sign-off to keep v1/v2 catalog parity):** add the initial **Brass** patch wave (`brass_trumpet`, `brass_horns`, `brass_muted`, `brass_stab` from [MUSICAL_PARTS.md](../MUSICAL_PARTS.md) §7.3) cleanly as 4 `voice_sub` presets for `Valves`!
+- [ ] **🎧 + 📱 Ear sign-off per patch group via `SOUND CHECK` before v2 becomes the default.** All 34 patches, 40 drums, and 7 breaks are now marked `v2 = "done"` in `catalog.lua` / `breaks.lua` (clearing prior placeholder verdicts while keeping `prev=`). Work through each group (`BASS`, `LEAD`, `PAD`, `PLUCK`, `ODD`, `DRUMS`, `BREAKS`) on desktop headphones in `MENU -> SOUND CHECK` (with `MATCH ON` and optional `BLIND` mode), tag anything that's off, copy the `soundcheck.txt` report (`SELECT`) back to iterate, and follow with a quick RG35XX Plus speaker/headphone translation pass. Until every group is signed off, `"auto"` keeps choosing v1 even when the native library is present.
+- [x] Tests: C suite (22/22) renders all 34 patches and 40 drums asserting non-silent (except `silent`), finite, peak ≤ 0.98, clean release to silence, acoustic+electronic hat choke, `kick_funk` pump trigger, round-robin variants, and centered `pocki_exp2f`/`pocki_log2f` precision; Lua contract suite passes with `POCKIDSP_REQUIRED=1`.
 
 ---
 

@@ -30,14 +30,23 @@ fn addCoreSources(b: *std.Build, mod: *std.Build.Module, include_host_miniaudio:
         flags.append("-DPOCKIDSP_BUILDING_DLL=1") catch @panic("OOM");
     }
 
-    mod.addCSourceFile(.{
-        .file = b.path("src/engine.c"),
-        .flags = flags.items,
-    });
-    mod.addCSourceFile(.{
-        .file = b.path("src/voice_sub.c"),
-        .flags = flags.items,
-    });
+    const core_sources = [_][]const u8{
+        "src/engine.c",
+        "src/presets.c",
+        "src/voice_sub.c",
+        "src/voice_fm.c",
+        "src/voice_formant.c",
+        "src/voice_ks.c",
+        "src/voice_wave.c",
+        "src/voice_drum.c",
+        "src/drum_pcm_gen.c",
+    };
+    for (core_sources) |src| {
+        mod.addCSourceFile(.{
+            .file = b.path(src),
+            .flags = flags.items,
+        });
+    }
 
     if (include_host_miniaudio) {
         var hflags = std.ArrayList([]const u8).init(b.allocator);
