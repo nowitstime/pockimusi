@@ -67,6 +67,7 @@ local Menu = {
         { id = "SOUND_CHECK",  label = "SOUND CHECK",  hint = "A/B EVERY SOUND, V1 VS V2 (TEST)" },
         { id = "AUDIO_ENGINE", label = "AUDIO ENGINE", hint = "V2 (DEFAULT) OR V1 ON NEXT BOOT" },
         { id = "AUDIO_SHIM",   label = "AUDIO SHIM",   hint = "V2 OUTPUT: QUEUEABLE (A) OR MINIAUDIO (B) (TEST)" },
+        { id = "OPT", key = "STATS",    label = "STATS",          hint = "FPS, CPU AND BATTERY IN THE CORNER (TEST)" },
     },
 
     open = false,

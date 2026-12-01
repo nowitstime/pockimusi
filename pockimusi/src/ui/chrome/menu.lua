@@ -144,7 +144,8 @@ local SECTIONS = { GOTO = "PATTERNS", COPY = "PATTERNS", CLEAR = "PATTERNS", EXP
                    LIFE = "TEST: TAPE DECK", BEND = "TEST: TAPE DECK", FRAME = "TEST: TAPE DECK",
                    HINTS = "TEST: ONBOARDING",
                    AUDIO_BENCH = "TEST: AUDIO V2", SOUND_CHECK = "TEST: AUDIO V2",
-                   AUDIO_ENGINE = "TEST: AUDIO V2", AUDIO_SHIM = "TEST: AUDIO V2" }
+                   AUDIO_ENGINE = "TEST: AUDIO V2", AUDIO_SHIM = "TEST: AUDIO V2",
+                   STATS = "TEST: TOOLS" }
 
 local function rootValue(self, item)
     if item.id == "SONG" then return Song:isOn() and "ON" or "OFF", Song:isOn() end

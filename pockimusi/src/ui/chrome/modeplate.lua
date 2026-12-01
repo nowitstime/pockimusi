@@ -58,15 +58,18 @@ Chrome.MOCK_OPTS = {
     LIFE     = { "OFF", "ON", "RING", "GLOW" },
     -- footer hint styles (src/ui/chrome/footer.lua, Phase O1)
     HINTS    = { "CLASSIC", "CAPSULE", "TAGGED", "SPLIT" },
+    -- testing (src/ui/chrome/stats.lua)
+    STATS    = { "OFF", "ON" },
 }
 Chrome.MOCK_OPT_ORDER = { "DPAD", "LABELS", "EMBLEM", "ORNAMENT", "TICKS", "MOTION", "BOOT",
-                          "LANES", "ROWS", "INK", "BEND", "HEADER", "FRAME", "RIM", "PLAYHEAD", "LIFE", "HINTS" }
+                          "LANES", "ROWS", "INK", "BEND", "HEADER", "FRAME", "RIM", "PLAYHEAD", "LIFE",
+                          "HINTS", "STATS" }
 -- The defaults: the picks so far (2026-11-29)
 Chrome.mockOpt = { DPAD = "STAR", LABELS = "REVEAL", EMBLEM = "CLEAN",
                    ORNAMENT = "FULL", TICKS = "OFF", MOTION = "ON", BOOT = "ON",
                    LANES = "EVEN", ROWS = "BUTTON", INK = "STAR-RIBBON", HEADER = "DIVIDER",
                    RIM = "OFF", PLAYHEAD = "BAR", LIFE = "ON",
-                   BEND = "LINE", FRAME = "CHAMFER", HINTS = "CLASSIC" }
+                   BEND = "LINE", FRAME = "CHAMFER", HINTS = "CLASSIC", STATS = "OFF" }
 Chrome.MOCK_WING_QUIET = { 0.54, 0.58, 0.66, 1.0 }
 
 -- True when the current page draws a chamfered outer stage frame

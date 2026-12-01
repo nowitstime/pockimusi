@@ -127,6 +127,7 @@ for _, part in ipairs({
     "song",
     "menu",
     "soundcheck",
+    "stats",
 }) do
     require("src.ui.chrome." .. part)(Chrome)
 end
@@ -153,6 +154,7 @@ function Chrome:drawScreen()
     self:drawTapeDeck()
     self:drawPickerShelf()
     self:drawMenu()
+    self:drawStats()
     if self.drawBoot then self:drawBoot() end
 end
 
