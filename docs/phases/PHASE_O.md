@@ -1,0 +1,126 @@
+# Phase O · Onboarding — Working Plan
+
+Part of [ROADMAP.md](../ROADMAP.md). Builds [FUTURE_PLANS.md](../FUTURE_PLANS.md) §4 (clarity pass) and §5 (learning it without help).
+
+**Goal:** someone who has never seen Pockimusi picks it up, makes a loop in the first minute without help, and knows where to find the rest. Onboarding plus a little sound and instrument polish is what stands between today's build and the **alpha** handed to friends, and later the video release.
+
+**Runs alongside Phase N.** Nothing here touches audio.
+
+**Rule for every step:** one step = one or a few commits, app playable, all tests green. New looks go in as menu test switches first (`TEST: ONBOARDING`), the same way the plate and tape deck looks were picked.
+
+---
+
+## 1. Decisions so far (2026-12-01)
+
+| Topic | Decision |
+| :-- | :-- |
+| First boot | Boots into the **empty** loop, as today. A coach walks through a couple of things (§O6). |
+| After the coach | It asks: **listen to a demo loop**, or **keep exploring**. |
+| Demo loop | The user builds it by hand (§O7). It loads without touching the player's own loop. |
+| Footer separators | The ✦ between hints reads as "+": it goes. |
+| `SELECT` | Its two jobs (tap = next track, hold = Track page) must be clear on screen. |
+| Pass-around | The device gets handed between people, so help must not depend on who held it before. This rules out hints that retire per learner (§O2). |
+| Toasts | Duration by kind: some stay longer, some much shorter (§O3). |
+
+---
+
+## 2. What a first-timer meets today (screenshot review, 2026-11-30)
+
+1. **Footer:** the ✦ separators look like plus signs, so `SELECT R2 MIX ✦ L2 R2 ERASE` reads as one long combo. Combos are two caps side by side with nothing joining them.
+2. **Footer:** tap and hold look the same. `SELECT → TRACK` covers both "next track" (tap) and "Track page" (hold).
+3. **Footer:** on settings pages `L1 R1` means *either* key, but it's drawn exactly like the `SELECT R2` combo.
+4. **Never shown on the main screen:** the menu (hold `SELECT+START`) and Live FX (hold `R2`). Switching tracks appears only in the boot toast, for 2.5 s, while the player is looking at the drums.
+5. **Toasts:** switching tracks shows `CHORD HARP · TRACK 2` for 2.4 s. That repeats the header, the stage and the deck, and it hides the hints. Many toasts are instructions written as sentences (`RECORD LATCHED (TAP L2 TO STOP)`), naming buttons in text in three styles (`[SELECT]`, `L2`, `SELECT`).
+6. **Status pill:** `PLAY` (top right) reads like a prompt to press play, and `REC LATCH` is jargon.
+7. **Track C strip:** `C CHORDS 4B · EMPTY - PLAYS IN C MAJ (SELECT TO ADD)` is a lot of concept for minute one.
+8. **Pad:** `FOLLOW - NO CHORDS` reads like an error.
+9. **Drums:** `0 HITS` ×4, `NORMAL` and `REPEAT OFF` are clutter for a beginner.
+10. **Chord Harp:** the compass is labelled bVI, IVm, vii and so on. Chord names (C, F, G, Am) would get newcomers further.
+11. **Menu:** about 30 rows, roughly two thirds of them TEST rows.
+
+---
+
+## 3. Steps
+
+### O1 · Footer redesign 🔧 (test switch built)
+
+`MENU → FOOTER: HINTS` cycles four looks (src/ui/chrome/footer.lua):
+
+| Look | What it does |
+| :-- | :-- |
+| `CLASSIC` | Today's row |
+| `CAPSULE` | A combo is one cap (`SELECT+START`), alternatives are one cap (`L1/R1`), a hold has a bar under its cap, plain gaps between hints |
+| `TAGGED` | Like `CAPSULE`, but a hold says `HOLD` in small letters before its cap |
+| `SPLIT` | The strip in two zones, `TAP` and `HOLD`, each named once |
+
+The new looks also change the content:
+
+- **Resting row:** `L2 RECORD` · `SELECT NEXT TRACK` (tap) · `SELECT SOUND` (hold) · `START CLOCK` (hold) · `SELECT+START MENU` (hold). MIX and ERASE move to the page or record state where their second key is pressed.
+- **Recording:** `L2 STOP` · `L2 PUNCH-IN` (hold) · `L2+R2 ERASE` (hold). While `L2` is held: `LET GO L2 STOP` · `+R2 ERASE`.
+- **Track page:** adds `+R2 MIX`.
+- **Open:** Live FX (hold `R2`) doesn't fit on the resting row any more. It could go on a tip line (§O2), into the coach, or into Help.
+- **To check on the device:** widths. The preview renderer uses DejaVu, and the device fonts may run wider, so `TAGGED` is the tightest fit.
+
+Next, once a look is picked: modifier-held hints everywhere (ROADMAP "Hints only for the held modifier"), and the same caps in toasts and the coach.
+
+### O2 · Help that suits a device passed around ❓ (to workshop)
+
+Hints that retire per learner are out (§1). Options that behave the same for everyone:
+
+- **a. Held-modifier hints:** holding a key shows what it opens. Fully universal; partly built by O1.
+- **b. Tip slot:** one spot on the resting row rotates through extras (Live FX, mutes, Mix, Erase) every so often, the same for everyone.
+- **c. Idle reveal:** after a few seconds with no input, the hints brighten or expand. That catches the person who just picked it up and is hesitating.
+- **d. A `HINTS: FULL / CALM / OFF` setting** in the menu, for owners who know it all.
+
+Leaning: a + c, with d as the owner's escape hatch.
+
+### O3 · Toast audit
+
+Sort all ~140 `showToast` calls into four kinds:
+
+| Kind | Example | Time |
+| :-- | :-- | :-- |
+| **Drop** | The screen already shows it: track switch, values changed on an open settings page | — |
+| **Blip** | Small confirmations: `TEMPO 120`, `PATCH: …` | ~1.2 s |
+| **State** | Things you can't see elsewhere: undo, pattern switch, saved, Song mode | ~2 s |
+| **Warn** | Destructive or blocked: erase, fresh session, `NOTHING TO UNDO`, save failed | ~3 s |
+
+Also: instruction-style toasts move to the hint layer; button names use cap glyphs, not text; any new press of the same kind replaces the toast immediately; and the boot toast goes (the coach takes over).
+
+### O4 · First-minute clarity
+
+Fixes for §2 items 6–10:
+
+- The status pill shows state, not a prompt: a quiet idle state, then `RECORDING`.
+- Track C strip: plain wording while it's empty.
+- Pad: Follow chip text that doesn't read as an error.
+- Drums: hide `0 HITS` and the at-rest `NORMAL` / `REPEAT OFF`.
+- Harp: chord names by default, with roman numerals as an option (❓ confirm).
+
+### O5 · Menu split
+
+- **Main menu:** Patterns (go / copy / clear) · Export WAV · Song mode · **Help ›** (Replay intro, Controls) · Quit.
+- **Lab ›:** Fonts, Look, every TEST row, Audio bench, Sound check, Audio engine, Audio shim.
+- ❓ For the alpha: keep Lab reachable but tucked away, or hide it.
+
+### O6 · First-run coach
+
+The coach runs on the **real screen**, not in a separate mode. A card replaces the footer and one element pulses. Each step finishes when you actually do the thing; there's never a "press B to continue". Nothing blocks, so it needs no skip button.
+
+1. **Hit the face buttons** → done after a few hits
+2. **Tap `L2`, play, tap `L2`** → done when a take with notes lands
+3. **Tap `SELECT`** → you're on the harp
+4. **Hold a direction and press `B`**, which plays chords → "the bass and pad follow these"
+5. **Hold `SELECT+START`** → the menu
+6. **Choice:** listen to a demo loop / keep exploring
+
+It runs on first boot only (a flag in the display settings save) and replays from `MENU → HELP → REPLAY INTRO`. ❓ Does the demo choice appear in the menu, or as a card on the play screen?
+
+### O7 · Defaults and demo
+
+- **Demo loop:** the user builds it on the device. It ships in `assets/` and loads into its own pattern slot, so the player's loop stays where it is.
+- **Defaults:** an ear pass on the four default instruments, their patches, the tempo and the key, after Phase N's sound settles.
+
+### O8 · Alpha hand-off test
+
+[FUTURE_PLANS.md](../FUTURE_PLANS.md) §5 "test unwatched": hand it over with one sentence, leave for 5–10 minutes, then ask to be shown what was made. Note what was never found, not only what was asked.

@@ -62,6 +62,7 @@ local Menu = {
         { id = "OPT", key = "RIM",      label = "DECK: SCALE",    hint = "ONE FRAME WITH THE CHORDS, A GRADUATED EDGE (TEST)" },
         { id = "OPT", key = "PLAYHEAD", label = "DECK: PLAYHEAD", hint = "THE BRIGHT BAR OR A THIN MERIDIAN WITH A SUN (TEST)" },
         { id = "OPT", key = "LIFE",     label = "DECK: LIFE",     hint = "NOTES FLARE, RING OR GLOW AS THEY PLAY (TEST)" },
+        { id = "OPT", key = "HINTS",    label = "FOOTER: HINTS",  hint = "TODAY'S ROW, JOINED CAPS, HOLD WORDS, OR TAP / HOLD ZONES (TEST)" },
         { id = "AUDIO_BENCH",  label = "AUDIO BENCH",  hint = "V2 C99 DSP BENCHMARK & DIAGNOSTICS (TEST)" },
         { id = "SOUND_CHECK",  label = "SOUND CHECK",  hint = "A/B EVERY SOUND, V1 VS V2 (TEST)" },
         { id = "AUDIO_ENGINE", label = "AUDIO ENGINE", hint = "V2 (DEFAULT) OR V1 ON NEXT BOOT" },

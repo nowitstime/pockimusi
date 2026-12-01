@@ -142,6 +142,7 @@ local SECTIONS = { GOTO = "PATTERNS", COPY = "PATTERNS", CLEAR = "PATTERNS", EXP
                    LANES = "TEST: TAPE DECK", ROWS = "TEST: TAPE DECK", INK = "TEST: TAPE DECK",
                    HEADER = "TEST: TAPE DECK", RIM = "TEST: TAPE DECK", PLAYHEAD = "TEST: TAPE DECK",
                    LIFE = "TEST: TAPE DECK", BEND = "TEST: TAPE DECK", FRAME = "TEST: TAPE DECK",
+                   HINTS = "TEST: ONBOARDING",
                    AUDIO_BENCH = "TEST: AUDIO V2", SOUND_CHECK = "TEST: AUDIO V2",
                    AUDIO_ENGINE = "TEST: AUDIO V2", AUDIO_SHIM = "TEST: AUDIO V2" }
 

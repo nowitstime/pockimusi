@@ -58,6 +58,7 @@ Played on the RG35XX Plus and a laptop with a controller throughout; every phase
 | **L** | **Electronic** — no more lab split, grouped instrument picker, tempo to 240, Pump, electronic sounds and acoustic break kits, **Roller**, **Breaks**, **Wobble** | Jungle, drum and bass and EDM; plan in [PHASE_L.md](phases/PHASE_L.md) |
 | **M** | **Song mode** — living pattern slots A–Z, seamless switching, S page, song strip, recording moves & takes | Full song arranging; plan in [PHASE_M.md](phases/PHASE_M.md) |
 | **N** | **Audio engine v2** — portable C99 DSP core (FFI native + WASM AudioWorklet on Web), sample-accurate timing, real-time pitched synths, hybrid drums, 10 stereo FX, master limiter, `.wav` export | Breaks out of v1's mono/60 Hz/OpenAL ceiling and guides instrument polish; plan in [PHASE_N.md](phases/PHASE_N.md) |
+| **O** | **Onboarding** — footer hint redesign, toast audit, first-minute clarity, menu split (Help / Lab), first-run coach, demo loop | What stands between today's build and the alpha for friends; plan in [PHASE_O.md](phases/PHASE_O.md) |
 | **J** | **Patterns / song, `.wav` export, sample loading** | Patterns/song done in M; `.wav` export moves to N5; sample loading stays for later |
 
 Device play (feel, frame rate, boot time, EFX cost, legibility) happens throughout every phase; findings go straight into the working sessions and the [feedback/](feedback/README.md) files.
@@ -239,7 +240,8 @@ The whole app is in testing, so **every** instrument gets a pass, one at a time:
 
 1. **Cleanup** ✅: docs brought up to date with what is built and played; the rename to Pockimusi finished (window title, launcher, `.love`, folders, save folder with a one-time copy of old saves).
 2. **Audio engine v2 (Phase N)** ✅ ([PHASE_N.md](phases/PHASE_N.md)): N0–N7 implemented (native C99 core, Web WASM AudioWorklet, `.wav` loop export, Sound Check, cross-platform CI packaging); **v2 is the default since 2026-11-30** (V1 one menu switch away); device checks (lag, RG35XX bench and speaker, WAV reachability, browsers) and the web late-note fix still to do, then extra sound coverage (brass wave for Valves, etc.).
-3. **Visual work** (the user's): settings-page styles (PLATE and its options), typography, ornament and animation, the tape deck. The picks so far are the defaults (2026-11-29, feedback/pages.md session 4); the test looks stay in the menu until the rest is chosen.
-4. **Instrument passes**, one at a time (above), starting with the revamps: Pad, Chord Harp, Valves.
-5. **Song mode pass** (the user's own): Phase M works but is rough.
-6. Candidates after that: MIDI export (play on the device, finish the grid in a DAW), optional `.wav` sample loading.
+3. **Onboarding (Phase O)** 🔧 ([PHASE_O.md](phases/PHASE_O.md)), alongside the Phase N device checks: footer hint looks on test (`FOOTER: HINTS`), then toasts, clarity, menu split, first-run coach. With some sound and instrument polish, this makes the alpha.
+4. **Visual work** (the user's): settings-page styles (PLATE and its options), typography, ornament and animation, the tape deck. The picks so far are the defaults (2026-11-29, feedback/pages.md session 4); the test looks stay in the menu until the rest is chosen.
+5. **Instrument passes**, one at a time (above), starting with the revamps: Pad, Chord Harp, Valves.
+6. **Song mode pass** (the user's own): Phase M works but is rough.
+7. Candidates after that: MIDI export (play on the device, finish the grid in a DAW), optional `.wav` sample loading.
