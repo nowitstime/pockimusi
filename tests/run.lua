@@ -36,6 +36,7 @@ local FILES = {
     "test_lane",
     "test_autosave",
     "test_migrate",
+    "test_perf",
     "test_menu",
     "test_song",
     "test_catalog",

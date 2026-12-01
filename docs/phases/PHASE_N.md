@@ -10,7 +10,7 @@ Part of [ROADMAP.md](../ROADMAP.md). Implements [FUTURE_PLANS.md](../FUTURE_PLAN
 
 **Test benches:** the user's everyday benches are, in order, a **Windows desktop** (the main one) and an **Android laptop** (Snapdragon, `arm64`) running the plain `.love` in **LÖVE for Android**; the RG35XX Plus is the target handheld and the CPU floor. Every native step has to work on all three from the plain `.love` (the rolling "Latest build" only rebuilds `Pockimusi.love`), not just in the per-platform release zips.
 
-**Status:** N0–N7 complete ✅ · **Audio Engine v2 is the default** on every platform since 2026-11-30 (the user's call, made before the device checks below; `MENU → AUDIO ENGINE` switches back to V1 on the next boot). Still to do: the 📱 device checks (lag on all three test machines, RG35XX HEAVY bench + full-FX jam + speaker check, WAV reachability, live browser listening) and the web late-note fix (Lua reads a ~17 ms-stale worklet clock).
+**Status:** N0–N7 complete ✅ · **Audio Engine v2 is the default** on every platform since 2026-11-30 (the user's call, made before the device checks below; `MENU → AUDIO ENGINE` switches back to V1 on the next boot). Device results so far: v2 judged clearly better by ear; all three test machines and the web build work; on the RG35XX (2026-12-01) the HEAVY bench passes at 28.4% of one core with 0 xruns, and headphone hot-plug works on `miniaudio`. Still to do: a measured tap-to-sound latency number, the 3.5 mm jack and suspend/resume, a full-FX jam on the device, WAV reachability, and the web late-note fix (Lua reads a ~17 ms-stale worklet clock).
 
 **Gate after N2:** N1–N2 are the decision point. If the N2 slice doesn't sound and feel clearly better than v1 on the RG35XX speaker, stop there: keep whatever stands on its own (the sample-accurate timing work, the latency numbers) and rethink before starting N3–N7.
 
@@ -282,6 +282,9 @@ Retire the #1 risk (real-time audio stability, latency, and cross-compilation on
   - [x] **Android Snapdragon laptop (`QueueableSource`):** verified from single `Pockimusi.love` — **1–3% CPU**, `ffi.load` from save dir + `love.thread` working cleanly.
   - [x] **Windows desktop (`miniaudio` WASAPI):** verified from single `Pockimusi.love` — **≤ 2% CPU (19 ms/1s, 50× realtime)**, `JIT: ON`, 0 xruns, 0 drops, 25 voices @ 256 frames.
   - [ ] Confirm RG35XX Plus 10-minute playtest on `miniaudio` (tap-to-sound latency, headphone plug/unplug, PortMaster suspend/resume).
+    - [x] 2026-12-01: plays and feels responsive on `miniaudio`; `QUEUEABLE` sounds worse on the device, so `MINIAUDIO` stays the default there.
+    - [x] Headphone hot-plug: Apple USB-C headphones switch over on plug and unplug with no restart (before this, switching needed a restart). 3.5 mm not tried yet.
+    - [ ] Tap-to-sound latency as a number (phone-recording method above), PortMaster suspend/resume.
 
 ---
 
@@ -343,6 +346,7 @@ Scale the validated core to 100% sound-pool coverage with A/B verification again
   - Renders every patch, drum, and break through `libpockidsp` via Python `ctypes` (works with or without `lupa` for `--engine=v2`).
   - Prints automated RMS loudness & peak comparison table (v1 vs. v2) so mix balance stays consistent on existing saves.
 - [ ] **Bonus readiness (deferred post-N3 sign-off to keep v1/v2 catalog parity):** add the initial **Brass** patch wave (`brass_trumpet`, `brass_horns`, `brass_muted`, `brass_stab` from [MUSICAL_PARTS.md](../MUSICAL_PARTS.md) §7.3) cleanly as 4 `voice_sub` presets for `Valves`!
+- [x] **Ear verdict (2026-12-01):** v2 is clearly better to the user's ears on desktop and the RG35XX, which is why it became the default. A per-group pass in `SOUND CHECK` is still useful for the sound audit before the alpha.
 - [ ] **🎧 + 📱 Ear sign-off per patch group via `SOUND CHECK` before v2 becomes the default.** All 34 patches, 40 drums, and 7 breaks are now marked `v2 = "done"` in `catalog.lua` / `breaks.lua` (clearing prior placeholder verdicts while keeping `prev=`). Work through each group (`BASS`, `LEAD`, `PAD`, `PLUCK`, `ODD`, `DRUMS`, `BREAKS`) on desktop headphones in `MENU -> SOUND CHECK` (with `MATCH ON` and optional `BLIND` mode), tag anything that's off, copy the `soundcheck.txt` report (`SELECT`) back to iterate, and follow with a quick RG35XX Plus speaker/headphone translation pass. Until every group is signed off, `"auto"` keeps choosing v1 even when the native library is present.
 - [x] Tests: C suite (22/22) renders all 34 patches and 40 drums asserting non-silent (except `silent`), finite, peak ≤ 0.98, clean release to silence, acoustic+electronic hat choke, `kick_funk` pump trigger, round-robin variants, and centered `pocki_exp2f`/`pocki_log2f` precision; Lua contract suite passes with `POCKIDSP_REQUIRED=1`.
 
@@ -389,7 +393,7 @@ Complete the full stereo mixing console and effects engine.
   - Per-track & master **idle / silent-tail gating** drops pure idle & drained silent-tail CPU from ~5–10 ms/s down to **~0.28 ms/s (0.03% core)** for handheld battery & thermals.
   - Startup `pocki_init` latency logged at boot (`[Pockimusi] native init N ms`) and shown alongside `TYPICAL` / `HEAVY` / `IDLE` / `NAN RST` on `AUDIO BENCH`.
 - [x] Tests: 30/30 C unit tests (incl. non-finite command hardening, 200-block randomized adversarial stress, idle-gate wake & tail preservation, heavy bench smoke); 611/611 Lua tests with `POCKIDSP_REQUIRED=1`.
-- [ ] **📱 RG35XX Plus check:** run `AUDIO BENCH` (`B` TYPICAL + `Y` HEAVY + `INIT ms` + `IDLE ms`) and play all 4 tracks active with 4 FX slots each (including `echo` + `space`), heavy `PUMP`, and live `R2` sweeps at 60 fps. Confirm TYPICAL < 35%, HEAVY < 50%, 0 xruns, 0 `nan_resets`, and clean loudness on the built-in speaker.
+- [ ] **📱 RG35XX Plus check:** (2026-12-01 HEAVY bench: render 284 ms per 1 s of audio = 3.5× real time, **28.4% of one core**, idle 3 ms/s, 0 `nan_resets`, 0 drops, 0 xruns: passes HEAVY < 50%; it sounds right on the device. Still to do: the TYPICAL number and the full-FX jam.) Run `AUDIO BENCH` (`B` TYPICAL + `Y` HEAVY + `INIT ms` + `IDLE ms`) and play all 4 tracks active with 4 FX slots each (including `echo` + `space`), heavy `PUMP`, and live `R2` sweeps at 60 fps. Confirm TYPICAL < 35%, HEAVY < 50%, 0 xruns, 0 `nan_resets`, and clean loudness on the built-in speaker.
 
 ---
 
@@ -433,7 +437,7 @@ Bring the **full** Audio Engine v2 (all 10 FX, stereo, resonant filters, limiter
   - Auto-selected when `love.system.getOS() == "Web"`; scales timestamps & `sample_pos` transparently between Looper's 44.1 kHz clock and 44.1/48 kHz browser hardware rates; falls back cleanly to `backend_love.lua` if `AudioWorklet` is unavailable.
   - Batches all frame commands into one compact `@@PDSP:` line per `Synth:update(dt)`.
 - [x] Automated end-to-end verification ([`tests/test_wasm_bridge.js`](../../tests/test_wasm_bridge.js) + [`tests/test_web_backend.lua`](../../tests/test_web_backend.lua)): exercises real compiled `pockidsp.wasm` + `PockiDspProcessor` + `PockiDspBridge` + `tools/web_theme.py` + `backend_web.lua` under Node.js & LuaJIT (wired into CI).
-- [ ] Live browser smoke-check in Chrome, Firefox, and Safari (desktop + mobile) on GitHub Pages with keyboard and USB gamepad.
+- [ ] Live browser smoke-check in Chrome, Firefox, and Safari (desktop + mobile) on GitHub Pages with keyboard and USB gamepad. (2026-12-01: the web build has been tested and works and looks good; which browsers wasn't logged.)
 - [x] Update [`README.md`](../../README.md) to remove the "Browser Audio: EFX disabled" caveat.
 
 ---

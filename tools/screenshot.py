@@ -26,6 +26,7 @@ FONT_FILE = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 
 # Each scene is Lua run after boot, using the tests/helpers.lua input helpers
 SCENES = {
+    "stats": 'local C = require("src.ui.chrome"); C:setMockOpt("STATS", "ON"); local P = require("src.perf"); H.play(0.2); P.fps, P.frameMs, P.cpu, P.battery, P.charging = 60, 16.7, 0.284, 84, false; P.update = function() end',
     "menu": 'H.hold("SELECT", "START"); H.play(1.1); H.release("SELECT", "START"); H.play(0.1)',
     "menu-save": 'local P = require("src.patterns"); local L = require("src.looper");'
                  ' local function put(slot, act, n, len) local t = L.tracks[slot]; for i = 0, n - 1 do t.events[#t.events + 1] = { tick = math.floor(i * L:getLoopTicks() / n), len = len or 0, action = act, vel = 0.8, degree = 1, octave = 0 } end end;'

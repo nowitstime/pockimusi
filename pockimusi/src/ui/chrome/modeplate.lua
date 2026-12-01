@@ -56,15 +56,17 @@ Chrome.MOCK_OPTS = {
     RIM      = { "OFF", "SCALE" },
     PLAYHEAD = { "BAR", "MERIDIAN" },
     LIFE     = { "OFF", "ON", "RING", "GLOW" },
+    -- testing (src/ui/chrome/stats.lua)
+    STATS    = { "OFF", "ON" },
 }
 Chrome.MOCK_OPT_ORDER = { "DPAD", "LABELS", "EMBLEM", "ORNAMENT", "TICKS", "MOTION", "BOOT",
-                          "LANES", "ROWS", "INK", "BEND", "HEADER", "FRAME", "RIM", "PLAYHEAD", "LIFE" }
+                          "LANES", "ROWS", "INK", "BEND", "HEADER", "FRAME", "RIM", "PLAYHEAD", "LIFE", "STATS" }
 -- The defaults: the picks so far (2026-11-29)
 Chrome.mockOpt = { DPAD = "STAR", LABELS = "REVEAL", EMBLEM = "CLEAN",
                    ORNAMENT = "FULL", TICKS = "OFF", MOTION = "ON", BOOT = "ON",
                    LANES = "EVEN", ROWS = "BUTTON", INK = "STAR-RIBBON", HEADER = "DIVIDER",
                    RIM = "OFF", PLAYHEAD = "BAR", LIFE = "ON",
-                   BEND = "LINE", FRAME = "CHAMFER" }
+                   BEND = "LINE", FRAME = "CHAMFER", STATS = "OFF" }
 Chrome.MOCK_WING_QUIET = { 0.54, 0.58, 0.66, 1.0 }
 
 -- True when the current page draws a chamfered outer stage frame
