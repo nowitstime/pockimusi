@@ -86,6 +86,12 @@ function love.conf(t)
     t.appendidentity = true
     t.externalstorage = true     -- Android: keep saves & WAV exports in user-reachable external app storage
     t.version = "11.5"
+    -- The web runtime (love.js) is LÖVE 11.4; claim the running version there so
+    -- the browser doesn't pop up a version warning on every page load
+    if love._os == "Web" and love.getVersion then
+        local major, minor = love.getVersion()
+        t.version = major .. "." .. minor
+    end
     t.console = false
 
     t.audio.mixwithsystem = true
