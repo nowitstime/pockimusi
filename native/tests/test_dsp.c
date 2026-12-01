@@ -683,10 +683,14 @@ static int test_cancel_future_preserves_note_offs(void) {
 static int test_n3_all_34_patches(void) {
     PockiEngine *eng = alloc_engine(1337u);
     CHECK(eng != NULL, "alloc_engine");
+    CHECK(pocki_patch_count() == 42u, "pocki_patch_count reports 42");
+    CHECK(pocki_drum_count() == 40u, "pocki_drum_count reports 40");
     float buf[256 * 2];
+    uint32_t hashes[43];
+    for (int i = 0; i < 43; i++) hashes[i] = 0u;
 
     for (uint16_t pid = 1u; pid <= 42u; pid++) {
-        pocki_init(eng, SR, 1337u + (uint32_t)pid);
+        pocki_init(eng, SR, 1337u);
         pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
         pocki_cmd_track_mix(eng, 1u, 0.80f, 0.0f, 0u, 0u);
 
@@ -703,6 +707,7 @@ static int test_n3_all_34_patches(void) {
         /* Render 0.90s active (155 blocks * 256 = 39680 frames, covers odd_reverse @ 0.80s) */
         float pk = 0.0f;
         double sq = 0.0;
+        uint32_t h = 2166136261u;
         for (int b = 0; b < 155; b++) {
             if (b == 60) {
                 /* Sweep bright up mid-note to exercise tone control across all topologies */
@@ -712,8 +717,14 @@ static int test_n3_all_34_patches(void) {
             CHECK(is_finite_buf(buf, 256u), "n3 patch samples finite");
             float p = peak_buf(buf, 256u);
             if (p > pk) pk = p;
-            for (int k = 0; k < 512; k++) sq += (double)buf[k] * (double)buf[k];
+            for (int k = 0; k < 512; k++) {
+                sq += (double)buf[k] * (double)buf[k];
+                int32_t q = (int32_t)(buf[k] * 32767.0f);
+                h ^= (uint32_t)q;
+                h *= 16777619u;
+            }
         }
+        hashes[pid] = h;
 
         if (pid == 26u) { /* silent patch */
             CHECK(pk == 0.0f, "patch 26 (silent) outputs exact 0.0");
@@ -721,6 +732,10 @@ static int test_n3_all_34_patches(void) {
             float rms = sqrtf((float)(sq / (double)(155 * 512)));
             CHECK(pk > 0.02f && rms > 0.005f, "n3 non-silent patch audible");
             CHECK(pk <= 0.98f, "n3 patch peak <= 0.98");
+            for (uint16_t prev = 1u; prev < pid; prev++) {
+                if (prev == 26u) continue;
+                CHECK(hashes[prev] != hashes[pid], "every non-silent patch produces a unique waveform");
+            }
         }
 
         /* Release and render 1.2s -> must reach 0 active voices */

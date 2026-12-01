@@ -653,6 +653,7 @@ return {
         local ok, err = pcall(function()
             S:selectBackend("native")
             H.truthy(BN:init(S, { headless = true, seed = 909 }), "native init")
+            H.eq(BN:getDiagnostics().patchCount, #Catalog.PATCHES, "native lib patch count matches catalog (" .. #Catalog.PATCHES .. ")")
             local trk = L.tracks[1]
             local ffi = require("ffi")
             local buf = ffi.new("float[?]", 256 * 2)
@@ -670,14 +671,30 @@ return {
                 return pk
             end
 
-            -- Representative patches across all 5 C topologies (SUB, FM, FORMANT, KS, WAVE)
-            local topoPatches = { "bass_reese", "bass_hoover", "harp", "pluck_kalimba", "odd_reverse",
-                                  "pad_choir", "pluck_stab", "pluck_nylon", "odd_wave" }
+            -- Representative patches across all 5 C topologies (SUB, FM, FORMANT, KS, WAVE) + all 8 Wave 1 patches
+            local topoPatches = { "bass_reese", "bass_hoover", "bass_acid", "bass_fm",
+                                  "lead_brass", "lead_muted", "lead_organ", "lead_flute",
+                                  "pad_choir", "pad_shimmer", "harp", "pluck_nylon",
+                                  "pluck_guitar", "pluck_kalimba", "pluck_stab", "odd_reverse", "odd_wave" }
+            local seenWaveHash = {}
             for _, pid in ipairs(topoPatches) do
+                BN:init(S, { headless = true, seed = 909 })
                 local v = S:noteOn(pid, 0, 0.85, { track = trk, bright = 0.55, move = 0.35 })
                 H.truthy(v, "noteOn " .. pid)
-                local pk = renderPeak(150) -- ~0.87 s (covers odd_reverse @ 0.80 s)
+                local pk = 0.0
+                local h = 2166136261
+                for _ = 1, 150 do
+                    BN:render(buf, 256)
+                    for i = 0, 511 do
+                        local x = buf[i]
+                        H.truthy(x == x and math.abs(x) < 1e9, "sample finite")
+                        if math.abs(x) > pk then pk = math.abs(x) end
+                        h = (h * 31 + math.floor(x * 32767)) % 2147483647
+                    end
+                end
                 H.truthy(pk > 0.02 and pk <= 1.0, pid .. " audible & <= 1.0 (pk=" .. pk .. ")")
+                H.eq(seenWaveHash[h], nil, pid .. " has unique waveform (does not collide with " .. tostring(seenWaveHash[h]) .. ")")
+                seenWaveHash[h] = pid
                 v:noteOff(0.03)
                 renderPeak(120)
                 H.eq(BN:getDiagnostics().activeVoices, 0, pid .. " released to 0 active voices")

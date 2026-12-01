@@ -523,57 +523,59 @@ void pocki_get_sub_preset(uint16_t patch_idx, PockiSubPreset *p) {
     case 35u: /* bass_acid — proper TB-303 squelchy resonant acid bass (accented cutoff + drive) */
         p->osc_mode     = SUB_OSC_SAW;
         p->stereo_width = 0.04f;
-        p->cutoff_base  = 135.0f;
-        p->bright_oct   = 4.4f;
-        p->fenv_oct     = 5.4f;
+        p->cutoff_base  = 92.0f;
+        p->bright_oct   = 2.6f;
+        p->fenv_oct     = 3.7f;
         p->fenv_atk     = 0.001f;
-        p->fenv_dec     = 0.125f;
-        p->fenv_sus     = 0.04f;
-        p->res_q        = 4.80f;
-        p->vel_to_cut   = 2.40f;
-        p->drive        = 2.15f;
+        p->fenv_dec     = 0.110f;
+        p->fenv_sus     = 0.00f;
+        p->res_q        = 4.60f;
+        p->vel_to_cut   = 1.40f;
+        p->drive        = 2.35f;
         p->amp_atk      = 0.002f;
         p->amp_dec      = 0.24f;
         p->amp_sus      = 0.68f;
         p->amp_rel      = 0.07f;
-        p->out_gain     = 0.68f;
+        p->out_gain     = 0.72f;
         break;
 
-    case 38u: /* lead_brass — velocity-sensitive horn / synth brass with lip-blat filter swell */
-        p->osc_mode     = SUB_OSC_UNISON2;
-        p->detune_cents = 6.5f;
-        p->stereo_width = 0.38f;
-        p->air_mix      = 0.06f;
-        p->cutoff_base  = 240.0f;
-        p->bright_oct   = 4.2f;
-        p->fenv_oct     = 4.0f;
-        p->fenv_atk     = 0.042f;
-        p->fenv_dec     = 0.24f;
-        p->fenv_sus     = 0.56f;
-        p->res_q        = 1.75f;
-        p->vel_to_cut   = 2.00f;
-        p->drive        = 1.48f;
-        p->amp_atk      = 0.018f;
-        p->amp_dec      = 0.18f;
-        p->amp_sus      = 0.72f;
-        p->amp_rel      = 0.12f;
-        p->out_gain     = 0.54f;
+    case 38u: /* lead_brass — velocity-sensitive horn / synth brass with lip-scoop & swell */
+        p->osc_mode       = SUB_OSC_UNISON2;
+        p->detune_cents   = 9.0f;
+        p->stereo_width   = 0.42f;
+        p->air_mix        = 0.08f;
+        p->cutoff_base    = 185.0f;
+        p->bright_oct     = 3.8f;
+        p->fenv_oct       = 4.2f;
+        p->fenv_atk       = 0.055f;
+        p->fenv_dec       = 0.22f;
+        p->fenv_sus       = 0.58f;
+        p->res_q          = 2.05f;
+        p->vel_to_cut     = 2.10f;
+        p->drive          = 1.60f;
+        p->pitch_env_semi = -0.45f; /* subtle horn lip-scoop into the pitch */
+        p->pitch_env_dec  = 0.032f;
+        p->amp_atk        = 0.022f;
+        p->amp_dec        = 0.18f;
+        p->amp_sus        = 0.74f;
+        p->amp_rel        = 0.12f;
+        p->out_gain       = 0.58f;
         break;
 
-    case 42u: /* lead_flute — singing breathy flute (clean fundamental + chiff + soft air) */
+    case 42u: /* lead_flute — singing breathy flute (embouchure chiff + delayed vibrato + air) */
         p->osc_mode     = SUB_OSC_SINE;
         p->stereo_width = 0.28f;
-        p->air_mix      = 0.24f;
-        p->cutoff_base  = 1800.0f;
-        p->bright_oct   = 2.8f;
-        p->fenv_oct     = 1.0f;
-        p->fenv_atk     = 0.025f;
+        p->air_mix      = 0.38f;
+        p->cutoff_base  = 2100.0f;
+        p->bright_oct   = 2.4f;
+        p->fenv_oct     = 0.9f;
+        p->fenv_atk     = 0.022f;
         p->fenv_dec     = 0.14f;
-        p->fenv_sus     = 0.70f;
-        p->res_q        = 0.85f;
+        p->fenv_sus     = 0.72f;
+        p->res_q        = 0.90f;
         p->vel_to_cut   = 0.9f;
-        p->drive        = 1.04f;
-        p->amp_atk      = 0.032f;
+        p->drive        = 1.05f;
+        p->amp_atk      = 0.036f;
         p->amp_dec      = 0.16f;
         p->amp_sus      = 0.78f;
         p->amp_rel      = 0.16f;
@@ -711,21 +713,21 @@ void pocki_get_fm_preset(uint16_t patch_idx, PockiFmPreset *p) {
         p->out_gain     = 0.72f;
         break;
 
-    case 36u: /* bass_fm — iconic DX7 / "Lately" punchy rubbery house & garage FM bass */
+    case 36u: /* bass_fm — iconic DX7 / "Lately" punchy woody rubbery house & garage FM bass */
         p->fm_mode      = FM_MODE_DUAL;
         p->mod1_ratio   = 1.0f;
-        p->mod1_index   = 3.10f;
-        p->mod1_sus     = 0.28f;
-        p->mod1_dec     = 12.5f;
-        p->mod2_ratio   = 2.0f;
-        p->mod2_index   = 1.10f;
-        p->mod2_dec     = 22.0f;
-        p->feedback     = 0.22f;
-        p->sub_mix      = 0.26f;
+        p->mod1_index   = 3.90f;
+        p->mod1_sus     = 0.22f;
+        p->mod1_dec     = 15.0f;
+        p->mod2_ratio   = 3.0f;
+        p->mod2_index   = 1.55f;
+        p->mod2_dec     = 28.0f;
+        p->feedback     = 0.28f;
+        p->sub_mix      = 0.22f;
         p->stereo_width = 0.16f;
-        p->amp_atk      = 0.0015f;
-        p->amp_dec      = 0.24f;
-        p->amp_sus      = 0.48f;
+        p->amp_atk      = 0.0012f;
+        p->amp_dec      = 0.22f;
+        p->amp_sus      = 0.46f;
         p->amp_rel      = 0.09f;
         p->out_gain     = 0.84f;
         break;
@@ -873,17 +875,17 @@ void pocki_get_formant_preset(uint16_t patch_idx, PockiFormantPreset *p) {
         p->out_gain      = 0.42f;
         break;
 
-    case 37u: /* pad_shimmer — crystalline octave-bloom ambient pad (+12/+24st halo) */
+    case 37u: /* pad_shimmer — crystalline detuned octave-bloom ambient pad (+12/+19/+24st halo) */
         p->fmt_mode     = FORMANT_MODE_ADDITIVE;
-        p->breath_mix   = 0.18f;
-        p->detune_cents = 9.0f;
-        p->stereo_width = 0.96f;
+        p->breath_mix   = 0.24f;
+        p->detune_cents = 12.0f;
+        p->stereo_width = 0.98f;
         p->drive        = 1.04f;
         p->amp_atk      = 0.32f;
         p->amp_dec      = 0.35f;
-        p->amp_sus      = 0.72f;
+        p->amp_sus      = 0.74f;
         p->amp_rel      = 1.35f;
-        p->out_gain     = 0.76f;
+        p->out_gain     = 1.05f;
         break;
 
     case 39u: /* lead_muted — Harmon-mute nasal jazz/lofi trumpet */
@@ -907,8 +909,8 @@ void pocki_get_formant_preset(uint16_t patch_idx, PockiFormantPreset *p) {
     case 41u: /* lead_organ — sustaining Hammond B3 drawbar organ + 3rd-harm key click + rotary */
         p->fmt_mode     = FORMANT_MODE_ADDITIVE;
         p->detune_cents = 5.0f;
-        p->stereo_width = 0.74f;
-        p->drive        = 1.38f;
+        p->stereo_width = 0.80f;
+        p->drive        = 1.58f;
         p->amp_atk      = 0.002f;
         p->amp_dec      = 0.10f;
         p->amp_sus      = 0.80f;

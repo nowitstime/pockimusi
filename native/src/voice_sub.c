@@ -72,7 +72,12 @@ void pocki_sub_init_voice(PockiVoice *v, const PockiCmd *c, float sr, uint32_t *
     pocki_svf_init(&v->filter_l, init_fc, p.res_q, sr);
     pocki_svf_init(&v->filter_r, init_fc, p.res_q, sr);
     if (p.air_mix > 0.001f) {
-        pocki_svf_init(&v->filter_c, 3600.0f, 0.75f, sr);
+        if (c->idx == 42u) {
+            /* lead_flute: embouchure breath band centered around 2.6 kHz */
+            pocki_svf_init(&v->filter_c, 2600.0f, 1.65f, sr);
+        } else {
+            pocki_svf_init(&v->filter_c, 3600.0f, 0.75f, sr);
+        }
     }
 }
 
@@ -81,6 +86,14 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
     const float span_dt = (float)frames * dt;
     float wob_mod = 0.0f;
     float freq = pocki_voice_ctrl_freq(v, span_dt, fx_half_semis, &wob_mod);
+    float flute_trem = 1.0f;
+    if (v->patch_idx == 42u && v->age > 0.12f) {
+        /* Natural delayed singing flute vibrato + gentle breath tremolo */
+        float vdepth = pocki_minf(1.0f, (v->age - 0.12f) * 3.0f);
+        float vs = pocki_sinf(v->age * (POCKI_TWO_PI * 5.25f));
+        freq *= pocki_exp2f((vs * 0.16f * vdepth) * (1.0f / 12.0f));
+        flute_trem = 1.0f + vs * 0.06f * vdepth;
+    }
 
     /* Control-rate filter envelope */
     if (v->fenv_stage == 0u) {
@@ -105,7 +118,7 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
                   + v->fenv_val * v->fenv_oct
                   + (v->vel - 0.5f) * v->vel_to_cut;
     float fc = pocki_clampf(v->cutoff_base * pocki_exp2f(cut_oct), 65.0f, 18000.0f);
-    float q_extra = (v->patch_idx == 35u) ? (v->vel * 2.2f) : 0.0f; /* bass_acid accent squelch */
+    float q_extra = (v->patch_idx == 35u) ? (v->vel * 2.4f) : 0.0f; /* bass_acid accent squelch */
     float q  = pocki_clampf(v->res_q + q_extra + wob_mod * 1.4f, 0.6f, 7.5f);
     pocki_svf_set(&v->filter_l, fc, q, sr);
     if (v->stereo_width > 0.05f) {
@@ -199,8 +212,9 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
                 s += pocki_sinf(p0 * (POCKI_TWO_PI * 2.0f)) * 0.26f
                    + pocki_sinf(p0 * (POCKI_TWO_PI * 3.0f)) * 0.12f;
             } else if (v->patch_idx == 42u) { /* lead_flute: warm hollow singing overtones */
-                s += pocki_sinf(p0 * (POCKI_TWO_PI * 2.0f)) * (0.12f + 0.08f * v->bright_now)
-                   + pocki_sinf(p0 * (POCKI_TWO_PI * 3.0f)) * 0.04f;
+                s += pocki_sinf(p0 * (POCKI_TWO_PI * 2.0f)) * (0.20f + 0.14f * v->bright_now)
+                   + pocki_sinf(p0 * (POCKI_TWO_PI * 3.0f)) * 0.07f;
+                s *= flute_trem;
             }
             sl = s; sr_ = s;
         } else if (osc_mode == SUB_OSC_UNISON2) {
@@ -319,9 +333,11 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
             float nzl = pocki_noise(rng);
             float bp = 0.0f, hp = 0.0f;
             pocki_svf_step(&v->filter_c, nzl, NULL, &bp, &hp);
-            float chiff = (v->patch_idx == 42u && age < 0.05f)
-                ? (1.0f + 1.8f * pocki_expf(-age * 65.0f)) : 1.0f;
-            float air = (bp * 0.7f + hp * 0.35f) * air_mix * chiff;
+            float chiff = (v->patch_idx == 42u && age < 0.075f)
+                ? (1.0f + 2.6f * pocki_expf(-age * 45.0f)) : 1.0f;
+            float air = (v->patch_idx == 42u)
+                ? (bp * 1.15f + hp * 0.25f) * air_mix * chiff
+                : (bp * 0.7f + hp * 0.35f) * air_mix * chiff;
             out_l += air;
             out_r -= air * 0.85f; /* gentle stereo decorrelation */
         }

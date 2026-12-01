@@ -40,7 +40,11 @@ void pocki_formant_init_voice(PockiVoice *v, const PockiCmd *c, float sr, uint32
 
     pocki_svf_init(&v->filter_l, p.f1_dark > 80.0f ? p.f1_dark : 500.0f, p.q1 > 0.5f ? p.q1 : 4.0f, sr);
     pocki_svf_init(&v->filter_r, p.f2_dark > 80.0f ? p.f2_dark : 1000.0f, p.q2 > 0.5f ? p.q2 : 5.0f, sr);
-    pocki_svf_init(&v->filter_c, p.f3_dark > 80.0f ? p.f3_dark : 2500.0f, p.q3 > 0.5f ? p.q3 : 4.0f, sr);
+    if (c->idx == 37u) {
+        pocki_svf_init(&v->filter_c, 4400.0f, 1.1f, sr);
+    } else {
+        pocki_svf_init(&v->filter_c, p.f3_dark > 80.0f ? p.f3_dark : 2500.0f, p.q3 > 0.5f ? p.q3 : 4.0f, sr);
+    }
 }
 
 void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
@@ -235,15 +239,16 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
                 amps[k] = a_stab[k] * ((k >= 3) ? (0.65f + 0.70f * bright) : 1.0f);
             }
         } else if (pid == 37u) {
-            /* pad_shimmer: crystalline ambient pad with swelling +12/+19/+24st octave shimmer */
-            static const float r_shim[7] = { 0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f };
-            float bloom = pocki_minf(1.0f, age * 0.85f);
+            /* pad_shimmer: crystalline ambient pad with swelling +12/+19/+24/+31st octave shimmer */
+            static const float r_shim[7] = { 0.5f, 1.0f, 2.0f, 3.0f, 4.0f, 6.0f, 8.0f };
+            float bloom = pocki_minf(1.0f, age * 0.90f);
             float a_shim[7] = {
-                0.24f, 0.52f, 0.22f,
-                0.20f + 0.28f * bloom * (0.4f + 0.6f * bright),
-                0.10f + 0.20f * bloom * bright,
-                0.08f + 0.26f * bloom * bright,
-                0.04f + 0.16f * bloom * bright
+                0.20f, 0.42f,
+                0.24f + 0.34f * bloom * (0.45f + 0.55f * bright),
+                0.10f + 0.24f * bloom * (0.35f + 0.65f * bright),
+                0.12f + 0.36f * bloom * (0.30f + 0.70f * bright),
+                0.06f + 0.22f * bloom * bright,
+                0.04f + 0.24f * bloom * bright
             };
             count = 7;
             for (int k = 0; k < 7; k++) { ratios[k] = r_shim[k]; amps[k] = a_shim[k]; }
@@ -281,7 +286,8 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
         float re_k[8], im_k[8], dr_k[8], di_k[8];
         float re_dk[8], im_dk[8], dr_dk[8], di_dk[8];
         float pan_l_k[8], pan_r_k[8];
-        const float det_inc = pocki_clampf(freq * pocki_exp2f(v->detune_cents * (1.0f / 1200.0f)) * dt, 0.0001f, 0.45f);
+        const int use_det = (pid == 25u || pid == 37u);
+        const float det_inc = pocki_clampf(freq * pocki_exp2f((v->detune_cents * (1.0f + 0.45f * v->move)) * (1.0f / 1200.0f)) * dt, 0.0001f, 0.45f);
         float p_det = v->sub_phase;
         int active_k = 0;
         int map_k[8];
@@ -300,10 +306,10 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
                 float pan = (k & 1) ? sw * 0.28f : -sw * 0.28f;
                 pan_l_k[active_k] = 1.0f + pan;
                 pan_r_k[active_k] = 1.0f - pan;
-                if (pid == 25u) {
+                if (use_det) {
                     float wd  = p_det * ratios[k] * POCKI_TWO_PI;
                     float dwd = det_inc * ratios[k] * POCKI_TWO_PI;
-                    float ad  = amps[k] * 0.55f;
+                    float ad  = amps[k] * ((pid == 37u) ? 0.65f : 0.55f);
                     re_dk[active_k] = pocki_cosf(wd) * ad;
                     im_dk[active_k] = pocki_sinf(wd) * ad;
                     dr_dk[active_k] = pocki_cosf(dwd);
@@ -350,7 +356,7 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
             }
 
             float sl = 0.0f, sr_ = 0.0f;
-            if (pid == 25u) {
+            if (use_det) {
                 for (int k = 0; k < active_k; k++) {
                     float nr = re_k[k] * dr_k[k] - im_k[k] * di_k[k];
                     im_k[k]  = re_k[k] * di_k[k] + im_k[k] * dr_k[k];
@@ -358,14 +364,35 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
                     float nrd = re_dk[k] * dr_dk[k] - im_dk[k] * di_dk[k];
                     im_dk[k]  = re_dk[k] * di_dk[k] + im_dk[k] * dr_dk[k];
                     re_dk[k]  = nrd;
-                    sl  += im_k[k] + im_dk[k] * sw_l_stab;
-                    sr_ += im_k[k] + im_dk[k] * sw_r_stab;
+                    if (pid == 37u) {
+                        /* pad_shimmer: wide stereo detuned octave halo */
+                        float sp = (k & 1) ? (1.0f + sw * 0.45f) : (1.0f - sw * 0.45f);
+                        float sp2 = 2.0f - sp;
+                        sl  += im_k[k] * sp  + im_dk[k] * sp2;
+                        sr_ += im_k[k] * sp2 + im_dk[k] * sp;
+                    } else {
+                        sl  += im_k[k] + im_dk[k] * sw_l_stab;
+                        sr_ += im_k[k] + im_dk[k] * sw_r_stab;
+                    }
                 }
-                if (age < 0.018f) {
-                    float clk = pocki_sinf(age * (POCKI_TWO_PI * 3100.0f)) * 0.38f * pocki_expf(-age * 280.0f);
-                    sl += clk; sr_ += clk;
+                if (pid == 25u) {
+                    if (age < 0.018f) {
+                        float clk = pocki_sinf(age * (POCKI_TWO_PI * 3100.0f)) * 0.38f * pocki_expf(-age * 280.0f);
+                        sl += clk; sr_ += clk;
+                    }
+                    sl *= 0.36f; sr_ *= 0.36f;
+                } else {
+                    /* pad_shimmer: airy crystalline halo sparkle */
+                    float air_lvl = v->fparam[10] * (0.20f + 0.80f * bright);
+                    if (air_lvl > 0.001f) {
+                        float bp = 0.0f, hp = 0.0f;
+                        pocki_svf_step(&v->filter_c, pocki_noise(rng), NULL, &bp, &hp);
+                        float halo = (bp * 0.65f + hp * 0.45f) * air_lvl;
+                        sl  += halo;
+                        sr_ -= halo * 0.85f;
+                    }
+                    sl *= 0.34f; sr_ *= 0.34f;
                 }
-                sl *= 0.36f; sr_ *= 0.36f;
             } else {
                 for (int k = 0; k < active_k; k++) {
                     float nr = re_k[k] * dr_k[k] - im_k[k] * di_k[k];
@@ -375,12 +402,12 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
                     sr_ += im_k[k] * pan_r_k[k];
                 }
                 if (pid == 41u) {
-                    /* Hammond B3 subtle Leslie rotary stereo shimmer + crisp 3rd-harm key click */
-                    float rot = 0.26f * pocki_sinf(age * (POCKI_TWO_PI * (1.2f + 4.4f * v->move)));
+                    /* Hammond B3 Leslie rotary stereo swirl + crisp 3rd-harm key click */
+                    float rot = 0.36f * pocki_sinf(age * (POCKI_TWO_PI * (1.4f + 4.8f * v->move)));
                     sl *= (1.0f + rot);
                     sr_ *= (1.0f - rot);
                     if (age < 0.022f) {
-                        float clk = pocki_sinf(age * (POCKI_TWO_PI * 2600.0f)) * 0.34f * pocki_expf(-age * 240.0f);
+                        float clk = pocki_sinf(age * (POCKI_TWO_PI * 2850.0f)) * 0.45f * pocki_expf(-age * 230.0f);
                         sl += clk; sr_ += clk;
                     }
                     sl *= 0.44f; sr_ *= 0.44f;
@@ -405,7 +432,7 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
             float ph = v->phase[map_k[k]] + inc_k[k] * fn;
             v->phase[map_k[k]] = ph - pocki_floorf(ph);
         }
-        if (pid == 25u) {
+        if (use_det) {
             /* Wrap modulo 2.0 so sub-octave ratio 0.5x stays phase-continuous across spans */
             float pd = p_det + det_inc * fn;
             v->sub_phase = pd - 2.0f * pocki_floorf(pd * 0.5f);

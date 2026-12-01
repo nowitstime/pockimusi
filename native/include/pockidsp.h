@@ -99,6 +99,8 @@ typedef struct {
 
 /* Lifecycle & memory (zero malloc inside core) */
 POCKI_API size_t   pocki_mem_size(void);
+POCKI_API uint32_t pocki_patch_count(void);
+POCKI_API uint32_t pocki_drum_count(void);
 POCKI_API int      pocki_init(PockiEngine *eng, float sample_rate, uint32_t seed);
 POCKI_API void     pocki_reset(PockiEngine *eng);
 

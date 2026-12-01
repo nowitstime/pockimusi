@@ -41,6 +41,14 @@ size_t pocki_mem_size(void) {
     return sizeof(PockiEngine);
 }
 
+uint32_t pocki_patch_count(void) {
+    return (uint32_t)POCKI_NUM_PATCHES;
+}
+
+uint32_t pocki_drum_count(void) {
+    return (uint32_t)POCKI_NUM_DRUMS;
+}
+
 static void pocki_init_dsp_state(PockiEngine *eng) {
     eng->pending_count = 0u;
     eng->master_vol_target = 0.85f;

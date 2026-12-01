@@ -45,12 +45,13 @@ export HOTKEY="guide"
 $GPTOKEYB "$LOVE_GPTK" -c "$GAMEDIR/controls.gptk" &
 pm_platform_helper "$LOVE_BINARY"
 
-# Phase N: expose bundled ARM64 native DSP library (libpockidsp.so) for Audio Engine v2
-if [ -f "$GAMEDIR/libs/linux-aarch64/libpockidsp.so" ]; then
-  export POCKIDSP_LIB="$GAMEDIR/libs/linux-aarch64/libpockidsp.so"
+# Phase N: expose bundled ARM64 native DSP library directory as a fallback for
+# bare .love builds. Do NOT force POCKIDSP_LIB here so self-contained
+# Pockimusi.love builds always prefer their matching embedded libpockidsp.so
+# (preventing a stale external .so from shadowing new patches after an update).
+if [ -d "$GAMEDIR/libs/linux-aarch64" ]; then
   export LD_LIBRARY_PATH="$GAMEDIR/libs/linux-aarch64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-elif [ -f "$GAMEDIR/libs/libpockidsp.so" ]; then
-  export POCKIDSP_LIB="$GAMEDIR/libs/libpockidsp.so"
+elif [ -d "$GAMEDIR/libs" ]; then
   export LD_LIBRARY_PATH="$GAMEDIR/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 

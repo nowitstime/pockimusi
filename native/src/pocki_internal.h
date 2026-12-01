@@ -58,6 +58,7 @@
 #define POCKI_CMD_MASK (POCKI_CMD_QUEUE_SIZE - 1u)
 #define POCKI_NUM_BUSES (POCKI_NUM_TRACKS + 1) /* 0..3 = tracks 1..4, 4 = aux/click */
 #define POCKI_PCM_MAGIC 0x50434D31u /* "PCM1" */
+#define POCKI_NUM_PATCHES 42
 #define POCKI_NUM_DRUMS 40
 
 /* Stereo Hall Reverb delay lengths @ 44.1 kHz (pre-delay + 4 combs + 3 diffusers) */

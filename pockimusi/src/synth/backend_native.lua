@@ -55,9 +55,11 @@ typedef struct {
     uint32_t nan_resets;
 } PockiTelemetry;
 
-size_t pocki_mem_size(void);
-int    pocki_init(PockiEngine *eng, float sample_rate, uint32_t seed);
-void   pocki_reset(PockiEngine *eng);
+size_t   pocki_mem_size(void);
+uint32_t pocki_patch_count(void);
+uint32_t pocki_drum_count(void);
+int      pocki_init(PockiEngine *eng, float sample_rate, uint32_t seed);
+void     pocki_reset(PockiEngine *eng);
 
 int pocki_cmd_note_on(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,
                       uint8_t track, uint16_t patch_idx, float semis, float vel,
@@ -294,6 +296,12 @@ local function allocAlignedEngine(sz)
     return arena, ffi.cast("PockiEngine*", arena + off)
 end
 
+local function queryPatchCount(lib)
+    local okCnt, cnt = pcall(function() return tonumber(lib.pocki_patch_count()) end)
+    if okCnt and cnt and cnt > 0 then return cnt end
+    return 0
+end
+
 local function loadNativeLib()
     if probeDone then return cachedLib, cachedPath end
     probeDone = true
@@ -303,20 +311,38 @@ local function loadNativeLib()
     end
     ensureCdef()
 
+    local needPatches = #Catalog.PATCHES
+    local staleLib, stalePath, staleCount = nil, nil, 0
     local errs = {}
     for _, path in ipairs(candidatePaths()) do
         local ok, lib = pcall(ffi.load, path)
         if ok and lib then
             local okSz, sz = pcall(function() return tonumber(lib.pocki_mem_size()) end)
             if okSz and sz and sz > 0 then
-                cachedLib = lib
-                cachedPath = path
-                lastLoadError = nil
-                return cachedLib, cachedPath
+                local cnt = queryPatchCount(lib)
+                if cnt >= needPatches then
+                    cachedLib = lib
+                    cachedPath = path
+                    lastLoadError = nil
+                    return cachedLib, cachedPath
+                elseif not staleLib or cnt > staleCount then
+                    staleLib = lib
+                    stalePath = path
+                    staleCount = cnt
+                end
             end
         elseif not ok then
             errs[#errs + 1] = tostring(path) .. ": " .. tostring(lib)
         end
+    end
+    if staleLib then
+        cachedLib = staleLib
+        cachedPath = stalePath
+        lastLoadError = string.format(
+            "stale libpockidsp (%s): supports %d patches, catalog expects %d",
+            tostring(stalePath), staleCount, needPatches
+        )
+        return cachedLib, cachedPath
     end
     if not lastLoadError then
         lastLoadError = errs[1] or "libpockidsp not found"
@@ -1158,6 +1184,7 @@ function BackendNative:getDiagnostics()
         shim         = self._shimActive,
         hostBackend  = hostName,
         memBytes     = lib and tonumber(lib.pocki_mem_size()) or 0,
+        patchCount   = lib and queryPatchCount(lib) or 0,
         samplePos    = self._lastSamplePos,
         activeVoices = self._lastActiveVoices,
         xruns        = self._lastXruns,

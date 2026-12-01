@@ -58,6 +58,14 @@ POCKI_API size_t wasm_mem_size(void) {
     return pocki_mem_size();
 }
 
+POCKI_API uint32_t wasm_patch_count(void) {
+    return pocki_patch_count();
+}
+
+POCKI_API uint32_t wasm_drum_count(void) {
+    return pocki_drum_count();
+}
+
 POCKI_API int wasm_init(float sample_rate, uint32_t seed) {
     return pocki_init(&g_wasm_eng, sample_rate, seed);
 }
