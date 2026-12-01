@@ -1,16 +1,17 @@
 /*
- * native/src/presets.c — Declarative Preset Table for All 34 Pitched Patches
- *                        & Shared Pitched-Voice Control Helpers (Phase N3)
+ * native/src/presets.c — Declarative Preset Table for All 42 Pitched Patches
+ *                        & Shared Pitched-Voice Control Helpers (Phase N3 + Wave 1)
  *
- * Maps 1-based Catalog.PATCHES indices (1..34) to the 5 synthesis topologies:
- *   TOPO_SUB     (16): bass_saw/sub/pluck/808/reese/dnbsub/hoover,
- *                      lead_square/saw/pluck/supersaw,
+ * Maps 1-based Catalog.PATCHES indices (1..42) to the 5 synthesis topologies:
+ *   TOPO_SUB     (19): bass_saw/sub/pluck/808/reese/dnbsub/hoover/acid,
+ *                      lead_square/saw/pluck/supersaw/brass/flute,
  *                      pad_warm/drone/strings/atmos, odd_swarm
- *   TOPO_FM       (7): lead_keys, pad_bell, harp, pluck_rhodes,
- *                      pluck_kalimba, odd_gong, odd_reverse
- *   TOPO_FORMANT  (8): bass_neuro, pad_choir, pad_vox, odd_talk, odd_throat,
+ *   TOPO_FM       (8): lead_keys, pad_bell, harp, pluck_rhodes,
+ *                      pluck_kalimba, odd_gong, odd_reverse, bass_fm
+ *   TOPO_FORMANT (11): bass_neuro, pad_choir, pad_vox, pad_shimmer,
+ *                      lead_muted, lead_organ, odd_talk, odd_throat,
  *                      pluck_stab, odd_shepard, odd_just
- *   TOPO_KS       (1): pluck_nylon
+ *   TOPO_KS       (2): pluck_nylon, pluck_guitar
  *   TOPO_WAVE     (1): odd_wave
  *   (index 26 = silent -> handled as no-op in engine.c)
  */
@@ -26,6 +27,7 @@ uint8_t pocki_patch_topology(uint16_t patch_idx) {
     case 24u: /* pluck_kalimba */
     case 31u: /* odd_gong */
     case 32u: /* odd_reverse */
+    case 36u: /* bass_fm */
         return TOPO_FM;
 
     case 7u:  /* bass_neuro */
@@ -36,9 +38,13 @@ uint8_t pocki_patch_topology(uint16_t patch_idx) {
     case 28u: /* odd_just */
     case 29u: /* odd_throat */
     case 33u: /* odd_talk */
+    case 37u: /* pad_shimmer */
+    case 39u: /* lead_muted */
+    case 41u: /* lead_organ */
         return TOPO_FORMANT;
 
     case 22u: /* pluck_nylon */
+    case 40u: /* pluck_guitar */
         return TOPO_KS;
 
     case 30u: /* odd_wave */
@@ -284,22 +290,25 @@ void pocki_get_sub_preset(uint16_t patch_idx, PockiSubPreset *p) {
         p->out_gain     = 0.80f;
         break;
 
-    case 6u: /* bass_dnbsub — pure tight rolling sine + crisp 1.9 kHz transient click, 60 ms release */
-        p->osc_mode     = SUB_OSC_SINE;
-        p->click_mix    = 0.24f;
-        p->stereo_width = 0.0f;
-        p->cutoff_base  = 1100.0f;
-        p->bright_oct   = 2.8f;
-        p->fenv_oct     = 0.8f;
-        p->fenv_dec     = 0.04f;
-        p->fenv_sus     = 0.55f;
-        p->res_q        = 0.71f;
-        p->drive        = 1.18f;
-        p->amp_atk      = 0.0008f;
-        p->amp_dec      = 0.10f;
-        p->amp_sus      = 0.74f;
-        p->amp_rel      = 0.06f;
-        p->out_gain     = 0.68f;
+    case 6u: /* bass_dnbsub — punchy distorted harmonic DnB sub (cuts through small speakers) */
+        p->osc_mode       = SUB_OSC_SINE;
+        p->click_mix      = 0.28f;
+        p->stereo_width   = 0.0f;
+        p->cutoff_base    = 520.0f;
+        p->bright_oct     = 3.2f;
+        p->fenv_oct       = 2.2f;
+        p->fenv_atk       = 0.001f;
+        p->fenv_dec       = 0.055f;
+        p->fenv_sus       = 0.42f;
+        p->res_q          = 1.25f;
+        p->drive          = 2.25f;
+        p->pitch_env_semi = 4.5f;
+        p->pitch_env_dec  = 0.018f;
+        p->amp_atk        = 0.0008f;
+        p->amp_dec        = 0.12f;
+        p->amp_sus        = 0.76f;
+        p->amp_rel        = 0.06f;
+        p->out_gain       = 0.70f;
         break;
 
     case 8u: /* bass_hoover — 3 detuned 30%-width pulses + classic upward rave pitch swoop */
@@ -470,45 +479,105 @@ void pocki_get_sub_preset(uint16_t patch_idx, PockiSubPreset *p) {
         p->out_gain     = 0.78f;
         break;
 
-    case 19u: /* pad_atmos — soft airy harmonic pad; bright opens 2-7 kHz breath air */
+    case 19u: /* pad_atmos — airy, shimmering, evolving ambient bed (wide wind + octave halo) */
         p->osc_mode     = SUB_OSC_UNISON2;
-        p->detune_cents = 11.0f;
-        p->stereo_width = 0.92f;
-        p->air_mix      = 0.34f;
-        p->cutoff_base  = 280.0f;
-        p->bright_oct   = 4.2f;
-        p->fenv_oct     = 1.2f;
-        p->fenv_atk     = 0.30f;
-        p->fenv_dec     = 0.60f;
-        p->fenv_sus     = 0.70f;
-        p->res_q        = 1.10f;
+        p->detune_cents = 18.0f;
+        p->stereo_width = 0.98f;
+        p->air_mix      = 0.56f;
+        p->cutoff_base  = 340.0f;
+        p->bright_oct   = 4.6f;
+        p->fenv_oct     = 1.6f;
+        p->fenv_atk     = 0.55f;
+        p->fenv_dec     = 0.80f;
+        p->fenv_sus     = 0.76f;
+        p->res_q        = 1.25f;
         p->vel_to_cut   = 0.8f;
-        p->drive        = 1.05f;
-        p->amp_atk      = 0.22f;
-        p->amp_dec      = 0.30f;
-        p->amp_sus      = 0.66f;
-        p->amp_rel      = 0.90f;
-        p->out_gain     = 0.40f;
+        p->drive        = 1.04f;
+        p->amp_atk      = 0.38f;
+        p->amp_dec      = 0.40f;
+        p->amp_sus      = 0.70f;
+        p->amp_rel      = 1.30f;
+        p->out_gain     = 0.42f;
         break;
 
-    case 34u: /* odd_swarm — 3 tightly beating detuned saws (191/192/193 swarm) */
+    case 34u: /* odd_swarm — chaotic microtonal drifting swarm (asymmetric wandering saws) */
         p->osc_mode     = SUB_OSC_SWARM3;
-        p->detune_cents = 9.0f;
-        p->stereo_width = 0.78f;
-        p->cutoff_base  = 760.0f;
+        p->detune_cents = 34.0f;
+        p->stereo_width = 0.98f;
+        p->cutoff_base  = 640.0f;
+        p->bright_oct   = 4.8f;
+        p->fenv_oct     = 2.0f;
+        p->fenv_atk     = 0.025f;
+        p->fenv_dec     = 0.30f;
+        p->fenv_sus     = 0.65f;
+        p->res_q        = 2.35f;
+        p->vel_to_cut   = 1.1f;
+        p->drive        = 1.48f;
+        p->amp_atk      = 0.015f;
+        p->amp_dec      = 0.22f;
+        p->amp_sus      = 0.66f;
+        p->amp_rel      = 0.35f;
+        p->out_gain     = 0.38f;
+        break;
+
+    case 35u: /* bass_acid — proper TB-303 squelchy resonant acid bass (accented cutoff + drive) */
+        p->osc_mode     = SUB_OSC_SAW;
+        p->stereo_width = 0.04f;
+        p->cutoff_base  = 135.0f;
         p->bright_oct   = 4.4f;
-        p->fenv_oct     = 1.4f;
-        p->fenv_atk     = 0.008f;
-        p->fenv_dec     = 0.18f;
-        p->fenv_sus     = 0.68f;
-        p->res_q        = 1.35f;
-        p->vel_to_cut   = 1.0f;
-        p->drive        = 1.32f;
-        p->amp_atk      = 0.008f;
+        p->fenv_oct     = 5.4f;
+        p->fenv_atk     = 0.001f;
+        p->fenv_dec     = 0.125f;
+        p->fenv_sus     = 0.04f;
+        p->res_q        = 4.80f;
+        p->vel_to_cut   = 2.40f;
+        p->drive        = 2.15f;
+        p->amp_atk      = 0.002f;
+        p->amp_dec      = 0.24f;
+        p->amp_sus      = 0.68f;
+        p->amp_rel      = 0.07f;
+        p->out_gain     = 0.68f;
+        break;
+
+    case 38u: /* lead_brass — velocity-sensitive horn / synth brass with lip-blat filter swell */
+        p->osc_mode     = SUB_OSC_UNISON2;
+        p->detune_cents = 6.5f;
+        p->stereo_width = 0.38f;
+        p->air_mix      = 0.06f;
+        p->cutoff_base  = 240.0f;
+        p->bright_oct   = 4.2f;
+        p->fenv_oct     = 4.0f;
+        p->fenv_atk     = 0.042f;
+        p->fenv_dec     = 0.24f;
+        p->fenv_sus     = 0.56f;
+        p->res_q        = 1.75f;
+        p->vel_to_cut   = 2.00f;
+        p->drive        = 1.48f;
+        p->amp_atk      = 0.018f;
+        p->amp_dec      = 0.18f;
+        p->amp_sus      = 0.72f;
+        p->amp_rel      = 0.12f;
+        p->out_gain     = 0.54f;
+        break;
+
+    case 42u: /* lead_flute — singing breathy flute (clean fundamental + chiff + soft air) */
+        p->osc_mode     = SUB_OSC_SINE;
+        p->stereo_width = 0.28f;
+        p->air_mix      = 0.24f;
+        p->cutoff_base  = 1800.0f;
+        p->bright_oct   = 2.8f;
+        p->fenv_oct     = 1.0f;
+        p->fenv_atk     = 0.025f;
+        p->fenv_dec     = 0.14f;
+        p->fenv_sus     = 0.70f;
+        p->res_q        = 0.85f;
+        p->vel_to_cut   = 0.9f;
+        p->drive        = 1.04f;
+        p->amp_atk      = 0.032f;
         p->amp_dec      = 0.16f;
-        p->amp_sus      = 0.62f;
-        p->amp_rel      = 0.25f;
-        p->out_gain     = 0.36f;
+        p->amp_sus      = 0.78f;
+        p->amp_rel      = 0.16f;
+        p->out_gain     = 0.56f;
         break;
 
     default:
@@ -517,7 +586,7 @@ void pocki_get_sub_preset(uint16_t patch_idx, PockiSubPreset *p) {
 }
 
 /* --------------------------------------------------------------------------
- * 2. FM & Modal Presets (7 patches -> voice_fm.c)
+ * 2. FM & Modal Presets (8 patches -> voice_fm.c)
  * -------------------------------------------------------------------------- */
 void pocki_get_fm_preset(uint16_t patch_idx, PockiFmPreset *p) {
     pocki_memzero(p, sizeof(*p));
@@ -535,21 +604,22 @@ void pocki_get_fm_preset(uint16_t patch_idx, PockiFmPreset *p) {
     p->out_gain      = 0.68f;
 
     switch (patch_idx) {
-    case 12u: /* lead_keys — glassy FM electric piano (mod @ 2x dying to 0.3) */
+    case 12u: /* lead_keys — bright, glassy DX7 / Wurlitzer FM bark (crisp 7x tine sparkle) */
         p->fm_mode      = FM_MODE_DUAL;
         p->mod1_ratio   = 2.0f;
-        p->mod1_index   = 2.7f;
-        p->mod1_sus     = 0.30f;
-        p->mod1_dec     = 9.0f;
-        p->mod2_ratio   = 4.0f;
-        p->mod2_index   = 0.50f;
-        p->mod2_dec     = 18.0f;
-        p->stereo_width = 0.42f;
-        p->amp_atk      = 0.002f;
-        p->amp_dec      = 0.28f;
-        p->amp_sus      = 0.22f;
-        p->amp_rel      = 0.50f;
-        p->out_gain     = 0.80f;
+        p->mod1_index   = 3.8f;
+        p->mod1_sus     = 0.42f;
+        p->mod1_dec     = 12.0f;
+        p->mod2_ratio   = 7.0f;
+        p->mod2_index   = 1.15f;
+        p->mod2_dec     = 22.0f;
+        p->feedback     = 0.16f;
+        p->stereo_width = 0.46f;
+        p->amp_atk      = 0.0012f;
+        p->amp_dec      = 0.24f;
+        p->amp_sus      = 0.24f;
+        p->amp_rel      = 0.45f;
+        p->out_gain     = 0.74f;
         break;
 
     case 15u: /* pad_bell — glassy C5 bell pad with FM chime strike + crystal sustain */
@@ -641,13 +711,32 @@ void pocki_get_fm_preset(uint16_t patch_idx, PockiFmPreset *p) {
         p->out_gain     = 0.72f;
         break;
 
+    case 36u: /* bass_fm — iconic DX7 / "Lately" punchy rubbery house & garage FM bass */
+        p->fm_mode      = FM_MODE_DUAL;
+        p->mod1_ratio   = 1.0f;
+        p->mod1_index   = 3.10f;
+        p->mod1_sus     = 0.28f;
+        p->mod1_dec     = 12.5f;
+        p->mod2_ratio   = 2.0f;
+        p->mod2_index   = 1.10f;
+        p->mod2_dec     = 22.0f;
+        p->feedback     = 0.22f;
+        p->sub_mix      = 0.26f;
+        p->stereo_width = 0.16f;
+        p->amp_atk      = 0.0015f;
+        p->amp_dec      = 0.24f;
+        p->amp_sus      = 0.48f;
+        p->amp_rel      = 0.09f;
+        p->out_gain     = 0.84f;
+        break;
+
     default:
         break;
     }
 }
 
 /* --------------------------------------------------------------------------
- * 3. Formant & Additive Presets (8 patches -> voice_formant.c)
+ * 3. Formant & Additive Presets (11 patches -> voice_formant.c)
  * -------------------------------------------------------------------------- */
 void pocki_get_formant_preset(uint16_t patch_idx, PockiFormantPreset *p) {
     pocki_memzero(p, sizeof(*p));
@@ -682,38 +771,38 @@ void pocki_get_formant_preset(uint16_t patch_idx, PockiFormantPreset *p) {
         p->out_gain     = 0.48f;
         break;
 
-    case 16u: /* pad_choir — velvety vocal "ooh" opening smoothly to "ah" */
+    case 16u: /* pad_choir — lush, dark, wide cathedral ensemble "ooh" -> "aah" swell */
         p->fmt_mode     = FORMANT_MODE_VOWEL;
         p->exc_type     = 0u;
-        p->f1_dark      = 320.0f; p->f2_dark   = 700.0f;  p->f3_dark   = 2350.0f;
-        p->f1_bright    = 700.0f; p->f2_bright = 1180.0f; p->f3_bright = 2700.0f;
-        p->q1           = 3.8f;   p->q2        = 4.6f;    p->q3        = 3.6f;
-        p->breath_mix   = 0.06f;
-        p->detune_cents = 12.0f;
-        p->stereo_width = 0.82f;
-        p->drive        = 1.10f;
-        p->amp_atk      = 0.16f;
-        p->amp_dec      = 0.30f;
-        p->amp_sus      = 0.68f;
-        p->amp_rel      = 0.90f;
-        p->out_gain     = 0.34f;
+        p->f1_dark      = 260.0f; p->f2_dark   = 580.0f;  p->f3_dark   = 2250.0f;
+        p->f1_bright    = 640.0f; p->f2_bright = 1080.0f; p->f3_bright = 2620.0f;
+        p->q1           = 5.2f;   p->q2        = 6.0f;    p->q3        = 4.2f;
+        p->breath_mix   = 0.08f;
+        p->detune_cents = 18.0f;
+        p->stereo_width = 0.95f;
+        p->drive        = 1.12f;
+        p->amp_atk      = 0.30f;
+        p->amp_dec      = 0.35f;
+        p->amp_sus      = 0.72f;
+        p->amp_rel      = 1.15f;
+        p->out_gain     = 0.38f;
         break;
 
-    case 20u: /* pad_vox — breathy solo/ensemble "oh" -> "ah" */
+    case 20u: /* pad_vox — bright, forward solo/synth vocal "ah" -> "ee/eh" formant */
         p->fmt_mode     = FORMANT_MODE_VOWEL;
         p->exc_type     = 0u;
-        p->f1_dark      = 450.0f; p->f2_dark   = 800.0f;  p->f3_dark   = 2550.0f;
-        p->f1_bright    = 760.0f; p->f2_bright = 1260.0f; p->f3_bright = 2820.0f;
-        p->q1           = 5.2f;   p->q2        = 6.0f;    p->q3        = 4.5f;
-        p->breath_mix   = 0.18f;
-        p->detune_cents = 11.0f;
-        p->stereo_width = 0.82f;
-        p->drive        = 1.15f;
-        p->amp_atk      = 0.15f;
-        p->amp_dec      = 0.30f;
-        p->amp_sus      = 0.68f;
-        p->amp_rel      = 0.90f;
-        p->out_gain     = 0.32f;
+        p->f1_dark      = 520.0f; p->f2_dark   = 1050.0f; p->f3_dark   = 2650.0f;
+        p->f1_bright    = 720.0f; p->f2_bright = 2150.0f; p->f3_bright = 3100.0f;
+        p->q1           = 6.2f;   p->q2        = 7.4f;    p->q3        = 5.2f;
+        p->breath_mix   = 0.24f;
+        p->detune_cents = 9.0f;
+        p->stereo_width = 0.74f;
+        p->drive        = 1.28f;
+        p->amp_atk      = 0.065f;
+        p->amp_dec      = 0.25f;
+        p->amp_sus      = 0.70f;
+        p->amp_rel      = 0.75f;
+        p->out_gain     = 0.36f;
         break;
 
     case 25u: /* pluck_stab — 90s rave organ drawbar stab + key click */
@@ -782,6 +871,49 @@ void pocki_get_formant_preset(uint16_t patch_idx, PockiFormantPreset *p) {
         p->amp_sus       = 0.68f;
         p->amp_rel       = 0.18f;
         p->out_gain      = 0.42f;
+        break;
+
+    case 37u: /* pad_shimmer — crystalline octave-bloom ambient pad (+12/+24st halo) */
+        p->fmt_mode     = FORMANT_MODE_ADDITIVE;
+        p->breath_mix   = 0.18f;
+        p->detune_cents = 9.0f;
+        p->stereo_width = 0.96f;
+        p->drive        = 1.04f;
+        p->amp_atk      = 0.32f;
+        p->amp_dec      = 0.35f;
+        p->amp_sus      = 0.72f;
+        p->amp_rel      = 1.35f;
+        p->out_gain     = 0.76f;
+        break;
+
+    case 39u: /* lead_muted — Harmon-mute nasal jazz/lofi trumpet */
+        p->fmt_mode      = FORMANT_MODE_VOWEL;
+        p->exc_type      = 0u;
+        p->f1_dark       = 900.0f;  p->f2_dark   = 1850.0f; p->f3_dark   = 3100.0f;
+        p->f1_bright     = 1250.0f; p->f2_bright = 2500.0f; p->f3_bright = 3900.0f;
+        p->q1            = 6.8f;    p->q2        = 7.5f;    p->q3        = 5.5f;
+        p->env_open_rate = 18.0f;
+        p->breath_mix    = 0.07f;
+        p->detune_cents  = 4.0f;
+        p->stereo_width  = 0.36f;
+        p->drive         = 1.40f;
+        p->amp_atk       = 0.014f;
+        p->amp_dec       = 0.16f;
+        p->amp_sus       = 0.70f;
+        p->amp_rel       = 0.10f;
+        p->out_gain      = 0.44f;
+        break;
+
+    case 41u: /* lead_organ — sustaining Hammond B3 drawbar organ + 3rd-harm key click + rotary */
+        p->fmt_mode     = FORMANT_MODE_ADDITIVE;
+        p->detune_cents = 5.0f;
+        p->stereo_width = 0.74f;
+        p->drive        = 1.38f;
+        p->amp_atk      = 0.002f;
+        p->amp_dec      = 0.10f;
+        p->amp_sus      = 0.80f;
+        p->amp_rel      = 0.055f;
+        p->out_gain     = 0.72f;
         break;
 
     default:

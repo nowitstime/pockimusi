@@ -685,12 +685,12 @@ static int test_n3_all_34_patches(void) {
     CHECK(eng != NULL, "alloc_engine");
     float buf[256 * 2];
 
-    for (uint16_t pid = 1u; pid <= 34u; pid++) {
+    for (uint16_t pid = 1u; pid <= 42u; pid++) {
         pocki_init(eng, SR, 1337u + (uint32_t)pid);
         pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
         pocki_cmd_track_mix(eng, 1u, 0.80f, 0.0f, 0u, 0u);
 
-        int8_t oct = (pid <= 8u || pid == 29u) ? 3 : 4;
+        int8_t oct = (pid <= 8u || pid == 29u || pid == 35u || pid == 36u) ? 3 : 4;
         PockiNoteOpts opts = default_opts(oct);
         opts.attack_sec = -1.0f;  /* use preset attack */
         opts.release_sec = 0.08f; /* fast release for clean silence check */

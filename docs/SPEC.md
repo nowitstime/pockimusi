@@ -249,10 +249,10 @@ Two shared pools:
 
    | Group | Patches |
    | :-- | :-- |
-   | `BASS` | `SAW`, `SUB`, `PLUCK`, `808`, `REESE`, `DNB SUB`, `NEURO`, `HOOVER` |
-   | `LEAD` | `SQUARE`, `SAW`, `PLUCK`, `KEYS`, `SUPERSAW` |
-   | `PAD` | `WARM`, `BELL`, `CHOIR`, `DRONE`, `STRINGS`, `ATMOS`, `VOX` |
-   | `PLUCK` | `HARP`, `NYLON`, `RHODES`, `KALIMBA`, `STAB`, `SILENT` |
+   | `BASS` | `SAW`, `SUB`, `PLUCK`, `808`, `REESE`, `DNB SUB`, `NEURO`, `HOOVER`, `ACID`, `FM BASS` |
+   | `LEAD` | `SQUARE`, `SAW`, `PLUCK`, `KEYS`, `SUPERSAW`, `BRASS`, `MUTED`, `ORGAN`, `FLUTE` |
+   | `PAD` | `WARM`, `BELL`, `CHOIR`, `DRONE`, `STRINGS`, `ATMOS`, `VOX`, `SHIMMER` |
+   | `PLUCK` | `HARP`, `NYLON`, `GUITAR`, `RHODES`, `KALIMBA`, `STAB`, `SILENT` |
    | `ODD` | `SHEPARD`, `JUST`, `THROAT`, `WAVE`, `GONG`, `REVERSE`, `TALK`, `SWARM` |
 
    - **Restrictions come from what a patch has, not from who owns it.** The Pad and Wobble need a sustaining patch, so they skip one-shot patches (`HARP`, `NYLON`, `KALIMBA`, `GONG`, `REVERSE`). `SILENT` is offered only to chord instruments (the Chord Harp): the chords still drive the followers. On v1, Wobble filters to patches with a bright layer (`NEEDS_BRIGHT`); on Audio Engine v2, every sustaining patch has a real-time resonant filter and audio-rate wobble LFO, so Wobble unlocks all sustaining patches.

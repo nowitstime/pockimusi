@@ -134,7 +134,7 @@ return {
             H.truthy(S.backend == BN, "Synth.backend references active BackendNative module")
             H.truthy(BN:init(S, { headless = true, seed = 99 }), "headless native init succeeds")
 
-            H.eq(#S.patchOrder, 34, "native backend installs all 34 patches")
+            H.eq(#S.patchOrder, 42, "native backend installs all 42 patches")
             H.eq(#S.drumCatalog, 40, "native backend installs all 40 drums")
 
             -- Sync mix & REAL Looper track FX shape (track.fx.slots / track.fx.on / track.fx[id])
@@ -233,7 +233,7 @@ return {
             H.eq(chosen, "silent", "selected safe silent backend instead of crashing in backend_love")
             H.truthy(S.bootWarning and S.bootWarning:find("AUDIO V2 FAILED", 1, true), "bootWarning populated")
             S:init()
-            H.eq(#S.patchOrder, 34, "silent backend still populates patch catalog for UI/Menu")
+            H.eq(#S.patchOrder, 42, "silent backend still populates patch catalog for UI/Menu")
             H.eq(S:noteOn("bass_saw", 0, 0.8), nil, "silent noteOn is safe no-op")
             S:update(1 / 60)
             S:panic()
