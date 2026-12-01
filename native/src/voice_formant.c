@@ -234,6 +234,28 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
                 ratios[k] = r_stab[k];
                 amps[k] = a_stab[k] * ((k >= 3) ? (0.65f + 0.70f * bright) : 1.0f);
             }
+        } else if (pid == 37u) {
+            /* pad_shimmer: crystalline ambient pad with swelling +12/+19/+24st octave shimmer */
+            static const float r_shim[7] = { 0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f };
+            float bloom = pocki_minf(1.0f, age * 0.85f);
+            float a_shim[7] = {
+                0.24f, 0.52f, 0.22f,
+                0.20f + 0.28f * bloom * (0.4f + 0.6f * bright),
+                0.10f + 0.20f * bloom * bright,
+                0.08f + 0.26f * bloom * bright,
+                0.04f + 0.16f * bloom * bright
+            };
+            count = 7;
+            for (int k = 0; k < 7; k++) { ratios[k] = r_shim[k]; amps[k] = a_shim[k]; }
+        } else if (pid == 41u) {
+            /* lead_organ: sustaining Hammond B3 drawbars {0.5, 1, 1.5, 2, 3, 4, 6, 8} */
+            static const float r_org[8] = { 0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f, 8.0f };
+            static const float a_org[8] = { 0.42f, 0.62f, 0.38f, 0.44f, 0.24f, 0.26f, 0.14f, 0.14f };
+            count = 8;
+            for (int k = 0; k < 8; k++) {
+                ratios[k] = r_org[k];
+                amps[k] = a_org[k] * ((k >= 4) ? (0.35f + 0.95f * bright) : 1.0f);
+            }
         } else if (pid == 27u) {
             /* odd_shepard: balanced 6-octave Shepard blend matching v1 (never hollow or piercing) */
             static const float r_shep[6] = { 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f };
@@ -352,7 +374,19 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
                     sl  += im_k[k] * pan_l_k[k];
                     sr_ += im_k[k] * pan_r_k[k];
                 }
-                sl *= 0.56f; sr_ *= 0.56f;
+                if (pid == 41u) {
+                    /* Hammond B3 subtle Leslie rotary stereo shimmer + crisp 3rd-harm key click */
+                    float rot = 0.26f * pocki_sinf(age * (POCKI_TWO_PI * (1.2f + 4.4f * v->move)));
+                    sl *= (1.0f + rot);
+                    sr_ *= (1.0f - rot);
+                    if (age < 0.022f) {
+                        float clk = pocki_sinf(age * (POCKI_TWO_PI * 2600.0f)) * 0.34f * pocki_expf(-age * 240.0f);
+                        sl += clk; sr_ += clk;
+                    }
+                    sl *= 0.44f; sr_ *= 0.44f;
+                } else {
+                    sl *= 0.56f; sr_ *= 0.56f;
+                }
             }
 
             if (drive > 1.05f) {

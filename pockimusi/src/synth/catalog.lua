@@ -89,6 +89,10 @@ Catalog.PATCHES = {
       sustain = 0.60, xfade = 0.02, release = 0.10, hasLoop = true, hasBright = true, v2 = "done" },
     { id = "bass_hoover",   label = "HOOVER",   full = "HOOVER",              group = "BASS",  octave = 3,
       sustain = 0.55, xfade = 0.16, release = 0.18, hasLoop = true, v2 = "done" },
+    { id = "bass_acid",     label = "ACID",     full = "TB-303 ACID BASS",    group = "BASS",  octave = 3, index = 35,
+      sustain = 0.62, xfade = 0.12, release = 0.07, hasLoop = true, hasBright = true, v2 = "done" },
+    { id = "bass_fm",       label = "FM BASS",  full = "DX7 FM BASS",         group = "BASS",  octave = 3, index = 36,
+      sustain = 0.48, xfade = 0.10, release = 0.09, hasLoop = true, hasBright = true, v2 = "done" },
 
     -- LEAD (0 semitones = C4)
     { id = "lead_square",   label = "SQUARE",   full = "SQUARE LEAD",         group = "LEAD",  octave = 4, core = true,
@@ -101,6 +105,14 @@ Catalog.PATCHES = {
       sustain = 0.20, xfade = 0.20, release = 0.50, overlap = true, hasLoop = true, v2 = "done" },
     { id = "lead_supersaw", label = "SUPERSAW", full = "SUPERSAW",            group = "LEAD",  octave = 4,
       sustain = 0.50, xfade = 0.012, release = 0.22, hasLoop = true, v2 = "done" },
+    { id = "lead_brass",    label = "BRASS",    full = "BRASS HORN",          group = "LEAD",  octave = 4, index = 38,
+      sustain = 0.65, xfade = 0.12, release = 0.12, hasLoop = true, hasBright = true, v2 = "done" },
+    { id = "lead_muted",    label = "MUTED",    full = "MUTED TRUMPET",       group = "LEAD",  octave = 4, index = 39,
+      sustain = 0.62, xfade = 0.10, release = 0.10, hasLoop = true, hasBright = true, v2 = "done" },
+    { id = "lead_organ",    label = "ORGAN",    full = "HAMMOND ORGAN",       group = "LEAD",  octave = 4, index = 41,
+      sustain = 0.72, xfade = 0.02, release = 0.06, hasLoop = true, hasBright = true, v2 = "done" },
+    { id = "lead_flute",    label = "FLUTE",    full = "BREATHY FLUTE",       group = "LEAD",  octave = 4, index = 42,
+      sustain = 0.70, xfade = 0.08, release = 0.16, hasLoop = true, hasBright = true, v2 = "done" },
 
     -- PAD (0 semitones = C4)
     { id = "pad_warm",      label = "WARM",     full = "WARM PAD",            group = "PAD",   octave = 4, core = true,
@@ -117,12 +129,16 @@ Catalog.PATCHES = {
       sustain = 0.60, xfade = 0.25, release = 0.90, hasLoop = true, hasBright = true, v2 = "done" },
     { id = "pad_vox",       label = "VOX",      full = "VOX AH-OH",           group = "PAD",   octave = 4,
       sustain = 0.60, xfade = 0.25, release = 0.90, hasLoop = true, hasBright = true, v2 = "done" },
+    { id = "pad_shimmer",   label = "SHIMMER",  full = "SHIMMER AMBIENT",     group = "PAD",   octave = 4, index = 37,
+      sustain = 0.65, xfade = 0.30, release = 1.20, hasLoop = true, hasBright = true, v2 = "done" },
 
     -- PLUCK (0 semitones = C4)
     { id = "harp",          label = "HARP",     full = "STARLIGHT PLUCK",     group = "PLUCK", octave = 4, core = true,
       release = 0.60, v2 = "done" },
     { id = "pluck_nylon",   label = "NYLON",    full = "NYLON STRING",        group = "PLUCK", octave = 4,
       release = 0.50, v2 = "done" },
+    { id = "pluck_guitar",  label = "GUITAR",   full = "ELECTRIC GUITAR",     group = "PLUCK", octave = 4, index = 40,
+      release = 0.55, v2 = "done" },
     { id = "pluck_rhodes",  label = "RHODES",   full = "RHODES PIANO",        group = "PLUCK", octave = 4,
       sustain = 0.16, xfade = 0.25, release = 0.45, overlap = true, hasLoop = true, v2 = "done" },
     { id = "pluck_kalimba", label = "KALIMBA",  full = "KALIMBA",             group = "PLUCK", octave = 4,
@@ -153,8 +169,12 @@ Catalog.PATCHES = {
 
 Catalog.PATCH_BY_ID = {}
 Catalog.PATCH_ORDER = {}
+local nextDefaultIdx = 1
 for i, p in ipairs(Catalog.PATCHES) do
-    p.index = i
+    if not p.index then
+        p.index = nextDefaultIdx
+        nextDefaultIdx = nextDefaultIdx + 1
+    end
     p.rings = (p.overlap or not p.hasLoop) and not p.silent or false
     p.sustains = (p.hasLoop == true) and not p.overlap
     Catalog.PATCH_BY_ID[p.id] = p

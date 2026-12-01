@@ -258,6 +258,41 @@ function SynthsBank.build(Synth)
             end,
         } })
 
+    add(Synth, "bass_acid", { label = "ACID", full = "TB-303 ACID BASS", group = "BASS", octave = 3,
+        sustain = 0.62, xfade = 0.12, release = 0.07,
+        gen = {
+            attack = { dur = 0.30, voices = 6, fn = function(t)
+                local w = TWO_PI * C3 * t
+                local cut = 2.0 + 10.0 * math_exp(-t * 10.0)
+                local s = 0.0
+                for k = 1, 14 do
+                    local d = (k - cut) * 0.45
+                    local res = 1.0 + 1.8 * math_exp(-d * d)
+                    local lp = 1.0 / (1.0 + (k / cut) * (k / cut))
+                    s = s + (math_sin(w * k) / k) * lp * res
+                end
+                return tanh_approx(s * 1.45) * clamp(t / 0.002, 0.0, 1.0) * clamp((0.30 - t) / 0.12, 0.0, 1.0) * 0.65
+            end },
+            freq = C3, voices = 6,
+            loop = function(a) return tanh_approx((h(a, 1) + 0.5 * h(a, 2) + 0.28 * h(a, 3) + 0.14 * h(a, 4)) * 1.2) * 0.55 end,
+            bright = function(a) return tanh_approx((h(a, 3) * 0.7 + h(a, 5) * 0.5 + h(a, 7) * 0.35) * 1.3) * 0.55 end,
+        } })
+
+    add(Synth, "bass_fm", { label = "FM BASS", full = "DX7 FM BASS", group = "BASS", octave = 3,
+        sustain = 0.48, xfade = 0.10, release = 0.09,
+        gen = {
+            attack = { dur = 0.32, voices = 6, fn = function(t)
+                local w = TWO_PI * C3 * t
+                local m1 = math_sin(w) * (3.0 * math_exp(-t * 12.0) + 0.3)
+                local m2 = math_sin(w * 2.0) * (1.0 * math_exp(-t * 20.0))
+                local s = math_sin(w + m1 + m2) + 0.25 * math_sin(w * 0.5)
+                return tanh_approx(s * 0.85) * clamp(t / 0.002, 0.0, 1.0) * clamp((0.32 - t) / 0.10, 0.0, 1.0) * 0.72
+            end },
+            freq = C3, voices = 6,
+            loop = function(a) return math_sin(a + 0.35 * math_sin(a)) * 0.58 end,
+            bright = function(a) return math_sin(a + 1.4 * math_sin(a * 2.0)) * 0.52 end,
+        } })
+
     -- =======================================================================
     -- LEAD: 0 semitones = C4. Loops sit on a C3 fundamental and use its even
     -- harmonics. SQUARE and SAW have no attack one-shot: the loop fades in
@@ -338,6 +373,44 @@ function SynthsBank.build(Synth)
             end
             return tanh_approx(s * 0.3) * 0.7
         end } })
+
+    add(Synth, "lead_brass", { label = "BRASS", full = "BRASS HORN", group = "LEAD", octave = 4,
+        sustain = 0.65, xfade = 0.12, release = 0.12,
+        gen = {
+            attack = { dur = 0.35, voices = 8, fn = function(t)
+                local w = TWO_PI * C4 * t
+                local bloom = 1.0 - math_exp(-t * 16.0)
+                local s = 0.0
+                for k = 1, 9 do s = s + (math_sin(w * k) / k) * (0.25 + 0.75 * bloom) * math_exp(-(k - 1) * 0.14) end
+                return tanh_approx(s * 1.1) * clamp(t / 0.015, 0.0, 1.0) * clamp((0.35 - t) / 0.12, 0.0, 1.0) * 0.55
+            end },
+            freq = C3, voices = 8,
+            loop = function(a) return (h(a, 2) * 0.60 + h(a, 4) * 0.36 + h(a, 6) * 0.24 + h(a, 8) * 0.15) * 0.58 end,
+            bright = function(a) return (h(a, 6) * 0.38 + h(a, 10) * 0.26 + h(a, 14) * 0.18) * 0.52 end,
+        } })
+
+    add(Synth, "lead_muted", { label = "MUTED", full = "MUTED TRUMPET", group = "LEAD", octave = 4,
+        sustain = 0.62, xfade = 0.10, release = 0.10,
+        gen = { freq = C3, voices = 8,
+            loop = function(a) return (h(a, 2) * 0.20 + h(a, 6) * 0.55 + h(a, 8) * 0.42 + h(a, 12) * 0.30) * 0.52 end,
+            bright = function(a) return (h(a, 8) * 0.45 + h(a, 12) * 0.38 + h(a, 16) * 0.26) * 0.50 end,
+        } })
+
+    add(Synth, "lead_organ", { label = "ORGAN", full = "HAMMOND ORGAN", group = "LEAD", octave = 4,
+        sustain = 0.72, xfade = 0.02, release = 0.06,
+        gen = { freq = C3, voices = 8,
+            loop = function(a)
+                return tanh_approx((h(a, 1) * 0.42 + h(a, 2) * 0.62 + h(a, 3) * 0.38 + h(a, 4) * 0.44 + h(a, 6) * 0.24) * 0.65) * 0.58
+            end,
+            bright = function(a) return (h(a, 8) * 0.35 + h(a, 12) * 0.24 + h(a, 16) * 0.20) * 0.55 end,
+        } })
+
+    add(Synth, "lead_flute", { label = "FLUTE", full = "BREATHY FLUTE", group = "LEAD", octave = 4,
+        sustain = 0.70, xfade = 0.08, release = 0.16,
+        gen = { freq = C3, voices = 8,
+            loop = function(a) return (h(a, 2) * 0.78 + h(a, 4) * 0.14 + h(a, 6) * 0.04) * 0.62 end,
+            bright = function(a) return (h(a, 4) * 0.40 + h(a, 6) * 0.22 + h(a, 8) * 0.12) * 0.48 end,
+        } })
 
     -- =======================================================================
     -- PAD: 0 semitones = C4, on a C3 fundamental. Two seamless layers each:
@@ -445,6 +518,13 @@ function SynthsBank.build(Synth)
                     loop = pad.dark, bright = pad.bright } })
     end
 
+    add(Synth, "pad_shimmer", { label = "SHIMMER", full = "SHIMMER AMBIENT", group = "PAD", octave = 4,
+        sustain = 0.65, xfade = 0.30, release = 1.20,
+        gen = { freq = C3, voices = SynthsBank.PAD_VOICES,
+            loop = function(a) return (h(a, 1) * 0.28 + h(a, 2) * 0.55 + h(a, 3) * 0.22 + h(a, 4) * 0.28) * 0.55 end,
+            bright = function(a) return (h(a, 4) * 0.35 + h(a, 6) * 0.28 + h(a, 8) * 0.32 + h(a, 12) * 0.18) * 0.55 end,
+        } })
+
     -- =======================================================================
     -- PLUCK: 0 semitones = C4. Sounds that ring out by themselves; the first
     -- ones are one-shots with no loop.
@@ -487,6 +567,18 @@ function SynthsBank.build(Synth)
                 pos = nxt
                 return tanh_approx(out * 3.2) * clamp(t / 0.001, 0.0, 1.0) * math_exp(-t * 0.8) * 0.85
             end
+        end } } })
+
+    add(Synth, "pluck_guitar", { label = "GUITAR", full = "ELECTRIC GUITAR", group = "PLUCK", octave = 4,
+        release = 0.55,
+        gen = { attack = { dur = 1.6, voices = 10, fn = function(t)
+            local w = TWO_PI * C4 * t
+            local s = math_sin(w) * 0.52 * math_exp(-t * 1.6)
+                    + math_sin(w * 2.0) * 0.40 * math_exp(-t * 2.2)
+                    + math_sin(w * 3.0) * 0.32 * math_exp(-t * 3.2)
+                    + math_sin(w * 4.0) * 0.24 * math_exp(-t * 4.5)
+                    + math_sin(w * 5.0) * 0.18 * math_exp(-t * 6.5)
+            return tanh_approx(s * 1.25) * clamp(t / 0.001, 0.0, 1.0) * clamp((1.6 - t) / 0.04, 0.0, 1.0) * 0.65
         end } } })
 
     -- RHODES: an electric piano. A mellow FM body with a bark at the start

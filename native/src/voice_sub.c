@@ -105,7 +105,8 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
                   + v->fenv_val * v->fenv_oct
                   + (v->vel - 0.5f) * v->vel_to_cut;
     float fc = pocki_clampf(v->cutoff_base * pocki_exp2f(cut_oct), 65.0f, 18000.0f);
-    float q  = pocki_clampf(v->res_q + wob_mod * 1.4f, 0.6f, 6.5f);
+    float q_extra = (v->patch_idx == 35u) ? (v->vel * 2.2f) : 0.0f; /* bass_acid accent squelch */
+    float q  = pocki_clampf(v->res_q + q_extra + wob_mod * 1.4f, 0.6f, 7.5f);
     pocki_svf_set(&v->filter_l, fc, q, sr);
     if (v->stereo_width > 0.05f) {
         pocki_svf_set(&v->filter_r, pocki_clampf(fc * 1.03f, 65.0f, 18000.0f), q, sr);
@@ -117,10 +118,20 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
     const float det_cents = v->detune_cents * (1.0f + 0.55f * v->move);
     const float d1 = pocki_exp2f(det_cents * (1.0f / 1200.0f));
     const float d2 = pocki_exp2f(det_cents * (0.45f / 1200.0f));
-    const float inc_lo  = pocki_clampf(inc / d1, 0.0001f, 0.45f);
-    const float inc_hi  = pocki_clampf(inc * d1, 0.0001f, 0.45f);
-    const float inc_mlo = pocki_clampf(inc / d2, 0.0001f, 0.45f);
-    const float inc_mhi = pocki_clampf(inc * d2, 0.0001f, 0.45f);
+    float inc_lo  = pocki_clampf(inc / d1, 0.0001f, 0.45f);
+    float inc_hi  = pocki_clampf(inc * d1, 0.0001f, 0.45f);
+    float inc_mlo = pocki_clampf(inc / d2, 0.0001f, 0.45f);
+    float inc_mhi = pocki_clampf(inc * d2, 0.0001f, 0.45f);
+    float inc_mid = inc;
+    if (v->osc_mode == SUB_OSC_SWARM3) {
+        /* odd_swarm: microtonal chaotic per-oscillator drifting swarm */
+        float c0 = -det_cents * (0.85f + 0.55f * pocki_sinf(v->age * 4.58f + 0.3f));
+        float c1 =  det_cents * (0.37f * pocki_sinf(v->age * 7.47f + 1.9f));
+        float c2 =  det_cents * (1.12f + 0.52f * pocki_sinf(v->age * 3.21f + 3.7f));
+        inc_lo  = pocki_clampf(inc * pocki_exp2f(c0 * (1.0f / 1200.0f)), 0.0001f, 0.45f);
+        inc_mid = pocki_clampf(inc * pocki_exp2f(c1 * (1.0f / 1200.0f)), 0.0001f, 0.45f);
+        inc_hi  = pocki_clampf(inc * pocki_exp2f(c2 * (1.0f / 1200.0f)), 0.0001f, 0.45f);
+    }
 
     const float pw = pocki_clampf(v->fparam[0] + pocki_sinf(v->drift_phase * POCKI_TWO_PI) * 0.06f * v->move, 0.15f, 0.85f);
     const float air_mix = v->fparam[1] * (0.15f + 0.85f * v->bright_now);
@@ -184,6 +195,12 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
             float s = pocki_sinf(p0 * POCKI_TWO_PI);
             if (v->patch_idx == 2u) { /* bass_sub: warm decaying 2nd harmonic body */
                 s += pocki_sinf(p0 * (POCKI_TWO_PI * 2.0f)) * (0.07f + 0.12f * pocki_expf(-age * 6.0f));
+            } else if (v->patch_idx == 6u) { /* bass_dnbsub: punchy harmonic saturation */
+                s += pocki_sinf(p0 * (POCKI_TWO_PI * 2.0f)) * 0.26f
+                   + pocki_sinf(p0 * (POCKI_TWO_PI * 3.0f)) * 0.12f;
+            } else if (v->patch_idx == 42u) { /* lead_flute: warm hollow singing overtones */
+                s += pocki_sinf(p0 * (POCKI_TWO_PI * 2.0f)) * (0.12f + 0.08f * v->bright_now)
+                   + pocki_sinf(p0 * (POCKI_TWO_PI * 3.0f)) * 0.04f;
             }
             sl = s; sr_ = s;
         } else if (osc_mode == SUB_OSC_UNISON2) {
@@ -193,7 +210,15 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
             float s1 = osc_saw_blep(p1, inc_hi);
             float mid = (s0 + s1) * 0.5f;
             float side = (s0 - s1) * 0.5f * sw;
-            sl = mid + side; sr_ = mid - side;
+            if (v->patch_idx == 19u) { /* pad_atmos: evolving +12st crystalline shimmer halo */
+                float shim_lvl = (0.14f + 0.22f * v->bright_now) * pocki_minf(1.0f, age * 1.4f);
+                float sh0 = pocki_sinf(p0 * (POCKI_TWO_PI * 2.0f)) * shim_lvl;
+                float sh1 = pocki_sinf(p1 * (POCKI_TWO_PI * 2.0f)) * shim_lvl;
+                sl = mid + side + sh0;
+                sr_ = mid - side + sh1;
+            } else {
+                sl = mid + side; sr_ = mid - side;
+            }
         } else if (osc_mode == SUB_OSC_UNISON4) {
             p0 += inc_lo;  if (p0 >= 1.0f) p0 -= 1.0f;
             p1 += inc_mlo; if (p1 >= 1.0f) p1 -= 1.0f;
@@ -232,15 +257,15 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
             float mid = (s0 * 0.55f + s1 * 0.80f + s2 + s3 * 0.80f + s4 * 0.55f) * 0.27f;
             float side = ((s0 - s4) * 0.38f + (s1 - s3) * 0.28f) * sw;
             sl = mid + side; sr_ = mid - side;
-        } else { /* SUB_OSC_SWARM3 */
-            p0 += inc_lo; if (p0 >= 1.0f) p0 -= 1.0f;
-            p1 += inc;    if (p1 >= 1.0f) p1 -= 1.0f;
-            p2 += inc_hi; if (p2 >= 1.0f) p2 -= 1.0f;
+        } else { /* SUB_OSC_SWARM3 — chaotic microtonal drifting swarm */
+            p0 += inc_lo;  if (p0 >= 1.0f) p0 -= 1.0f;
+            p1 += inc_mid; if (p1 >= 1.0f) p1 -= 1.0f;
+            p2 += inc_hi;  if (p2 >= 1.0f) p2 -= 1.0f;
             float s0 = osc_saw_blep(p0, inc_lo);
-            float s1 = osc_saw_blep(p1, inc);
+            float s1 = osc_saw_blep(p1, inc_mid);
             float s2 = osc_saw_blep(p2, inc_hi);
             float mid = (s0 * 0.8f + s1 + s2 * 0.8f) * 0.38f;
-            float side = (s0 - s2) * 0.36f * sw;
+            float side = (s0 - s2) * 0.44f * sw;
             sl = mid + side; sr_ = mid - side;
         }
 
@@ -289,19 +314,28 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
             out_l += clk; out_r += clk;
         }
 
-        /* Optional filtered breath/air shimmer (pad_atmos) */
+        /* Optional filtered breath/air shimmer (pad_atmos, lead_brass, lead_flute) */
         if (air_mix > 0.001f) {
             float nzl = pocki_noise(rng);
             float bp = 0.0f, hp = 0.0f;
             pocki_svf_step(&v->filter_c, nzl, NULL, &bp, &hp);
-            float air = (bp * 0.7f + hp * 0.35f) * air_mix;
+            float chiff = (v->patch_idx == 42u && age < 0.05f)
+                ? (1.0f + 1.8f * pocki_expf(-age * 65.0f)) : 1.0f;
+            float air = (bp * 0.7f + hp * 0.35f) * air_mix * chiff;
             out_l += air;
             out_r -= air * 0.85f; /* gentle stereo decorrelation */
         }
 
         if (drive > 1.05f) {
-            out_l = pocki_tanhf(out_l * drive);
-            out_r = pocki_tanhf(out_r * drive);
+            if (v->patch_idx == 35u) { /* bass_acid: asymmetric 303 diode overdrive */
+                float dl = out_l * drive;
+                float dr = out_r * drive;
+                out_l = pocki_tanhf(dl + 0.14f * dl * pocki_fabsf(dl));
+                out_r = pocki_tanhf(dr + 0.14f * dr * pocki_fabsf(dr));
+            } else {
+                out_l = pocki_tanhf(out_l * drive);
+                out_r = pocki_tanhf(out_r * drive);
+            }
         }
 
         bl[n] += out_l * env * gain_l;

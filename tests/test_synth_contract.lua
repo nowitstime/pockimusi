@@ -20,12 +20,15 @@ return {
         local C = S.Catalog
         S:init()
 
-        H.eq(#C.PATCHES, 34, "34 pitched patches")
+        H.eq(#C.PATCHES, 42, "42 pitched patches")
         H.eq(#S.patchOrder, #C.PATCH_ORDER, "Synth.patchOrder matches Catalog")
+        local seenIdx = {}
         for i, p in ipairs(C.PATCHES) do
-            H.eq(p.index, i, p.id .. " contiguous index")
+            H.truthy(p.index >= 1 and p.index <= #C.PATCHES and not seenIdx[p.index],
+                p.id .. " unique valid C preset index " .. tostring(p.index))
+            seenIdx[p.index] = p.id
             H.eq(S.patchOrder[i], p.id, "order " .. i)
-            H.eq(S.patches[p.id].index, i, p.id .. " index copied")
+            H.eq(S.patches[p.id].index, p.index, p.id .. " index copied")
             H.eq(p.gen, nil, "Catalog patch stays free of v1 generators")
             H.eq(p.loop, nil, "Catalog patch stays free of v1 loop pool names")
             H.truthy(p.label and p.full and p.group, p.id .. " named")
