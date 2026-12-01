@@ -176,6 +176,149 @@ function Chrome:drawHintRow(x, hints, col)
     return x
 end
 
+-- ----------------------------------------------------------------------------
+-- HINTS test (Phase O1): new ways to draw the strip, picked in the menu.
+--   CLASSIC  today's row (star separators; combos are caps side by side)
+--   CAPSULE  a combo is one cap ("SELECT+START"), alternatives one cap
+--            ("L1/R1"); a hold has a bar under its cap; plain gaps between
+--   TAGGED   as CAPSULE, but a hold says HOLD in small letters before its cap
+--   SPLIT    the strip in two zones, TAP and HOLD, each named once
+-- Every entry may say how it's pressed: how = "tap" | "hold" | "release"
+-- (let go of a held key) | "add" (press while the page's key is held).
+-- ----------------------------------------------------------------------------
+Chrome.FOOTER_HINTS2 = {
+    NORMAL    = { { "key", { "L2" }, "RECORD", how = "tap" }, { "key", { "SELECT" }, "NEXT TRACK", how = "tap" },
+                  { "key", { "SELECT" }, "SOUND", how = "hold" }, { "key", { "START" }, "CLOCK", how = "hold" },
+                  { "key", { "SELECT", "START" }, "MENU", how = "hold" } },
+    REC_LATCH = { { "key", { "L2" }, "STOP", how = "tap" }, { "key", { "L2" }, "PUNCH-IN", how = "hold" },
+                  { "key", { "L2", "R2" }, "ERASE", how = "hold" } },
+    REC_HOLD  = { { "key", { "L2" }, "STOP", how = "release" }, { "key", { "R2" }, "ERASE", how = "add" } },
+    TRACK     = { { "dpad", "UD", "NAVIGATE" }, { "dpad", "LR", "CHANGE" }, { "key", { "L1", "R1" }, "INSTRUMENT" },
+                  { "face", "XYAB", "FX ON/OFF" }, { "key", { "R2" }, "MIX", how = "add" } },
+}
+-- Keys that are either / or, never pressed together
+local ALT_PAIRS = { ["L1 R1"] = true }
+
+-- One cap holding one or more keys: "SELECT+START" or "L1/R1"
+function Chrome:capLabel(h)
+    local keys = h[2]
+    if #keys == 1 then return keys[1] end
+    local joiner = ALT_PAIRS[table.concat(keys, " ")] and "/" or "+"
+    return table.concat(keys, joiner)
+end
+
+local function allDown(keys)
+    for _, k in ipairs(keys) do
+        if not Input.down[k] then return false end
+    end
+    return true
+end
+local function anyDown(keys)
+    for _, k in ipairs(keys) do
+        if Input.down[k] then return true end
+    end
+    return false
+end
+
+-- A joined cap; a hold gets a bar under it. Returns its width
+function Chrome:drawJoinedCap(x, h, col, lit, holdBar)
+    local C = Config.COLORS
+    local f = self.fontTiny
+    local label = self:capLabel(h)
+    if h.how == "add" then label = "+" .. label end
+    local w = math_max(18, f:getWidth(label) + 8)
+    self:setColor(lit and col or C.BG)
+    love.graphics.rectangle("fill", x, MID - 8, w, 16, 8, 8)
+    self:setColor(col)
+    love.graphics.rectangle("line", x, MID - 8, w, 16, 8, 8)
+    love.graphics.setFont(f)
+    self:setColor(lit and C.BG or col)
+    love.graphics.print(label, math_floor(x + (w - f:getWidth(label)) * 0.5), math_floor(MID - self:lineHeight(f) * 0.5))
+    if holdBar then
+        -- a held press: a bar under the cap, like a key kept down
+        self:setColor(col)
+        love.graphics.rectangle("fill", x + 4, MID + 10, w - 8, 2, 1, 1)
+    end
+    return w
+end
+
+-- A small word (TAP, HOLD, LET GO) before a cap; returns its width
+function Chrome:drawHowWord(x, word, col)
+    local f = self.fontTiny
+    love.graphics.setFont(f)
+    self:setColor(Config.shade(col, 0.75))
+    love.graphics.print(word, x, math_floor(MID - self:lineHeight(f) * 0.5))
+    return f:getWidth(word) + 4
+end
+
+-- One hint in the new styles; returns where it ended
+function Chrome:drawHint2(x, h, col, style)
+    local C = Config.COLORS
+    local kind, keys, word = h[1], h[2], h[3]
+    local held = false
+    if kind == "key" then
+        if style == "TAGGED" and h.how == "hold" then x = x + self:drawHowWord(x, "HOLD", col) end
+        if style ~= "SPLIT" and h.how == "release" then x = x + self:drawHowWord(x, "LET GO", col) end
+        held = (h.how == "add") and anyDown(keys) or allDown(keys)
+        local lit = (h.how == "add" or ALT_PAIRS[table.concat(keys, " ")]) and anyDown(keys) or allDown(keys)
+        x = x + self:drawJoinedCap(x, h, col, lit, style == "CAPSULE" and h.how == "hold") + 3
+    elseif kind == "dpad" then
+        local w, any = self:drawDpadGlyph(x + 7, keys, col)
+        held = any
+        x = x + w + 3
+    else
+        local w, any = self:drawFaceGlyph(x + 8, keys, col)
+        held = any
+        x = x + w + 3
+    end
+    local f = self.fontSmall
+    love.graphics.setFont(f)
+    local ty = math_floor(MID - self:lineHeight(f) * 0.5)
+    if held then
+        self:setColor(C.TEXT)
+        self:printBold(word, x + 2, ty)
+    else
+        self:setColor(col == C.MUTED and C.TEXT or C.MUTED)
+        love.graphics.print(word, x + 2, ty)
+    end
+    return x + 2 + f:getWidth(word)
+end
+
+function Chrome:drawHintRow2(x, hints, col, style)
+    local GAP = 13
+    if style ~= "SPLIT" then
+        for n, h in ipairs(hints) do
+            if n > 1 then x = x + GAP end
+            x = self:drawHint2(x, h, col, style)
+        end
+        return x
+    end
+    -- SPLIT: taps first, then holds (and the rest), each zone named once
+    local zones = { { word = "TAP", list = {} }, { word = "HOLD", list = {} }, { word = nil, list = {} } }
+    for _, h in ipairs(hints) do
+        local z = (h.how == "tap") and 1 or (h.how == "hold") and 2 or 3
+        table.insert(zones[z].list, h)
+    end
+    local first = true
+    for _, z in ipairs(zones) do
+        if #z.list > 0 then
+            if not first then
+                x = x + 9
+                self:setColor(Config.COLORS.GRID)
+                love.graphics.rectangle("fill", x, MID - 9, 1, 18)
+                x = x + 10
+            end
+            first = false
+            if z.word then x = x + self:drawHowWord(x, z.word, col) + 2 end
+            for n, h in ipairs(z.list) do
+                if n > 1 then x = x + 12 end
+                x = self:drawHint2(x, h, col, style)
+            end
+        end
+    end
+    return x
+end
+
 -- What a toast is: its icon, colour, title and detail, read from its text
 function Chrome:readToast(text, instCol)
     local C = Config.COLORS
@@ -305,7 +448,9 @@ function Chrome:drawFooterStrip(def)
         self:drawToast(Looper.toastText, Looper.toastTimer, instCol)
         return
     end
+    local style = (self.mockOpt and self.mockOpt.HINTS) or "CLASSIC"
     local hints = self.FOOTER_HINTS[key] or self.FOOTER_HINTS.NORMAL
+    if style ~= "CLASSIC" and self.FOOTER_HINTS2[key] then hints = self.FOOTER_HINTS2[key] end
     if mode == "TRACK" and key ~= "SONG_ROWS" and def and def.NO_FX then hints = self.FOOTER_HINTS.TRACK_LANE end
     local col = (mode == "NORMAL") and C.MUTED or (Config.MODE_COLORS[mode] or C.MUTED)
     local x = 18
@@ -321,7 +466,11 @@ function Chrome:drawFooterStrip(def)
         love.graphics.print(tag, math_floor(x + 7), math_floor(MID - self:lineHeight(f) * 0.5))
         x = x + w + 12
     end
-    self:drawHintRow(x, hints, col)
+    if style == "CLASSIC" then
+        self:drawHintRow(x, hints, col)
+    else
+        self:drawHintRow2(x, hints, col, style)
+    end
 end
 
 end
