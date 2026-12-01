@@ -767,6 +767,25 @@ function SynthsBank.build(Synth)
             end
             return tanh_approx(s * 0.42) * 0.55
         end } })
+
+    -- CUSTOM: user-sculptable synth patch (real-time 13-param designer on V2;
+    -- warm analog detuned saw fallback on V1 LÖVE).
+    add(Synth, "custom_1", { label = "CUSTOM", full = "CUSTOM SYNTH", group = "CUSTOM",
+        sustain = 0.65, xfade = 0.12, release = 0.30,
+        gen = { freq = C3, periods = 32, voices = 8,
+            loop = function(a, loopAngle)
+                local s = 0.0
+                for k = 1, 10 do
+                    s = s + (math_sin(loopAngle * 63 * k) + math_sin(loopAngle * 65 * k)) * (0.45 / k)
+                end
+                return tanh_approx((s + math_sin(a) * 0.35) * 0.85) * 0.65
+            end,
+            bright = function(a)
+                local s = 0.0
+                for k = 1, 14 do s = s + math_sin(a * 2 * k) / k end
+                return tanh_approx(s * 0.55) * 0.65
+            end,
+        } })
 end
 
 return SynthsBank

@@ -70,7 +70,7 @@ return {
         for _, it in ipairs(row.items) do
             if groups[#groups] ~= it.group then groups[#groups + 1] = it.group end
         end
-        H.eq(table.concat(groups, " "), "PAD BASS LEAD PLUCK ODD", "one run per group")
+        H.eq(table.concat(groups, " "), "PAD BASS LEAD PLUCK ODD CUSTOM", "one run per group")
         L.tracks[4].state.patch = "odd_throat"
         row = M.Instruments:getSoundRows(M.Instruments:getDefinition("pad"), L.tracks[4].state)[1]
         H.eq(row.items[row.index].label, "THROAT", "index follows the patch")

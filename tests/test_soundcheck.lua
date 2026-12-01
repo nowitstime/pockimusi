@@ -268,8 +268,13 @@ return {
 
             -- Verify LRU cache bounds (does not grow past MAX_CACHE)
             SoundCheck:_clearCache()
+            local drumGroup
+            for _, g in ipairs(SoundCheck.groups) do
+                if g.id == "DRUMS" then drumGroup = g; break end
+            end
+            H.truthy(drumGroup and #drumGroup.items >= SoundCheck.MAX_CACHE + 3, "DRUMS group present")
             for i = 1, SoundCheck.MAX_CACHE + 3 do
-                local d = SoundCheck.groups[6].items[i]
+                local d = drumGroup.items[i]
                 SoundCheck:renderV2(d, "HIT", { noSoundData = true })
             end
             H.eq(#SoundCheck._cacheOrder, SoundCheck.MAX_CACHE, "LRU cache bounded to MAX_CACHE")

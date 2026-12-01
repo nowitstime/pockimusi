@@ -446,14 +446,31 @@ function BackendWeb:configureTrackFx(_facade, track)
     if not fx then return end
     local slots = fx.slots or DEFAULT_FX_SLOTS
     local onMap = fx.on or {}
+    local pMap = fx.params or {}
     for s = 1, 4 do
         local id = slots[FX_SLOT_BUTTONS[s]]
         local def = id and Catalog.FX_BY_ID[id]
         local fxIdx = def and def.index or 0
         local on = (id and onMap[id]) and 1 or 0
-        local a = (id and fx[id]) or 0.5
-        self:_push(string_fmt("X,%d,%d,%d,%d,%s",
-            track.slot, s - 1, fxIdx, on, fmtNum(a)))
+        local p0 = (id and fx[id]) or (id and Catalog.getFxParamDefault(id, 1)) or 0.5
+        local extra = id and pMap[id]
+        local p1 = (extra and extra[1]) or (id and Catalog.getFxParamDefault(id, 2)) or 0.5
+        local c0, c1, c2 = Catalog.resolveFxCParams(id, p0, p1)
+        self:_push(string_fmt("XX,%d,%d,%d,%d,%s,%s,%s",
+            track.slot, s - 1, fxIdx, on, fmtNum(c0), fmtNum(c1), fmtNum(c2)))
+    end
+    if track.custom then
+        self:syncCustomPatch(_facade, track.slot, track.custom)
+    end
+end
+
+function BackendWeb:syncCustomPatch(_facade, trackSlot, custom)
+    if not (trackSlot and custom) then return end
+    local resolved = Catalog.resolveCustomCParams(custom)
+    for cIdx = 0, 12 do
+        local val = resolved[cIdx] or 0.0
+        self:_push(string_fmt("CP,%d,%d,%s", trackSlot, cIdx, fmtNum(val)))
+        self:_push(string_fmt("CP,0,%d,%s", cIdx, fmtNum(val)))
     end
 end
 

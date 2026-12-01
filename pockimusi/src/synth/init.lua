@@ -244,14 +244,17 @@ function Synth:syncState(looper)
             local slots = fx.slots
             local onMap = fx.on
             local cfx = ct.fx
+            local pMap = fx.params
             for s = 1, 4 do
                 local btn = FX_BTNS[s]
                 local id = (slots and slots[btn]) or ""
                 local on = (onMap and id ~= "" and onMap[id]) and true or false
                 local amt = (id ~= "" and fx[id]) or 0.5
+                local extra = (pMap and id ~= "") and pMap[id] or nil
+                local p2 = extra and extra[1] or nil
                 local cs = cfx[s]
-                if cs.id ~= id or cs.on ~= on or cs.amt ~= amt then
-                    cs.id, cs.on, cs.amt = id, on, amt
+                if cs.id ~= id or cs.on ~= on or cs.amt ~= amt or cs.p2 ~= p2 then
+                    cs.id, cs.on, cs.amt, cs.p2 = id, on, amt, p2
                     fxDirty = true
                 end
             end
@@ -395,6 +398,12 @@ end
 function Synth:configureTrackFx(track)
     if self.backend.configureTrackFx then
         return self.backend:configureTrackFx(self, track)
+    end
+end
+
+function Synth:syncCustomPatch(trackSlot, custom)
+    if self.backend.syncCustomPatch then
+        return self.backend:syncCustomPatch(self, trackSlot, custom)
     end
 end
 

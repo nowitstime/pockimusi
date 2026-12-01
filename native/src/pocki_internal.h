@@ -39,6 +39,12 @@
 #ifndef POCKI_FLANGE_MAX_SAMPLES
   #define POCKI_FLANGE_MAX_SAMPLES 512  /* power of 2: ~11.6 ms @ 44.1 kHz */
 #endif
+#ifndef POCKI_TAPE_MAX_SAMPLES
+  #define POCKI_TAPE_MAX_SAMPLES 512    /* power of 2: ~11.6 ms @ 44.1 kHz */
+#endif
+#ifndef POCKI_SHIMMER_LEN
+  #define POCKI_SHIMMER_LEN 2048        /* power of 2: ~46.4 ms stereo octave grain */
+#endif
 #ifndef POCKI_LIMITER_LOOKAHEAD
   #define POCKI_LIMITER_LOOKAHEAD 96 /* ~2.18 ms @ 44.1 kHz */
 #endif
@@ -58,8 +64,10 @@
 #define POCKI_CMD_MASK (POCKI_CMD_QUEUE_SIZE - 1u)
 #define POCKI_NUM_BUSES (POCKI_NUM_TRACKS + 1) /* 0..3 = tracks 1..4, 4 = aux/click */
 #define POCKI_PCM_MAGIC 0x50434D31u /* "PCM1" */
-#define POCKI_NUM_PATCHES 42
+#define POCKI_NUM_PATCHES 43
+#define POCKI_PATCH_CUSTOM 43u
 #define POCKI_NUM_DRUMS 40
+#define POCKI_NUM_FX 16
 
 /* Stereo Hall Reverb delay lengths @ 44.1 kHz (pre-delay + 4 combs + 3 diffusers) */
 #define REV_PREDELAY 794
@@ -89,6 +97,7 @@ enum {
     CMD_CANCEL_FUTURE,
     CMD_TRACK_MIX,
     CMD_TRACK_FX,
+    CMD_CUSTOM_PARAM,
     CMD_MASTER
 };
 
@@ -144,7 +153,8 @@ enum {
     SUB_OSC_UNISON4 = 4,   /* lush 4-saw stereo ensemble */
     SUB_OSC_HOOVER3 = 5,   /* 3 detuned 30%-width pulses (bass_hoover) */
     SUB_OSC_SUPERSAW5 = 6, /* 5 wide detuned saws (lead_supersaw) */
-    SUB_OSC_SWARM3 = 7     /* 3 tight beating saws (odd_swarm) */
+    SUB_OSC_SWARM3 = 7,    /* 3 tight beating saws (odd_swarm) */
+    SUB_OSC_TRI = 8        /* clean triangle wave (custom synth) */
 };
 
 enum {
@@ -345,6 +355,10 @@ typedef struct {
 } PockiPcmBank;
 
 typedef struct {
+    float p[POCKI_CP_COUNT];
+} PockiCustomPatch;
+
+typedef struct {
     float   vol_target;
     float   vol_now;
     float   pan_target;
@@ -358,29 +372,37 @@ typedef struct {
     float   kick_age;
     float   pump_cur;      /* audio-rate smoothed sidechain pump gain (click-free) */
 
-    /* 4 swappable FX slots */
+    /* 4 swappable FX slots (each with 3 params: amt=p0, p1, p2) */
     uint8_t fx_id[4];
     uint8_t fx_on[4];
     float   fx_amt[4];
+    float   fx_p1[4];
+    float   fx_p2[4];
 
-    /* Active filter SVFs (L/R) — TONE / HPF / RADIO */
-    PockiSVF svf_l;
-    PockiSVF svf_r;
-    uint8_t  filter_mode;      /* 0=off, 1=tone(LP), 2=hpf, 3=radio(BP) */
-    uint8_t  last_filter_mode; /* keeps running during 6 ms click-free bypass ramp */
-    float    filter_amt;
-    float    filter_wet;       /* click-free bypass ramp */
+    /* Independent stereo SVF pairs so TONE, HPF & RADIO can stack freely */
+    PockiSVF tone_svf_l,  tone_svf_r;
+    PockiSVF hpf_svf_l,   hpf_svf_r;
+    PockiSVF radio_svf_l, radio_svf_r;
+    uint8_t  tone_on;   float tone_amt,   tone_p1,   tone_p2,   tone_wet;
+    uint8_t  hpf_on;    float hpf_amt,    hpf_p1,    hpf_p2,    hpf_wet;
+    uint8_t  radio_on;  float radio_amt,  radio_p1,  radio_p2,  radio_wet;
     float    radio_dc_xl, radio_dc_yl;
     float    radio_dc_xr, radio_dc_yr;
 
-    /* Per-track FX flags & amounts across all 10 FX */
-    uint8_t  drive_on;  float drive_amt;  float drive_wet;
-    uint8_t  punch_on;  float punch_amt;  float punch_wet;
-    uint8_t  chorus_on; float chorus_amt; float chorus_wet;
-    uint8_t  flange_on; float flange_amt; float flange_wet;
-    uint8_t  ring_on;   float ring_amt;   float ring_wet;
-    uint8_t  echo_on;   float echo_amt;   float echo_wet;
-    uint8_t  space_on;  float space_amt;  float space_wet;
+    /* Per-track FX flags, 3 params & click-free bypass ramps across all 16 FX */
+    uint8_t  drive_on;   float drive_amt,   drive_p1,   drive_p2,   drive_wet;
+    uint8_t  punch_on;   float punch_amt,   punch_p1,   punch_p2,   punch_wet;
+    uint8_t  chorus_on;  float chorus_amt,  chorus_p1,  chorus_p2,  chorus_wet;
+    uint8_t  flange_on;  float flange_amt,  flange_p1,  flange_p2,  flange_wet;
+    uint8_t  ring_on;    float ring_amt,    ring_p1,    ring_p2,    ring_wet;
+    uint8_t  echo_on;    float echo_amt,    echo_p1,    echo_p2,    echo_wet;
+    uint8_t  space_on;   float space_amt,   space_p1,   space_p2,   space_wet;
+    uint8_t  crush_on;   float crush_amt,   crush_p1,   crush_p2,   crush_wet;
+    uint8_t  tape_on;    float tape_amt,    tape_p1,    tape_p2,    tape_wet;
+    uint8_t  phaser_on;  float phaser_amt,  phaser_p1,  phaser_p2,  phaser_wet;
+    uint8_t  trem_on;    float trem_amt,    trem_p1,    trem_p2,    trem_wet;
+    uint8_t  gate_on;    float gate_amt,    gate_p1,    gate_p2,    gate_wet;
+    uint8_t  shimmer_on; float shimmer_amt, shimmer_p1, shimmer_p2, shimmer_wet;
 
     /* Per-track FX DSP state (zero-alloc, portable FTZ) */
     float    drive_prev_l, drive_prev_r; /* 2x oversampling previous sample */
@@ -390,6 +412,19 @@ typedef struct {
     float    flange_phase;               /* sweeping comb LFO phase (0..1) */
     float    ring_phase;                 /* sine carrier phase (0..1) */
     float    ring_lp_l, ring_lp_r;       /* post-ringmod warmth LP */
+    float    crush_phase;                /* fractional S&H decimator accumulator */
+    float    crush_hold_l, crush_hold_r; /* held quantized stereo samples */
+    float    tape_lfo;                   /* tape flutter LFO phase */
+    float    tape_wow;                   /* slow tape wow LFO phase */
+    float    tape_lp_l, tape_lp_r;       /* tape age high-frequency rolloff */
+    float    tape_dc_xl, tape_dc_yl;     /* tape asymmetric saturation DC block */
+    float    tape_dc_xr, tape_dc_yr;
+    float    phaser_phase;               /* 4-stage allpass phaser LFO */
+    float    phaser_ap_l[4];
+    float    phaser_ap_r[4];
+    float    phaser_fb_l, phaser_fb_r;
+    float    trem_phase;                 /* tremolo / auto-pan LFO */
+    float    gate_env;                   /* smoothed rhythmic trance gate gain */
 
     /* Per-track meter accumulators (decayed per block) */
     float    rms_env;
@@ -409,6 +444,10 @@ typedef struct {
     uint32_t flange_clean_rem;
     float    flange_l[POCKI_FLANGE_MAX_SAMPLES];
     float    flange_r[POCKI_FLANGE_MAX_SAMPLES];
+    uint32_t tape_pos;
+    uint32_t tape_clean_rem;
+    float    tape_l[POCKI_TAPE_MAX_SAMPLES];
+    float    tape_r[POCKI_TAPE_MAX_SAMPLES];
 } PockiTrackMod;
 
 typedef struct {
@@ -438,6 +477,13 @@ typedef struct {
     uint32_t ia0_l, ia0_r, ia1_l, ia1_r, ia2_l, ia2_r;
     float lp0_l, lp0_r, lp1_l, lp1_r, lp2_l, lp2_r, lp3_l, lp3_r;
     float hp_xl, hp_yl, hp_xr, hp_yr; /* gentle hall input HPF (keeps bass clean) */
+    /* Shared octave-up shimmer grain shifter feeding hall reverb */
+    float    shim_l[POCKI_SHIMMER_LEN];
+    float    shim_r[POCKI_SHIMMER_LEN];
+    uint32_t shim_wp;
+    float    shim_ph;
+    float    shim_lp_l, shim_lp_r;
+    float    shim_fb_l, shim_fb_r;
 } PockiReverb;
 
 typedef struct {
@@ -498,13 +544,14 @@ struct PockiEngine {
     uint32_t master_idle_samples;
     uint8_t  master_is_idle;
 
-    PockiVoice     voices[POCKI_MAX_VOICES];
-    PockiKsLine    ks_pool[POCKI_KS_SLOTS];
-    PockiTrackBus  tracks[POCKI_NUM_BUSES];
-    PockiTrackMod  mod[POCKI_NUM_TRACKS];
-    PockiTrackEcho echo[POCKI_NUM_TRACKS];
-    PockiReverb    reverb;
-    PockiLimiter   limiter;
+    PockiVoice       voices[POCKI_MAX_VOICES];
+    PockiKsLine      ks_pool[POCKI_KS_SLOTS];
+    PockiCustomPatch custom_patch[POCKI_NUM_BUSES];
+    PockiTrackBus    tracks[POCKI_NUM_BUSES];
+    PockiTrackMod    mod[POCKI_NUM_TRACKS];
+    PockiTrackEcho   echo[POCKI_NUM_TRACKS];
+    PockiReverb      reverb;
+    PockiLimiter     limiter;
 
     /* Keep pcm_bank LAST so pocki_init can preserve pre-rendered PCM across resets */
     PockiPcmBank   pcm_bank;
@@ -515,6 +562,9 @@ struct PockiEngine {
  * -------------------------------------------------------------------------- */
 uint8_t pocki_patch_topology(uint16_t patch_idx);
 void    pocki_get_sub_preset(uint16_t patch_idx, PockiSubPreset *p);
+void    pocki_custom_patch_init(PockiCustomPatch *cp);
+void    pocki_get_custom_sub_preset(const PockiCustomPatch *cp, PockiSubPreset *p,
+                                    float *out_lfo_hz, float *out_lfo_depth);
 void    pocki_get_fm_preset(uint16_t patch_idx, PockiFmPreset *p);
 void    pocki_get_formant_preset(uint16_t patch_idx, PockiFormantPreset *p);
 
@@ -526,7 +576,8 @@ float pocki_voice_ctrl_freq(PockiVoice *v, float span_dt, float fx_half_semis,
                             float *out_wob_mod);
 
 /* 5 pitched topologies */
-void pocki_sub_init_voice(PockiVoice *v, const PockiCmd *c, float sr, uint32_t *rng);
+void pocki_sub_init_voice(const PockiEngine *eng, PockiVoice *v, const PockiCmd *c,
+                          float sr, uint32_t *rng);
 void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
                             float sr, float dt, float fx_half_semis, uint32_t *rng);
 
@@ -555,7 +606,7 @@ void pocki_drum_init_voice(PockiEngine *eng, PockiVoice *v, const PockiCmd *c, f
 void pocki_drum_render_voice(PockiEngine *eng, PockiVoice *v, float *bl, float *br,
                              uint32_t frames, float sr, float dt);
 
-/* Per-track 10-FX rack, stereo pan & audio-rate sidechain pump (fx_track.c) */
+/* Per-track 16-FX rack, stereo pan & audio-rate sidechain pump (fx_track.c) */
 void pocki_fx_track_refresh(PockiEngine *eng, PockiTrackBus *b);
 void pocki_fx_track_reset_one(PockiEngine *eng, int t);
 void pocki_fx_track_reset(PockiEngine *eng);
@@ -563,15 +614,17 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
                             const float *in_l, const float *in_r,
                             float *mix_l, float *mix_r,
                             float *rev_l, float *rev_r,
+                            float *shim_l, float *shim_r,
                             uint32_t frames, float sr, float dt,
                             float beat_sec, int pump_fallback);
 
-/* Shared stereo hall reverb, master live FX & lookahead limiter (bus_master.c) */
+/* Shared stereo hall reverb, shimmer, master live FX & lookahead limiter (bus_master.c) */
 void pocki_bus_master_init(PockiEngine *eng, float sr);
 void pocki_bus_master_reset(PockiEngine *eng);
 void pocki_bus_master_process(PockiEngine *eng,
                               const float *mix_l, const float *mix_r,
                               const float *rev_l, const float *rev_r,
+                              const float *shim_l, const float *shim_r,
                               float *out_lr, uint32_t frames,
                               float sr, float dt);
 

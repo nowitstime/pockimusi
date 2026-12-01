@@ -17,30 +17,307 @@
 local Catalog = {}
 
 -- ----------------------------------------------------------------------------
--- Per-track effects (4 swappable slots on Track page: X, Y, A, B)
+-- Per-track effects (4 swappable slots on Track page: X, Y, A, B; 16 pedals,
+-- 2 musical macro parameters each mapped cleanly onto the 3-param C99 DSP)
 -- ----------------------------------------------------------------------------
+local ECHO_DIV_LABELS = { "1/8", "DOT 1/8", "1/4", "DOT 1/4", "1/2" }
+local GATE_PAT_LABELS = { "1/8", "OFFBEAT", "TRANCE", "HOUSE", "STUTTER" }
+
+local function clamp01(v)
+    if not v or v ~= v then return 0.0 end
+    if v < 0.0 then return 0.0 elseif v > 1.0 then return 1.0 end
+    return v
+end
+local function fmtPct(v)
+    return string.format("%d%%", math.floor((v or 0) * 100 + 0.5))
+end
+local function fmtHz(hz)
+    if hz >= 1000 then return string.format("%.1fkHz", hz / 1000) end
+    return string.format("%dHz", math.floor(hz + 0.5))
+end
+local function fmtToneCut(v) return fmtHz(18000 * (2 ^ (-(v or 0.5) * 6.49))) end
+local function fmtHpfCut(v)  return fmtHz(30 * (2 ^ ((v or 0.5) * 7.06))) end
+local function fmtRadioHz(v) return fmtHz(350 * (2 ^ ((v or 0.5) * 3.0))) end
+local function fmtRingHz(v)  return fmtHz(60 * (2 ^ ((v or 0.5) * 3.91))) end
+local function fmtBits(v)    return string.format("%.1f BIT", 14.0 - (v or 0.5) * 11.5) end
+local function fmtRate(v)    return string.format("%.1fx", 1.0 + (v or 0.4) * (v or 0.4) * 22.0) end
+local function fmtMs(lo, span)
+    return function(v) return string.format("%dms", math.floor(lo + (v or 0.5) * span + 0.5)) end
+end
+local function fmtLfo(lo, span)
+    return function(v) return string.format("%.1fHz", lo + (v or 0.5) * span) end
+end
+local function fmtTremHz(v)  return string.format("%.1fHz", 0.8 * (2 ^ ((v or 0.5) * 4.1))) end
+local function fmtEnum(labels)
+    return function(v)
+        local i = math.floor((v or 0) * (#labels - 0.01)) + 1
+        if i < 1 then i = 1 elseif i > #labels then i = #labels end
+        return labels[i]
+    end
+end
+
 Catalog.FX_CATALOG = {
-    { id = "tone",   label = "TONE",   full = "TONE - LOW-PASS FILTER",   group = "FILTER", isFilter = true },
-    { id = "hpf",    label = "HPF",    full = "HPF - HIGH-PASS FILTER",   group = "FILTER", isFilter = true },
-    { id = "radio",  label = "RADIO",  full = "RADIO - BAND-PASS FILTER", group = "FILTER", isFilter = true },
-    { id = "drive",  label = "DRIVE",  full = "DRIVE - DISTORTION",       group = "GRIT" },
-    { id = "punch",  label = "PUNCH",  full = "PUNCH - COMPRESSOR",       group = "GRIT" },
-    { id = "chorus", label = "CHORUS", full = "CHORUS - STEREO DETUNE",   group = "MOD" },
-    { id = "flange", label = "FLANGE", full = "FLANGE - JET SWEEP",       group = "MOD" },
-    { id = "ring",   label = "RING",   full = "RING - RING MODULATOR",    group = "MOD" },
-    { id = "echo",   label = "ECHO",   full = "ECHO - STEREO DELAY",      group = "SPACE" },
-    { id = "space",  label = "SPACE",  full = "SPACE - HALL REVERB",      group = "SPACE" },
+    { id = "tone",    label = "TONE",    full = "LOW-PASS WARMTH FILTER",  scope = "LOW-PASS",    group = "FILTER", isFilter = true,
+      cParams = function(p1, p2) return p1, p2, 0.12 end,
+      params = {
+          { id = "cutoff", label = "CUTOFF", default = 0.50, fmt = fmtToneCut },
+          { id = "peak",   label = "PEAK",   default = 0.30, fmt = fmtPct },
+      } },
+    { id = "hpf",     label = "LOW CUT", full = "HIGH-PASS BASS CLEANER",  scope = "HIGH-PASS",   group = "FILTER", isFilter = true,
+      cParams = function(p1, p2) return p1, p2, 0.10 end,
+      params = {
+          { id = "cutoff", label = "CUTOFF", default = 0.50, fmt = fmtHpfCut },
+          { id = "peak",   label = "PEAK",   default = 0.25, fmt = fmtPct },
+      } },
+    { id = "radio",   label = "RADIO",   full = "LO-FI MEGAPHONE FILTER",  scope = "BAND-PASS",   group = "FILTER", isFilter = true,
+      cParams = function(p1, p2) return p1, p2, 0.45 end,
+      params = {
+          { id = "tuning", label = "TUNING", default = 0.50, fmt = fmtRadioHz },
+          { id = "grit",   label = "GRIT",   default = 0.50, fmt = fmtPct },
+      } },
+    { id = "drive",   label = "DRIVE",   full = "WARM OVERDRIVE",          scope = "OVERDRIVE",   group = "GRIT",
+      cParams = function(p1, p2) return p1, p2, 1.00 end,
+      params = {
+          { id = "gain",   label = "GAIN",   default = 0.50, fmt = fmtPct },
+          { id = "tone",   label = "TONE",   default = 0.55, fmt = fmtPct },
+      } },
+    { id = "punch",   label = "PUNCH",   full = "PUNCHY COMPRESSOR",       scope = "COMPRESSOR",  group = "GRIT",
+      cParams = function(p1, p2) return p1, p2, 0.45 end,
+      params = {
+          { id = "squash", label = "SQUASH", default = 0.50, fmt = fmtPct },
+          { id = "snap",   label = "SNAP",   default = 0.25, fmt = fmtMs(1, 24) },
+      } },
+    { id = "chorus",  label = "CHORUS",  full = "WIDE STEREO DETUNE",      scope = "CHORUS",      group = "MOD",
+      cParams = function(p1, p2) return p1, p2, 0.65 end,
+      params = {
+          { id = "depth",  label = "DEPTH",  default = 0.50, fmt = fmtPct },
+          { id = "speed",  label = "SPEED",  default = 0.40, fmt = fmtLfo(0.2, 3.4) },
+      } },
+    { id = "flange",  label = "FLANGE",  full = "JET SWEEP FLANGER",       scope = "JET FLANGE",  group = "MOD",
+      cParams = function(p1, p2) return p1, p2, 0.58 end,
+      params = {
+          { id = "depth",  label = "DEPTH",  default = 0.50, fmt = fmtPct },
+          { id = "speed",  label = "SPEED",  default = 0.35, fmt = fmtLfo(0.08, 2.1) },
+      } },
+    { id = "ring",    label = "RING",    full = "METALLIC RING MOD",       scope = "RING MOD",    group = "MOD",
+      cParams = function(p1, p2) return p1, 0.65, p2 end,
+      params = {
+          { id = "pitch",  label = "PITCH",  default = 0.50, fmt = fmtRingHz },
+          { id = "mix",    label = "MIX",    default = 0.70, fmt = fmtPct },
+      } },
+    { id = "echo",    label = "ECHO",    full = "TEMPO STEREO DELAY",      scope = "DELAY TAPS",  group = "SPACE",
+      cParams = function(p1, p2) return p1, p2, clamp01(0.42 + p1 * 0.28) end,
+      params = {
+          { id = "mix",    label = "MIX",    default = 0.40, fmt = fmtPct },
+          { id = "timing", label = "TIMING", default = 0.25, fmt = fmtEnum(ECHO_DIV_LABELS), step = 0.25 },
+      } },
+    { id = "space",   label = "SPACE",   full = "HALL REVERB",             scope = "HALL TAIL",   group = "SPACE",
+      cParams = function(p1, p2) return p1, 0.40, p2 end,
+      params = {
+          { id = "mix",    label = "MIX",    default = 0.50, fmt = fmtPct },
+          { id = "size",   label = "SIZE",   default = 0.55, fmt = fmtPct },
+      } },
+    { id = "crush",   label = "CRUSH",   full = "LO-FI BITCRUSHER",        scope = "BITCRUSH",    group = "GRIT",
+      cParams = function(p1, p2) return p1, p2, 0.88 end,
+      params = {
+          { id = "bits",   label = "BITS",   default = 0.50, fmt = fmtBits },
+          { id = "grit",   label = "GRIT",   default = 0.40, fmt = fmtRate },
+      } },
+    { id = "tape",    label = "TAPE",    full = "WARM TAPE & WOBBLE",      scope = "TAPE WARMTH", group = "GRIT",
+      cParams = function(p1, p2) return p1, p2, clamp01(0.30 + p1 * 0.35) end,
+      params = {
+          { id = "warmth", label = "WARMTH", default = 0.50, fmt = fmtPct },
+          { id = "wobble", label = "WOBBLE", default = 0.40, fmt = fmtPct },
+      } },
+    { id = "phaser",  label = "PHASER",  full = "4-STAGE PHASE SWEEP",     scope = "PHASE SWEEP", group = "MOD",
+      cParams = function(p1, p2) return p1, p2, 0.55 end,
+      params = {
+          { id = "speed",  label = "SPEED",  default = 0.45, fmt = fmtLfo(0.12, 4.2) },
+          { id = "depth",  label = "DEPTH",  default = 0.65, fmt = fmtPct },
+      } },
+    { id = "trem",    label = "TREMOLO", full = "TREMOLO & AUTO-PAN",      scope = "TREMOLO",     group = "MOD",
+      cParams = function(p1, p2) return p1, p2, 0.55 end,
+      params = {
+          { id = "depth",  label = "DEPTH",  default = 0.60, fmt = fmtPct },
+          { id = "speed",  label = "SPEED",  default = 0.50, fmt = fmtTremHz },
+      } },
+    { id = "gate",    label = "GATE",    full = "RHYTHMIC CHOPPER",        scope = "RHYTHM GATE", group = "MOD",
+      cParams = function(p1, p2) return p1, p2, 0.30 end,
+      params = {
+          { id = "depth",  label = "DEPTH",  default = 0.80, fmt = fmtPct },
+          { id = "rhythm", label = "RHYTHM", default = 0.25, fmt = fmtEnum(GATE_PAT_LABELS), step = 0.25 },
+      } },
+    { id = "shimmer", label = "SHIMMER", full = "OCTAVE HALO REVERB",      scope = "OCTAVE HALO", group = "SPACE",
+      cParams = function(p1, p2) return p1, p2, 0.68 end,
+      params = {
+          { id = "mix",     label = "MIX",     default = 0.50, fmt = fmtPct },
+          { id = "sparkle", label = "SPARKLE", default = 0.65, fmt = fmtPct },
+      } },
 }
 Catalog.FX_BY_ID = {}
 for i, def in ipairs(Catalog.FX_CATALOG) do
     def.index = i
     Catalog.FX_BY_ID[def.id] = def
 end
-Catalog.FX_SEND_ORDER = { "space", "echo", "chorus", "flange", "ring", "punch", "drive" }
+Catalog.FX_SEND_ORDER = {
+    "space", "shimmer", "echo", "chorus", "flange", "phaser",
+    "ring", "trem", "gate", "punch", "tape", "crush", "drive",
+}
 
 function Catalog.isFilterFx(id)
     local def = Catalog.FX_BY_ID[id]
     return def and def.isFilter == true or false
+end
+
+function Catalog.getFxParamDefault(fxId, pIdx)
+    local def = Catalog.FX_BY_ID[fxId]
+    local ps = def and def.params and def.params[pIdx]
+    return ps and ps.default or 0.5
+end
+
+function Catalog.formatFxParam(fxId, pIdx, val)
+    local def = Catalog.FX_BY_ID[fxId]
+    local ps = def and def.params and def.params[pIdx]
+    if ps and ps.fmt then return ps.fmt(val) end
+    return fmtPct(val)
+end
+
+-- Map the 2 musical UI knobs (p1, p2) onto the 3-parameter C99 DSP engine (c0, c1, c2)
+function Catalog.resolveFxCParams(fxId, p1, p2)
+    local def = Catalog.FX_BY_ID[fxId]
+    local v1 = clamp01(p1 ~= nil and p1 or Catalog.getFxParamDefault(fxId, 1))
+    local v2 = clamp01(p2 ~= nil and p2 or Catalog.getFxParamDefault(fxId, 2))
+    if def and def.cParams then
+        return def.cParams(v1, v2)
+    end
+    return v1, v2, 0.5
+end
+
+-- ----------------------------------------------------------------------------
+-- Custom Synth Patch (patch index 43): 3 symmetrical 2-dial sections, 6 macros
+-- Drives all 13 underlying C99 synth parameters via Catalog.resolveCustomCParams
+-- ----------------------------------------------------------------------------
+Catalog.CUSTOM_WAVES = { "SAW", "SQUARE", "TRIANGLE", "SINE", "SUPERSAW", "PULSE" }
+
+Catalog.CUSTOM_SECTIONS = {
+    { id = "TONE",   label = "TONE",   full = "OSCILLATOR & WIDTH", params = { "wave", "width" } },
+    { id = "FILTER", label = "FILTER", full = "BRIGHTNESS & BITE",  params = { "bright", "bite" } },
+    { id = "FEEL",   label = "FEEL",   full = "SHAPE & MOTION",     params = { "shape", "motion" } },
+}
+
+local function fmtCustomWave(v)
+    local i = math.floor((v or 0) + 0.5) + 1
+    if i < 1 then i = 1 elseif i > #Catalog.CUSTOM_WAVES then i = #Catalog.CUSTOM_WAVES end
+    return Catalog.CUSTOM_WAVES[i]
+end
+local function fmtCustomBright(v) return fmtHz(90 * (2 ^ ((v or 0.65) * 7.33))) end
+local SHAPE_LABELS = { "PLUCK", "SNAPPY", "PUNCH", "HOLD", "BRASS", "SWELL", "PAD" }
+local function fmtCustomShape(v)
+    local i = math.floor(clamp01(v) * (#SHAPE_LABELS - 0.01)) + 1
+    return SHAPE_LABELS[i]
+end
+
+Catalog.CUSTOM_PARAMS = {
+    { id = "wave",   section = "TONE",   label = "WAVE",   default = 0,    isWave = true, fmt = fmtCustomWave },
+    { id = "width",  section = "TONE",   label = "WIDTH",  default = 0.25, fmt = fmtPct },
+    { id = "bright", section = "FILTER", label = "BRIGHT", default = 0.65, fmt = fmtCustomBright },
+    { id = "bite",   section = "FILTER", label = "BITE",   default = 0.25, fmt = fmtPct },
+    { id = "shape",  section = "FEEL",   label = "SHAPE",  default = 0.50, fmt = fmtCustomShape },
+    { id = "motion", section = "FEEL",   label = "MOTION", default = 0.00, fmt = fmtPct },
+}
+Catalog.CUSTOM_PARAM_BY_ID = {}
+Catalog.CUSTOM_DEFAULTS = {}
+for _, cp in ipairs(Catalog.CUSTOM_PARAMS) do
+    Catalog.CUSTOM_PARAM_BY_ID[cp.id] = cp
+    Catalog.CUSTOM_DEFAULTS[cp.id] = cp.default
+end
+
+Catalog.CUSTOM_TEMPLATES = {
+    { label = "INIT SAW", full = "CLASSIC DETUNED SAW",
+      vals = { wave = 0, width = 0.25, bright = 0.65, bite = 0.25, shape = 0.50, motion = 0.00 } },
+    { label = "ACID 303", full = "SQUELCHY RESONANT ACID",
+      vals = { wave = 0, width = 0.05, bright = 0.28, bite = 0.90, shape = 0.20, motion = 0.05 } },
+    { label = "REESE",    full = "DARK STEREO REESE BASS",
+      vals = { wave = 0, width = 0.80, bright = 0.38, bite = 0.45, shape = 0.55, motion = 0.25 } },
+    { label = "WARM PAD", full = "LUSH ANALOG STAR PAD",
+      vals = { wave = 4, width = 0.65, bright = 0.48, bite = 0.15, shape = 0.95, motion = 0.35 } },
+    { label = "PLUCK",    full = "SNAPPY FILTER PLUCK",
+      vals = { wave = 5, width = 0.25, bright = 0.24, bite = 0.55, shape = 0.05, motion = 0.00 } },
+    { label = "BRASS",    full = "PUNCHY SYNTH BRASS",
+      vals = { wave = 0, width = 0.40, bright = 0.36, bite = 0.40, shape = 0.75, motion = 0.15 } },
+    { label = "SUPERSAW", full = "WIDE ANTHEM SUPERSAW",
+      vals = { wave = 4, width = 0.95, bright = 0.82, bite = 0.20, shape = 0.55, motion = 0.15 } },
+}
+
+-- Piecewise-linear envelope morph for SHAPE (0=PLUCK -> 0.25=PUNCH -> 0.55=HOLD -> 0.78=BRASS -> 1=PAD)
+local SHAPE_STOPS = {
+    { s = 0.00, a = 0.00, d = 0.18, su = 0.05, r = 0.16 },
+    { s = 0.25, a = 0.00, d = 0.30, su = 0.25, r = 0.24 },
+    { s = 0.55, a = 0.04, d = 0.40, su = 0.80, r = 0.32 },
+    { s = 0.78, a = 0.20, d = 0.48, su = 0.78, r = 0.38 },
+    { s = 1.00, a = 0.62, d = 0.68, su = 0.85, r = 0.78 },
+}
+
+local function evalShapeEnv(s)
+    s = clamp01(s)
+    for i = 1, #SHAPE_STOPS - 1 do
+        local lo, hi = SHAPE_STOPS[i], SHAPE_STOPS[i + 1]
+        if s <= hi.s or i == #SHAPE_STOPS - 1 then
+            local t = (hi.s > lo.s) and ((s - lo.s) / (hi.s - lo.s)) or 0
+            return lo.a + (hi.a - lo.a) * t,
+                   lo.d + (hi.d - lo.d) * t,
+                   lo.su + (hi.su - lo.su) * t,
+                   lo.r + (hi.r - lo.r) * t
+        end
+    end
+    return 0.04, 0.40, 0.80, 0.32
+end
+
+-- Resolve the 6 musical macros into all 13 C99 POCKI_CP_* parameters (0..12)
+function Catalog.resolveCustomCParams(custom)
+    custom = custom or Catalog.CUSTOM_DEFAULTS
+    local wave   = math.max(0, math.min(#Catalog.CUSTOM_WAVES - 1, math.floor((custom.wave or 0) + 0.5)))
+    local width  = clamp01(custom.width  ~= nil and custom.width  or Catalog.CUSTOM_DEFAULTS.width)
+    local bright = clamp01(custom.bright ~= nil and custom.bright or Catalog.CUSTOM_DEFAULTS.bright)
+    local bite   = clamp01(custom.bite   ~= nil and custom.bite   or Catalog.CUSTOM_DEFAULTS.bite)
+    local shape  = clamp01(custom.shape  ~= nil and custom.shape  or Catalog.CUSTOM_DEFAULTS.shape)
+    local motion = clamp01(custom.motion ~= nil and custom.motion or Catalog.CUSTOM_DEFAULTS.motion)
+
+    local atk, dec, sus, rel = evalShapeEnv(shape)
+    local pluckBoost = (shape < 0.30) and ((0.30 - shape) * 0.90) or 0.0
+    local envAmt = clamp01(0.18 + bite * 0.68 + pluckBoost)
+
+    return {
+        [0]  = wave,                        -- POCKI_CP_WAVE
+        [1]  = clamp01(0.10 + width * 0.48),-- POCKI_CP_SUB
+        [2]  = clamp01(width * 0.90),       -- POCKI_CP_DETUNE
+        [3]  = bright,                      -- POCKI_CP_CUTOFF
+        [4]  = clamp01(0.10 + bite * 0.78), -- POCKI_CP_RESO
+        [5]  = envAmt,                      -- POCKI_CP_ENV_AMT
+        [6]  = atk,                         -- POCKI_CP_ATTACK
+        [7]  = dec,                         -- POCKI_CP_DECAY
+        [8]  = sus,                         -- POCKI_CP_SUSTAIN
+        [9]  = rel,                         -- POCKI_CP_RELEASE
+        [10] = clamp01(0.22 + motion * 0.42),-- POCKI_CP_LFO_RATE
+        [11] = clamp01(motion * 0.85),      -- POCKI_CP_LFO_DEPTH
+        [12] = clamp01(0.06 + bite * 0.64), -- POCKI_CP_DRIVE
+    }
+end
+
+function Catalog.newCustomPatch(templateIdx)
+    local idx = templateIdx or 1
+    local tpl = Catalog.CUSTOM_TEMPLATES[idx] or Catalog.CUSTOM_TEMPLATES[1]
+    local out = { template = idx }
+    for _, cp in ipairs(Catalog.CUSTOM_PARAMS) do
+        out[cp.id] = tpl.vals[cp.id] ~= nil and tpl.vals[cp.id] or cp.default
+    end
+    return out
+end
+
+function Catalog.formatCustomParam(id, val)
+    local cp = Catalog.CUSTOM_PARAM_BY_ID[id]
+    if cp and cp.fmt then return cp.fmt(val) end
+    return fmtPct(val)
 end
 
 -- ----------------------------------------------------------------------------
@@ -67,9 +344,9 @@ Catalog.DRUM_VARIANT_COUNT = 3
 Catalog.DRUM_VARIANT_CATS = { SNARE = true, HAT = true, CLAP = true }
 
 -- ----------------------------------------------------------------------------
--- Pitched Sound Pool (34 patches, SPEC §6)
+-- Pitched Sound Pool (42 factory patches + 1 CUSTOM synth patch)
 -- ----------------------------------------------------------------------------
-Catalog.PATCH_GROUPS = { "BASS", "LEAD", "PAD", "PLUCK", "ODD" }
+Catalog.PATCH_GROUPS = { "BASS", "LEAD", "PAD", "PLUCK", "ODD", "CUSTOM" }
 
 Catalog.PATCHES = {
     -- BASS (0 semitones = C3)
@@ -165,6 +442,10 @@ Catalog.PATCHES = {
       sustain = 0.50, xfade = 0.35, release = 0.18, hasLoop = true, v2 = "done" },
     { id = "odd_swarm",     label = "SWARM",    full = "SAW SWARM",           group = "ODD",   octave = 4,
       sustain = 0.50, xfade = 0.03, release = 0.25, hasLoop = true, v2 = "done" },
+
+    -- CUSTOM (user-sculpted synth designer patch, index 43)
+    { id = "custom_1",      label = "CUSTOM",   full = "CUSTOM SYNTH",        group = "CUSTOM", octave = 4, index = 43,
+      sustain = 0.65, xfade = 0.12, release = 0.30, hasLoop = true, hasBright = true, custom = true, v2 = "done" },
 }
 
 Catalog.PATCH_BY_ID = {}

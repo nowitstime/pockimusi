@@ -113,6 +113,7 @@ for _, part in ipairs({
     "modeplate",
     "ornament",
     "picker",
+    "starrack",
     "transport",
     "footer",
     "tapedeck",
@@ -152,6 +153,7 @@ function Chrome:drawScreen()
     end
     if self.drawMotionOverlay then self:drawMotionOverlay() end
     self:drawTapeDeck()
+    self:drawStarRackShelf()
     self:drawPickerShelf()
     self:drawMenu()
     self:drawStats()

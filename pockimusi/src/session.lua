@@ -84,6 +84,7 @@ function Session.snapshot()
             pump = track.pump,
             muted = track.muted,
             fx = copyPlain(track.fx, 0),
+            custom = track.custom and copyPlain(track.custom, 0) or nil,
             events = events,
         }
     end
@@ -293,28 +294,44 @@ function Session.restore(data, opts)
         local fx = type(raw.fx) == "table" and raw.fx or {}
         local on = type(fx.on) == "table" and fx.on or {}
         local rawSlots = type(fx.slots) == "table" and fx.slots or {}
+        local rawParams = type(fx.params) == "table" and fx.params or {}
         track.fx.slots = { X = "tone", Y = "drive", A = "echo", B = "space" }
-        local usedFx, hasFilter = {}, false
+        local usedFx = {}
         for _, btn in ipairs(Looper.FX_BUTTON_ORDER) do
             local candidate = rawSlots[btn]
             if type(candidate) == "string" and Synth.FX_BY_ID[candidate] and not usedFx[candidate] then
-                if not Synth:isFilterFx(candidate) or not hasFilter then
-                    track.fx.slots[btn] = candidate
-                    usedFx[candidate] = true
-                    if Synth:isFilterFx(candidate) then hasFilter = true end
-                end
+                track.fx.slots[btn] = candidate
+                usedFx[candidate] = true
             end
         end
         track.fx.on = {}
+        track.fx.params = {}
         local slotSet = {}
         for _, id in pairs(track.fx.slots) do slotSet[id] = true end
         for _, defFx in ipairs(Synth.FX_CATALOG) do
             local id = defFx.id
             if fx[id] ~= nil or slotSet[id] then
-                track.fx[id] = num(fx[id], 0.0, 1.0, track.fx[id] or 0.5)
+                track.fx[id] = num(fx[id], 0.0, 1.0, track.fx[id] or Synth.Catalog.getFxParamDefault(id, 1))
             end
             if on[id] ~= nil or slotSet[id] then
                 track.fx.on[id] = (on[id] == true)
+            end
+            if type(rawParams[id]) == "table" or slotSet[id] then
+                local rp = type(rawParams[id]) == "table" and rawParams[id] or {}
+                track.fx.params[id] = {
+                    num(rp[1], 0.0, 1.0, Synth.Catalog.getFxParamDefault(id, 2)),
+                }
+            end
+        end
+        track.custom = Synth.Catalog.newCustomPatch()
+        if type(raw.custom) == "table" then
+            track.custom.template = int(raw.custom.template, 1, #Synth.Catalog.CUSTOM_TEMPLATES, 1)
+            local legacy = { width = "detune", bright = "cutoff", bite = "reso", motion = "lfo_depth" }
+            for _, cp in ipairs(Synth.Catalog.CUSTOM_PARAMS) do
+                local hi = cp.isWave and (#Synth.Catalog.CUSTOM_WAVES - 1) or 1.0
+                local rv = raw.custom[cp.id]
+                if rv == nil and legacy[cp.id] then rv = raw.custom[legacy[cp.id]] end
+                track.custom[cp.id] = num(rv, 0.0, hi, cp.default)
             end
         end
         Synth:configureTrackFx(track)

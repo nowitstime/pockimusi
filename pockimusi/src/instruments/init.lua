@@ -101,6 +101,25 @@ end
 -- instrument's rows.
 local FX_LABELS = { tone = "TONE", drive = "DRIVE", echo = "ECHO", space = "SPACE" }
 
+function Instruments:previewCustom(def, state, track)
+    -- If the loop is already playing recorded notes on this unmuted track, let
+    -- the live sequence carry the tweak instead of clashing with a root note.
+    if Looper.playing and track and not track.isLane and not track.muted
+       and track.events and #track.events > 0 then
+        return
+    end
+    local Patches = require("src.instruments.patches")
+    local Theory  = require("src.theory")
+    local opts = {}
+    if track and not track.isLane and not track.muted then
+        opts.track = track
+    end
+    -- Scale preview hold length with SHAPE (0.32s crisp pluck -> 0.95s blooming pad)
+    local shape = (track and track.custom and track.custom.shape) or 0.50
+    local holdLen = 0.32 + shape * shape * 0.63
+    Patches.preview(def, state, Theory:getRootSemis(), 0.85, opts, holdLen)
+end
+
 function Instruments:getSoundRows(def, state, track)
     local rows
     if def.getSoundRows then
@@ -115,9 +134,11 @@ function Instruments:getSoundRows(def, state, track)
             row.note = "NO CHORDS YET"          -- drawn after the value; ON plays as OFF until then
         end
     end
+
     if track and not def.NO_FX then
-        -- PUMP: duck under the kick (PHASE_L L3), kept with the track like its effects
         local Synth = require("src.synth")
+        local Catalog = Synth.Catalog
+        -- PUMP: duck under the kick (PHASE_L L3), kept with the track like its effects
         local items = {}
         for i, lvl in ipairs(Synth.PUMP_LEVELS) do items[i] = { label = lvl.label } end
         local pi = track.pump or 1
@@ -125,12 +146,47 @@ function Instruments:getSoundRows(def, state, track)
             rows[#rows + 1] = { key = "PUMP", label = "PUMP", kind = "setting", section = "SOUND",
                                 value = items[pi].label, items = items, index = pi }
         end
-        local filterBtn = Looper:getTrackFilterBtn(track.slot)
+
+        -- CUSTOM SYNTH DESIGNER (3 symmetrical 2-dial macro sections, zero duplicates)
+        if state and state.patch == "custom_1" then
+            local custom = Looper:ensureTrackCustom(track.slot)
+            local tplItems = {}
+            for i, tpl in ipairs(Catalog.CUSTOM_TEMPLATES) do
+                tplItems[i] = { label = tpl.label, full = tpl.full }
+            end
+            local tplIdx = custom.template or 1
+            local curTpl = Catalog.CUSTOM_TEMPLATES[tplIdx] or Catalog.CUSTOM_TEMPLATES[1]
+            rows[#rows + 1] = {
+                key = "CUSTOM_BASE", label = "BASE", kind = "custom_base",
+                section = "CUSTOM - TONE", customSec = "TONE",
+                value = curTpl.label, items = tplItems, index = tplIdx,
+            }
+            for _, sec in ipairs(Catalog.CUSTOM_SECTIONS) do
+                local secLabel = "CUSTOM - " .. sec.label
+                for _, pid in ipairs(sec.params) do
+                    local cp = Catalog.CUSTOM_PARAM_BY_ID[pid]
+                    local val = custom[pid]
+                    if val == nil then val = cp.default end
+                    local norm = cp.isWave and (val / (#Catalog.CUSTOM_WAVES - 1)) or val
+                    rows[#rows + 1] = {
+                        key = "CUSTOM_P_" .. pid,
+                        label = cp.label,
+                        kind = "custom_param", section = secLabel,
+                        customSec = sec.id, paramId = pid,
+                        isWave = cp.isWave,
+                        amount = norm,
+                        value = Catalog.formatCustomParam(pid, val),
+                    }
+                end
+            end
+        end
+
+        -- EFFECTS (4 slots X/Y/A/B: non-selectable slot subtitle + EFFECT + 2 musical knobs)
         for _, btn in ipairs(Looper.FX_BUTTON_ORDER) do
             local fxId = Looper:getTrackFxId(track.slot, btn)
             local fxDef = Synth.FX_BY_ID[fxId] or Synth.FX_CATALOG[1]
-            local amt = track.fx[fxId] or 0.5
             local on = track.fx.on[fxId] == true
+            local secTitle = string.format("%s - %s  (%s)", btn, fxDef.label, on and "ON" or "OFF")
 
             local usedOther = {}
             for _, b in ipairs(Looper.FX_BUTTON_ORDER) do
@@ -138,28 +194,35 @@ function Instruments:getSoundRows(def, state, track)
             end
             local fxItems = {}
             for i, f in ipairs(Synth.FX_CATALOG) do
-                local dupFilter = f.isFilter and filterBtn and filterBtn ~= btn
                 local dupSlot = usedOther[f.id] == true
                 fxItems[i] = {
                     id = f.id, label = f.label, full = f.full, group = f.group,
-                    disabled = dupFilter or dupSlot,
-                    disabledFilter = dupFilter,
+                    disabled = dupSlot,
                 }
             end
             rows[#rows + 1] = {
                 key = "FX_TYPE_" .. btn,
-                label = btn .. " FX",
-                kind = "fx_type", section = "EFFECTS", button = btn, slot = fxId,
+                label = "EFFECT",
+                kind = "fx_type", section = secTitle,
+                button = btn, slot = fxId,
                 value = fxDef.label,
                 items = fxItems, index = fxDef.index,
             }
-            rows[#rows + 1] = {
-                key = "FX_" .. btn,
-                label = btn .. " AMT",
-                kind = "fx", section = "EFFECTS", slot = fxId, button = btn, on = on,
-                amount = amt,
-                value = on and (math.floor(amt * 100 + 0.5) .. "%") or "OFF",
-            }
+            local pSpecs = fxDef.params or {}
+            for pIdx = 1, 2 do
+                local ps = pSpecs[pIdx]
+                local pv = Looper:getTrackFxParam(track.slot, fxId, pIdx)
+                local key = (pIdx == 1) and ("FX_" .. btn) or ("FX_" .. btn .. "_P" .. pIdx)
+                rows[#rows + 1] = {
+                    key = key,
+                    label = ps and ps.label or ("P" .. pIdx),
+                    kind = "fx", section = secTitle,
+                    slot = fxId, button = btn, paramIdx = pIdx,
+                    on = on,
+                    amount = pv,
+                    value = on and Catalog.formatFxParam(fxId, pIdx, pv) or "OFF",
+                }
+            end
         end
     end
     return rows
@@ -167,30 +230,32 @@ end
 
 -- LEFT / RIGHT on a Track page row: setting rows change their value, sound
 -- rows change the sound (with a preview unless `quiet`), effect rows change
--- the amount in 10 % steps, FX type row swaps the effect in the active slot
+-- the active parameter, FX type row swaps the pedal in the active slot, and
+-- custom rows sculpt the track's CUSTOM synth patch.
 function Instruments:cycleRow(def, state, rowIdx, delta, track, quiet)
     local row = self:getSoundRows(def, state, track)[rowIdx]
     if not row then return end
     if row.kind == "fx" then
-        Looper:adjustTrackFx(track.slot, row.button or row.slot, delta * 0.1)
+        local pIdx = row.paramIdx or 1
+        local step = (pIdx == 1) and (delta * 0.1) or (delta * 0.05)
+        Looper:adjustTrackFxParam(track.slot, row.button or row.slot, pIdx, step)
     elseif row.kind == "fx_type" and track and row.items then
         local n = #row.items
         local idx = row.index or 1
-        local warnedFilter = false
         for _ = 1, n do
             idx = ((idx - 1 + delta) % n) + 1
             local cand = row.items[idx]
-            if cand.disabledFilter then
-                warnedFilter = true
-            elseif not cand.disabled then
+            if not cand.disabled then
                 Looper:setTrackFxSlot(track.slot, row.button, cand.id)
-                if warnedFilter then
-                    Looper:showToast("ONLY ONE FILTER PER TRACK - " .. cand.label)
-                end
                 return
             end
         end
-        if warnedFilter then Looper:showToast("ONLY ONE FILTER PER TRACK") end
+    elseif row.kind == "custom_base" and track then
+        Looper:stepTrackCustomTemplate(track.slot, delta)
+        if not quiet then self:previewCustom(def, state, track) end
+    elseif row.kind == "custom_param" and track then
+        Looper:adjustTrackCustomParam(track.slot, row.paramId, delta)
+        if not quiet then self:previewCustom(def, state, track) end
     elseif row.key == "PUMP" and track then
         local n = #require("src.synth").PUMP_LEVELS
         track.pump = (((track.pump or 1) - 1 + delta) % n) + 1

@@ -49,6 +49,10 @@ uint32_t pocki_drum_count(void) {
     return (uint32_t)POCKI_NUM_DRUMS;
 }
 
+uint32_t pocki_fx_count(void) {
+    return (uint32_t)POCKI_NUM_FX;
+}
+
 static void pocki_init_dsp_state(PockiEngine *eng) {
     eng->pending_count = 0u;
     eng->master_vol_target = 0.85f;
@@ -65,6 +69,7 @@ static void pocki_init_dsp_state(PockiEngine *eng) {
     pocki_memzero(eng->ks_pool, sizeof(eng->ks_pool));
 
     for (int t = 0; t < POCKI_NUM_BUSES; t++) {
+        pocki_custom_patch_init(&eng->custom_patch[t]);
         PockiTrackBus *b = &eng->tracks[t];
         pocki_memzero(b, sizeof(*b));
         b->vol_target   = (t < POCKI_NUM_TRACKS) ? 0.80f : 1.0f;
@@ -79,8 +84,16 @@ static void pocki_init_dsp_state(PockiEngine *eng) {
         b->pump_level   = 1u;
         b->kick_age     = 100.0f;
         b->pump_cur     = 1.0f;
-        pocki_svf_init(&b->svf_l, 18000.0f, 0.707f, eng->sample_rate);
-        pocki_svf_init(&b->svf_r, 18000.0f, 0.707f, eng->sample_rate);
+        for (int s = 0; s < 4; s++) {
+            b->fx_p1[s] = 0.5f;
+            b->fx_p2[s] = 0.5f;
+        }
+        pocki_svf_init(&b->tone_svf_l,  18000.0f, 0.707f, eng->sample_rate);
+        pocki_svf_init(&b->tone_svf_r,  18000.0f, 0.707f, eng->sample_rate);
+        pocki_svf_init(&b->hpf_svf_l,      30.0f, 0.707f, eng->sample_rate);
+        pocki_svf_init(&b->hpf_svf_r,      30.0f, 0.707f, eng->sample_rate);
+        pocki_svf_init(&b->radio_svf_l,  1000.0f, 2.200f, eng->sample_rate);
+        pocki_svf_init(&b->radio_svf_r,  1000.0f, 2.200f, eng->sample_rate);
     }
     pocki_fx_track_reset(eng);
     pocki_bus_master_init(eng, eng->sample_rate);
@@ -337,8 +350,31 @@ int pocki_cmd_track_mix(PockiEngine *eng, uint8_t track, float vol, float pan,
     return pocki_push_cmd(eng, &cmd);
 }
 
-int pocki_cmd_track_fx(PockiEngine *eng, uint8_t track, uint8_t slot,
-                       uint8_t fx_id, uint8_t on, float amount) {
+static void fx_default_p12(uint8_t fx_id, float *p1, float *p2) {
+    switch (fx_id) {
+    case POCKI_FX_TONE:    *p1 = 0.30f; *p2 = 0.00f; break;
+    case POCKI_FX_HPF:     *p1 = 0.25f; *p2 = 0.00f; break;
+    case POCKI_FX_RADIO:   *p1 = 0.50f; *p2 = 0.50f; break;
+    case POCKI_FX_DRIVE:   *p1 = 0.55f; *p2 = 1.00f; break;
+    case POCKI_FX_PUNCH:   *p1 = 0.25f; *p2 = 0.45f; break;
+    case POCKI_FX_CHORUS:  *p1 = 0.40f; *p2 = 0.65f; break;
+    case POCKI_FX_FLANGE:  *p1 = 0.35f; *p2 = 0.55f; break;
+    case POCKI_FX_RING:    *p1 = 0.60f; *p2 = 0.70f; break;
+    case POCKI_FX_ECHO:    *p1 = 0.30f; *p2 = 0.50f; break;
+    case POCKI_FX_SPACE:   *p1 = 0.40f; *p2 = 0.55f; break;
+    case POCKI_FX_CRUSH:   *p1 = 0.40f; *p2 = 0.85f; break;
+    case POCKI_FX_TAPE:    *p1 = 0.40f; *p2 = 0.45f; break;
+    case POCKI_FX_PHASER:  *p1 = 0.65f; *p2 = 0.50f; break;
+    case POCKI_FX_TREM:    *p1 = 0.50f; *p2 = 0.50f; break;
+    case POCKI_FX_GATE:    *p1 = 0.25f; *p2 = 0.35f; break;
+    case POCKI_FX_SHIMMER: *p1 = 0.65f; *p2 = 0.65f; break;
+    default:               *p1 = 0.50f; *p2 = 0.50f; break;
+    }
+}
+
+int pocki_cmd_track_fx_ex(PockiEngine *eng, uint8_t track, uint8_t slot,
+                          uint8_t fx_id, uint8_t on,
+                          float p0, float p1, float p2) {
     if (slot >= 4u) return 0;
     PockiCmd cmd;
     pocki_memzero(&cmd, sizeof(cmd));
@@ -348,7 +384,30 @@ int pocki_cmd_track_fx(PockiEngine *eng, uint8_t track, uint8_t slot,
     cmd.u8_a = slot;
     cmd.u8_b = fx_id;
     cmd.u8_c = on ? 1u : 0u;
-    cmd.f0 = pocki_sanitize(amount, 0.5f, 0.0f, 1.0f);
+    cmd.f0 = pocki_sanitize(p0, 0.5f, 0.0f, 1.0f);
+    cmd.f1 = pocki_sanitize(p1, 0.5f, 0.0f, 1.0f);
+    cmd.f2 = pocki_sanitize(p2, 0.5f, 0.0f, 1.0f);
+    return pocki_push_cmd(eng, &cmd);
+}
+
+int pocki_cmd_track_fx(PockiEngine *eng, uint8_t track, uint8_t slot,
+                       uint8_t fx_id, uint8_t on, float amount) {
+    float p1 = 0.5f, p2 = 0.5f;
+    fx_default_p12(fx_id, &p1, &p2);
+    return pocki_cmd_track_fx_ex(eng, track, slot, fx_id, on, amount, p1, p2);
+}
+
+int pocki_cmd_custom_param(PockiEngine *eng, uint8_t track,
+                           uint8_t param_id, float value) {
+    if (param_id >= (uint8_t)POCKI_CP_COUNT) return 0;
+    PockiCmd cmd;
+    pocki_memzero(&cmd, sizeof(cmd));
+    cmd.type = CMD_CUSTOM_PARAM;
+    cmd.at_sample = 0u;
+    cmd.track = track;
+    cmd.u8_a = param_id;
+    float hi = (param_id == (uint8_t)POCKI_CP_WAVE) ? 5.0f : 1.0f;
+    cmd.f0 = pocki_sanitize(value, 0.0f, 0.0f, hi);
     return pocki_push_cmd(eng, &cmd);
 }
 
@@ -495,7 +554,7 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
         } else if (topo == TOPO_WAVE) {
             pocki_wave_init_voice(v, c, eng->sample_rate, &eng->rng);
         } else {
-            pocki_sub_init_voice(v, c, eng->sample_rate, &eng->rng);
+            pocki_sub_init_voice(eng, v, c, eng->sample_rate, &eng->rng);
         }
         break;
     }
@@ -597,10 +656,19 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
         uint8_t bus = track_to_bus(c->track);
         if (bus < POCKI_NUM_TRACKS && c->u8_a < 4u) {
             PockiTrackBus *b = &eng->tracks[bus];
-            b->fx_id[c->u8_a] = c->u8_b;
-            b->fx_on[c->u8_a] = c->u8_c;
+            b->fx_id[c->u8_a]  = c->u8_b;
+            b->fx_on[c->u8_a]  = c->u8_c;
             b->fx_amt[c->u8_a] = c->f0;
+            b->fx_p1[c->u8_a]  = c->f1;
+            b->fx_p2[c->u8_a]  = c->f2;
             pocki_fx_track_refresh(eng, b);
+        }
+        break;
+    }
+    case CMD_CUSTOM_PARAM: {
+        uint8_t bus = track_to_bus(c->track);
+        if (bus < POCKI_NUM_BUSES && c->u8_a < (uint8_t)POCKI_CP_COUNT) {
+            eng->custom_patch[bus].p[c->u8_a] = c->f0;
         }
         break;
     }
@@ -672,10 +740,11 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
     }
 
     /* ----------------------------------------------------------------------
-     * 2. Track-outer 10-FX rack, stereo pan, audio-rate pump & reverb send
+     * 2. Track-outer 16-FX rack, stereo pan, audio-rate pump & reverb/shimmer sends
      * ---------------------------------------------------------------------- */
     float mix_l[64], mix_r[64];
     float rev_l[64], rev_r[64];
+    float shim_l[64], shim_r[64];
     for (uint32_t n = 0; n < frames; n++) {
         float al = bus_l[POCKI_NUM_TRACKS][n];
         float ar = bus_r[POCKI_NUM_TRACKS][n];
@@ -687,6 +756,8 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
         mix_r[n] = ar;
         rev_l[n] = 0.0f;
         rev_r[n] = 0.0f;
+        shim_l[n] = 0.0f;
+        shim_r[n] = 0.0f;
     }
 
     eng->last_kick_age += span_dt;
@@ -695,7 +766,7 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
 
     for (int t = 0; t < POCKI_NUM_TRACKS; t++) {
         pocki_fx_track_process(eng, t, bus_l[t], bus_r[t],
-                               mix_l, mix_r, rev_l, rev_r,
+                               mix_l, mix_r, rev_l, rev_r, shim_l, shim_r,
                                frames, sr, dt, beat_sec, pump_fallback);
     }
 
@@ -705,9 +776,9 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
     }
 
     /* ----------------------------------------------------------------------
-     * 3. Shared stereo hall reverb, master live FX, saturation & limiter
+     * 3. Shared stereo hall reverb, shimmer, master live FX, saturation & limiter
      * ---------------------------------------------------------------------- */
-    pocki_bus_master_process(eng, mix_l, mix_r, rev_l, rev_r, out_lr, frames, sr, dt);
+    pocki_bus_master_process(eng, mix_l, mix_r, rev_l, rev_r, shim_l, shim_r, out_lr, frames, sr, dt);
 
     eng->sample_pos += frames;
 }

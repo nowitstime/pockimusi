@@ -922,3 +922,89 @@ void pocki_get_formant_preset(uint16_t patch_idx, PockiFormantPreset *p) {
         break;
     }
 }
+
+/* --------------------------------------------------------------------------
+ * Custom Synth Patch (patch_idx == 43): 13 user-sculptable parameters
+ * -------------------------------------------------------------------------- */
+void pocki_custom_patch_init(PockiCustomPatch *cp) {
+    if (!cp) return;
+    cp->p[POCKI_CP_WAVE]      = 0.0f;  /* 0=SAW, 1=SQR, 2=TRI, 3=SINE, 4=SUPER, 5=PULSE */
+    cp->p[POCKI_CP_SUB]       = 0.25f;
+    cp->p[POCKI_CP_DETUNE]    = 0.20f;
+    cp->p[POCKI_CP_CUTOFF]    = 0.65f;
+    cp->p[POCKI_CP_RESO]      = 0.25f;
+    cp->p[POCKI_CP_ENV_AMT]   = 0.45f;
+    cp->p[POCKI_CP_ATTACK]    = 0.05f;
+    cp->p[POCKI_CP_DECAY]     = 0.35f;
+    cp->p[POCKI_CP_SUSTAIN]   = 0.65f;
+    cp->p[POCKI_CP_RELEASE]   = 0.30f;
+    cp->p[POCKI_CP_LFO_RATE]  = 0.35f;
+    cp->p[POCKI_CP_LFO_DEPTH] = 0.00f;
+    cp->p[POCKI_CP_DRIVE]     = 0.15f;
+}
+
+void pocki_get_custom_sub_preset(const PockiCustomPatch *cp, PockiSubPreset *p,
+                                 float *out_lfo_hz, float *out_lfo_depth) {
+    pocki_memzero(p, sizeof(*p));
+    float wave_f   = cp ? pocki_clampf(cp->p[POCKI_CP_WAVE], 0.0f, 5.0f) : 0.0f;
+    int   wave_i   = (int)(wave_f + 0.5f);
+    float sub      = cp ? pocki_clampf(cp->p[POCKI_CP_SUB], 0.0f, 1.0f) : 0.25f;
+    float detune   = cp ? pocki_clampf(cp->p[POCKI_CP_DETUNE], 0.0f, 1.0f) : 0.20f;
+    float cutoff   = cp ? pocki_clampf(cp->p[POCKI_CP_CUTOFF], 0.0f, 1.0f) : 0.65f;
+    float reso     = cp ? pocki_clampf(cp->p[POCKI_CP_RESO], 0.0f, 1.0f) : 0.25f;
+    float env_amt  = cp ? pocki_clampf(cp->p[POCKI_CP_ENV_AMT], 0.0f, 1.0f) : 0.45f;
+    float atk      = cp ? pocki_clampf(cp->p[POCKI_CP_ATTACK], 0.0f, 1.0f) : 0.05f;
+    float dec      = cp ? pocki_clampf(cp->p[POCKI_CP_DECAY], 0.0f, 1.0f) : 0.35f;
+    float sus      = cp ? pocki_clampf(cp->p[POCKI_CP_SUSTAIN], 0.0f, 1.0f) : 0.65f;
+    float rel      = cp ? pocki_clampf(cp->p[POCKI_CP_RELEASE], 0.0f, 1.0f) : 0.30f;
+    float lfo_rate = cp ? pocki_clampf(cp->p[POCKI_CP_LFO_RATE], 0.0f, 1.0f) : 0.35f;
+    float lfo_dep  = cp ? pocki_clampf(cp->p[POCKI_CP_LFO_DEPTH], 0.0f, 1.0f) : 0.0f;
+    float drive    = cp ? pocki_clampf(cp->p[POCKI_CP_DRIVE], 0.0f, 1.0f) : 0.15f;
+
+    /* Oscillator topology selection + stereo unison when detune > 0 */
+    p->pulse_width = 0.50f;
+    if (wave_i == 0) {
+        p->osc_mode = (detune > 0.04f) ? SUB_OSC_UNISON2 : SUB_OSC_SAW;
+    } else if (wave_i == 1) {
+        p->osc_mode = (detune > 0.04f) ? SUB_OSC_HOOVER3 : SUB_OSC_SQUARE;
+        p->pulse_width = 0.50f;
+    } else if (wave_i == 2) {
+        p->osc_mode = SUB_OSC_TRI;
+    } else if (wave_i == 3) {
+        p->osc_mode = SUB_OSC_SINE;
+    } else if (wave_i == 4) {
+        p->osc_mode = SUB_OSC_SUPERSAW5;
+    } else {
+        p->osc_mode = (detune > 0.04f) ? SUB_OSC_HOOVER3 : SUB_OSC_SQUARE;
+        p->pulse_width = 0.24f;
+    }
+
+    p->sub_wave     = (sub > 0.02f) ? ((wave_i == 1 || wave_i == 5) ? 2u : 1u) : 0u;
+    p->sub_mix      = sub * 0.72f;
+    p->detune_cents = 1.5f + detune * 34.0f;
+    p->stereo_width = (p->osc_mode == SUB_OSC_SUPERSAW5) ? (0.45f + detune * 0.50f) : (detune * 0.85f);
+
+    /* Filter: 90 Hz -> 14.5 kHz log sweep + musical resonance + envelope depth */
+    p->cutoff_base  = 90.0f * pocki_exp2f(cutoff * 7.33f);
+    p->bright_oct   = 2.2f;
+    p->fenv_oct     = env_amt * 5.2f;
+    p->fenv_atk     = 0.002f + atk * atk * 0.65f;
+    p->fenv_dec     = 0.045f + dec * dec * 1.85f;
+    p->fenv_sus     = 0.08f + sus * 0.55f;
+    p->res_q        = 0.72f + reso * reso * 5.2f;
+    p->vel_to_cut   = 0.9f;
+
+    /* Amp ADSR: responsive exponential curves */
+    p->amp_atk      = 0.002f + atk * atk * 1.40f;
+    p->amp_dec      = 0.040f + dec * dec * 2.20f;
+    p->amp_sus      = 0.05f + sus * 0.95f;
+    p->amp_rel      = 0.025f + rel * rel * 2.40f;
+    p->one_shot     = 0u;
+
+    /* Character saturation + normalized gain */
+    p->drive        = 1.0f + drive * drive * 4.2f;
+    p->out_gain     = 0.56f / (1.0f + drive * 0.30f);
+
+    if (out_lfo_hz)    *out_lfo_hz    = 0.30f * pocki_exp2f(lfo_rate * 5.4f); /* 0.3..12.7 Hz */
+    if (out_lfo_depth) *out_lfo_depth = lfo_dep;
+}

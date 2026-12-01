@@ -42,7 +42,9 @@ enum {
     WOP_TRACK_MIX     = 11u, /* 3 extra words */
     WOP_TRACK_FX      = 12u, /* 2 extra words */
     WOP_MASTER        = 13u, /* 5 extra words */
-    WOP_BENCH_SETUP   = 14u  /* 1 extra word (0=typical, 1=heavy) */
+    WOP_BENCH_SETUP   = 14u, /* 1 extra word (0=typical, 1=heavy) */
+    WOP_TRACK_FX_EX   = 15u, /* 4 extra words */
+    WOP_CUSTOM_PARAM  = 16u  /* 2 extra words */
 };
 
 static inline float u32_to_f32(uint32_t u) {
@@ -64,6 +66,10 @@ POCKI_API uint32_t wasm_patch_count(void) {
 
 POCKI_API uint32_t wasm_drum_count(void) {
     return pocki_drum_count();
+}
+
+POCKI_API uint32_t wasm_fx_count(void) {
+    return pocki_fx_count();
 }
 
 POCKI_API int wasm_init(float sample_rate, uint32_t seed) {
@@ -269,6 +275,34 @@ POCKI_API uint32_t wasm_push_cmds(uint32_t word_count) {
             uint32_t heavy = g_wasm_cmd_words[p++];
             if (heavy) pocki_bench_setup_heavy(&g_wasm_eng);
             else       pocki_bench_setup(&g_wasm_eng);
+            count++;
+            break;
+        }
+
+        case WOP_TRACK_FX_EX: {
+            if (p + 4u > word_count) return count;
+            uint32_t packed = g_wasm_cmd_words[p];
+            uint8_t  track  = (uint8_t)(packed & 0xFFu);
+            uint8_t  slot   = (uint8_t)((packed >> 8) & 0xFFu);
+            uint8_t  fx_id  = (uint8_t)((packed >> 16) & 0xFFu);
+            uint8_t  on     = (uint8_t)((packed >> 24) & 1u);
+            float    p0     = u32_to_f32(g_wasm_cmd_words[p + 1u]);
+            float    p1     = u32_to_f32(g_wasm_cmd_words[p + 2u]);
+            float    p2     = u32_to_f32(g_wasm_cmd_words[p + 3u]);
+            p += 4u;
+            pocki_cmd_track_fx_ex(&g_wasm_eng, track, slot, fx_id, on, p0, p1, p2);
+            count++;
+            break;
+        }
+
+        case WOP_CUSTOM_PARAM: {
+            if (p + 2u > word_count) return count;
+            uint32_t packed   = g_wasm_cmd_words[p];
+            uint8_t  track    = (uint8_t)(packed & 0xFFu);
+            uint8_t  param_id = (uint8_t)((packed >> 8) & 0xFFu);
+            float    val      = u32_to_f32(g_wasm_cmd_words[p + 1u]);
+            p += 2u;
+            pocki_cmd_custom_param(&g_wasm_eng, track, param_id, val);
             count++;
             break;
         }

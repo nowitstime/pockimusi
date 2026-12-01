@@ -134,7 +134,7 @@ return {
             H.truthy(S.backend == BN, "Synth.backend references active BackendNative module")
             H.truthy(BN:init(S, { headless = true, seed = 99 }), "headless native init succeeds")
 
-            H.eq(#S.patchOrder, 42, "native backend installs all 42 patches")
+            H.eq(#S.patchOrder, 43, "native backend installs all 43 patches")
             H.eq(#S.drumCatalog, 40, "native backend installs all 40 drums")
 
             -- Sync mix & REAL Looper track FX shape (track.fx.slots / track.fx.on / track.fx[id])
@@ -233,7 +233,7 @@ return {
             H.eq(chosen, "silent", "selected safe silent backend instead of crashing in backend_love")
             H.truthy(S.bootWarning and S.bootWarning:find("AUDIO V2 FAILED", 1, true), "bootWarning populated")
             S:init()
-            H.eq(#S.patchOrder, 42, "silent backend still populates patch catalog for UI/Menu")
+            H.eq(#S.patchOrder, 43, "silent backend still populates patch catalog for UI/Menu")
             H.eq(S:noteOn("bass_saw", 0, 0.8), nil, "silent noteOn is safe no-op")
             S:update(1 / 60)
             S:panic()
@@ -831,5 +831,100 @@ return {
         H.tap("B")
         H.eq(Menu.benchScene, "typical", "B ran typical scene")
         Chrome:draw()
+    end },
+
+    { "Wave 2 FX (16 pedals, multi-filter) and CUSTOM patch render cleanly via BackendNative", function()
+        local M = H.fresh({ realSynth = true })
+        local BN = require("src.synth.backend_native")
+        if not requireNativeOrSkip(BN, "Wave 2 FX & CUSTOM patch") then return end
+
+        local ffi = require("ffi")
+        local S, L = M.Synth, M.Looper
+        S:selectBackend("native")
+        local ok, err = pcall(function()
+            H.truthy(BN:init(S, { headless = true, seed = 123 }), "headless init")
+            local buf = ffi.new("float[?]", 256 * 2)
+            local trk = L.tracks[3]
+            trk.fx.slots = { X = "hpf", Y = "tone", A = "phaser", B = "shimmer" }
+            trk.fx.on = { hpf = true, tone = true, phaser = true, shimmer = true }
+            trk.fx.hpf = 0.25; trk.fx.tone = 0.35; trk.fx.phaser = 0.65; trk.fx.shimmer = 0.70
+            trk.fx.params = { phaser = { 0.75, 0.60 }, shimmer = { 0.75, 0.70 } }
+            trk.custom.wave = 4
+            trk.custom.cutoff = 0.75
+            trk.custom.lfo_depth = 0.40
+            S:configureTrackFx(trk)
+            local v = S:noteOn("custom_1", 0, 0.9, { track = trk, bright = 0.7 })
+            local pk = 0.0
+            for _ = 1, 20 do
+                BN:render(buf, 256)
+                H.truthy(isFinite(buf, 256), "Wave 2 FX + CUSTOM finite")
+                local p = peakOf(buf, 256)
+                if p > pk then pk = p end
+            end
+            H.truthy(pk > 0.02 and pk <= 1.0, "Wave 2 FX + CUSTOM audible & limited")
+            v:noteOff(0.02)
+        end)
+        BN:shutdown()
+        S:selectBackend("love")
+        if not ok then error(err, 0) end
+    end },
+
+    { "Android internal lib path resolves /data/user/<uid>/<pkg>/files when externalstorage=true", function()
+        local BN = require("src.synth.backend_native")
+        local fakeFs = {
+            getSaveDirectory    = function() return "/storage/emulated/10/Android/data/org.love2d.android/files/save/pockimusi" end,
+            getAppdataDirectory = function() return "/storage/emulated/10/Android/data/org.love2d.android/files" end,
+        }
+        local dirs = BN._androidInternalDirs(fakeFs)
+        H.truthy(#dirs >= 2, "resolved internal Android directories")
+        H.eq(dirs[1], "/data/user/10/org.love2d.android/files", "user 10 internal files dir first")
+        H.eq(dirs[2], "/data/user/10/org.love2d.android/cache", "user 10 internal cache fallback")
+    end },
+
+    { "CUSTOM synth Track Page preview reflects live WAVE changes immediately", function()
+        local M = H.fresh({ realSynth = true })
+        local BN = require("src.synth.backend_native")
+        if not requireNativeOrSkip(BN, "CUSTOM preview wave change") then return end
+
+        local ffi = require("ffi")
+        local S, L = M.Synth, M.Looper
+        local Patches = require("src.instruments.patches")
+        S:selectBackend("native")
+        local ok, err = pcall(function()
+            H.truthy(BN:init(S, { headless = true, seed = 42 }), "headless init")
+            L.activeTrack = 3
+            local trk = L.tracks[3]
+            local def = M.Instruments:getDefinition(trk.instrumentId)
+            trk.state.patch = "custom_1"
+            trk.custom.wave = 0 -- SAW
+            S:syncCustomPatch(3, trk.custom)
+
+            local function capturePreview()
+                S:panic()
+                BN:render(nil, 128)
+                Patches.preview(def, trk.state, 0, 0.9, nil, 0.3)
+                local out = {}
+                local buf = ffi.new("float[?]", 256 * 2)
+                for b = 1, 8 do
+                    BN:render(buf, 256)
+                    for i = 0, 511 do out[#out + 1] = buf[i] end
+                end
+                return out
+            end
+
+            local sawBuf = capturePreview()
+            L:adjustTrackCustomParam(3, "wave", 3) -- SINE
+            local sineBuf = capturePreview()
+
+            local diff = 0
+            for i = 1, #sawBuf do
+                local d = math.abs(sawBuf[i] - sineBuf[i])
+                if d > diff then diff = d end
+            end
+            H.truthy(diff > 0.05, "CUSTOM preview audibly changes from SAW to SINE (diff=" .. diff .. ")")
+        end)
+        BN:shutdown()
+        S:selectBackend("love")
+        if not ok then error(err, 0) end
     end },
 }

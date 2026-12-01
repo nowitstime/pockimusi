@@ -23,9 +23,21 @@ static inline float osc_saw_blep(float p, float dt) {
     return (2.0f * p - 1.0f) - pocki_polyblep(p, dt);
 }
 
-void pocki_sub_init_voice(PockiVoice *v, const PockiCmd *c, float sr, uint32_t *rng) {
+static inline float osc_tri(float p) {
+    return 1.0f - 4.0f * pocki_fabsf(p - 0.5f);
+}
+
+void pocki_sub_init_voice(const PockiEngine *eng, PockiVoice *v, const PockiCmd *c,
+                          float sr, uint32_t *rng) {
     PockiSubPreset p;
-    pocki_get_sub_preset(c->idx, &p);
+    float custom_lfo_hz = 0.0f;
+    float custom_lfo_depth = 0.0f;
+    if (c->idx == POCKI_PATCH_CUSTOM && eng) {
+        uint8_t bus = (v->track_bus < POCKI_NUM_BUSES) ? v->track_bus : 0u;
+        pocki_get_custom_sub_preset(&eng->custom_patch[bus], &p, &custom_lfo_hz, &custom_lfo_depth);
+    } else {
+        pocki_get_sub_preset(c->idx, &p);
+    }
 
     v->topo = TOPO_SUB;
     pocki_voice_init_common(v, c, rng,
@@ -54,6 +66,9 @@ void pocki_sub_init_voice(PockiVoice *v, const PockiCmd *c, float sr, uint32_t *
     v->fparam[0] = p.pulse_width;
     v->fparam[1] = p.air_mix;
     v->fparam[2] = p.click_mix;
+    v->fparam[3] = custom_lfo_hz;
+    v->fparam[4] = custom_lfo_depth;
+    v->fparam[5] = 0.0f;
 
     /* Keep phase[0] = 0 for consistent punchy attack; spread unison siblings phase[1..4] */
     if (p.osc_mode == SUB_OSC_UNISON2 || p.osc_mode == SUB_OSC_UNISON4 ||
@@ -87,12 +102,21 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
     float wob_mod = 0.0f;
     float freq = pocki_voice_ctrl_freq(v, span_dt, fx_half_semis, &wob_mod);
     float flute_trem = 1.0f;
+    float custom_cut_mod = 0.0f;
     if (v->patch_idx == 42u && v->age > 0.12f) {
         /* Natural delayed singing flute vibrato + gentle breath tremolo */
         float vdepth = pocki_minf(1.0f, (v->age - 0.12f) * 3.0f);
         float vs = pocki_sinf(v->age * (POCKI_TWO_PI * 5.25f));
         freq *= pocki_exp2f((vs * 0.16f * vdepth) * (1.0f / 12.0f));
         flute_trem = 1.0f + vs * 0.06f * vdepth;
+    } else if (v->patch_idx == POCKI_PATCH_CUSTOM && v->fparam[4] > 0.005f) {
+        /* Custom synth LFO: musical filter sweep + subtle pitch vibrato */
+        v->fparam[5] += v->fparam[3] * span_dt;
+        if (v->fparam[5] >= 1.0f) v->fparam[5] -= pocki_floorf(v->fparam[5]);
+        float lfo = pocki_sinf(v->fparam[5] * POCKI_TWO_PI);
+        float dep = v->fparam[4];
+        freq *= pocki_exp2f((lfo * 0.35f * dep) * (1.0f / 12.0f));
+        custom_cut_mod = lfo * dep * 2.1f;
     }
 
     /* Control-rate filter envelope */
@@ -116,7 +140,8 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
     float eff_bright = pocki_clampf(v->bright_now + wob_mod * 0.85f, 0.0f, 1.35f);
     float cut_oct = eff_bright * v->bright_oct
                   + v->fenv_val * v->fenv_oct
-                  + (v->vel - 0.5f) * v->vel_to_cut;
+                  + (v->vel - 0.5f) * v->vel_to_cut
+                  + custom_cut_mod;
     float fc = pocki_clampf(v->cutoff_base * pocki_exp2f(cut_oct), 65.0f, 18000.0f);
     float q_extra = (v->patch_idx == 35u) ? (v->vel * 2.4f) : 0.0f; /* bass_acid accent squelch */
     float q  = pocki_clampf(v->res_q + q_extra + wob_mod * 1.4f, 0.6f, 7.5f);
@@ -202,6 +227,10 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
         } else if (osc_mode == SUB_OSC_SQUARE) {
             p0 += inc; if (p0 >= 1.0f) p0 -= 1.0f;
             float s = osc_pulse_blep(p0, inc, pw);
+            sl = s; sr_ = s;
+        } else if (osc_mode == SUB_OSC_TRI) {
+            p0 += inc; if (p0 >= 1.0f) p0 -= 1.0f;
+            float s = osc_tri(p0);
             sl = s; sr_ = s;
         } else if (osc_mode == SUB_OSC_SINE) {
             p0 += inc; if (p0 >= 1.0f) p0 -= 1.0f;

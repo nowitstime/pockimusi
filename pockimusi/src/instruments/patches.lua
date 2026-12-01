@@ -104,10 +104,39 @@ function Patches.noteOn(def, state, semis, vel, opts)
     return patch and Synth:noteOn(patch.id, semis, vel, opts) or nil
 end
 
--- A short note to hear the patch (Track page)
+-- A short note to hear the patch (Track page). Stops any prior preview so
+-- stepping waveforms/patches is crisp and always routes through the active
+-- track's custom synth & FX (falling back to aux bus if the track is muted).
 function Patches.preview(def, state, semis, vel, opts, length)
-    local v = Patches.noteOn(def, state, semis, vel or 0.8, opts)
-    if v and v.isSustaining and v:isSustaining() then Synth:schedule(length or 0.3, function() v:noteOff() end) end
+    if Patches._lastPreview then
+        local prev = Patches._lastPreview
+        Patches._lastPreview = nil
+        pcall(function() if prev.noteOff then prev:noteOff(0.02) end end)
+    end
+    local pOpts = {}
+    if opts then
+        for k, val in pairs(opts) do pOpts[k] = val end
+    end
+    if not pOpts.track then
+        local trk = Looper.tracks and Looper.tracks[Looper.activeTrack]
+        if trk and not trk.isLane and not trk.muted then
+            pOpts.track = trk
+        end
+    end
+    if state and state.patch == "custom_1" then
+        local trk = pOpts.track or (Looper.tracks and Looper.tracks[Looper.activeTrack])
+        if trk and trk.slot and not trk.isLane then
+            Synth:syncCustomPatch(trk.slot, Looper:ensureTrackCustom(trk.slot))
+        end
+    end
+    local v = Patches.noteOn(def, state, semis, vel or 0.8, pOpts)
+    Patches._lastPreview = v
+    if v and v.isSustaining and v:isSustaining() then
+        Synth:schedule(length or 0.35, function()
+            if Patches._lastPreview == v then Patches._lastPreview = nil end
+            v:noteOff()
+        end)
+    end
     return v
 end
 

@@ -254,14 +254,21 @@ local function applyFilter(Synth, src, track)
     local fx = track and track.fx
     local high = (Synth.sourceTone[src] or 1.0) * (1.0 - Synth.lpEnvelope * Synth.LP_DEPTH)
     local low = 1.0
-    local fId, fAmt = activeFilterSlot(Synth, fx)
-    if fId == "tone" then
-        high = high * math_max(0.03, 1.0 - fAmt * 0.97)
-    elseif fId == "hpf" then
-        low = math_max(0.03, 1.0 - fAmt * 0.97)
-    elseif fId == "radio" then
-        low = math_max(0.05, 1.0 - fAmt * 0.95)
-        high = high * math_max(0.08, 1.0 - fAmt * 0.85)
+    if fx and fx.on then
+        local slots = fx.slots or { X = "tone", Y = "drive", A = "echo", B = "space" }
+        for _, fId in pairs(slots) do
+            if Synth:isFilterFx(fId) and fx.on[fId] then
+                local fAmt = fx[fId] or 0.5
+                if fId == "tone" then
+                    high = high * math_max(0.03, 1.0 - fAmt * 0.97)
+                elseif fId == "hpf" then
+                    low = low * math_max(0.03, 1.0 - fAmt * 0.97)
+                elseif fId == "radio" then
+                    low = low * math_max(0.05, 1.0 - fAmt * 0.95)
+                    high = high * math_max(0.08, 1.0 - fAmt * 0.85)
+                end
+            end
+        end
     end
     if low < 0.999 and high < 0.999 then
         pcall(src.setFilter, src, { type = "bandpass", volume = 1.0, lowgain = math_max(0.02, low), highgain = math_max(0.02, high) })

@@ -307,20 +307,19 @@ local function buildOfflineTracks(snap, bpm, bars)
         local fxRaw = type(raw.fx) == "table" and raw.fx or {}
         local onRaw = type(fxRaw.on) == "table" and fxRaw.on or {}
         local slotsRaw = type(fxRaw.slots) == "table" and fxRaw.slots or {}
+        local paramsRaw = type(fxRaw.params) == "table" and fxRaw.params or {}
         local fx = {
             slots = { X = "tone", Y = "drive", A = "echo", B = "space" },
             tone = 0.5, drive = 0.5, echo = 0.4, space = 0.5,
+            params = {},
             on = {},
         }
-        local usedFx, hasFilter = {}, false
+        local usedFx = {}
         for _, btn in ipairs(Looper.FX_BUTTON_ORDER) do
             local cand = slotsRaw[btn]
             if type(cand) == "string" and Catalog.FX_BY_ID[cand] and not usedFx[cand] then
-                if not Catalog.isFilterFx(cand) or not hasFilter then
-                    fx.slots[btn] = cand
-                    usedFx[cand] = true
-                    if Catalog.isFilterFx(cand) then hasFilter = true end
-                end
+                fx.slots[btn] = cand
+                usedFx[cand] = true
             end
         end
         local slotSet = {}
@@ -328,10 +327,28 @@ local function buildOfflineTracks(snap, bpm, bars)
         for _, defFx in ipairs(Catalog.FX_CATALOG) do
             local id = defFx.id
             if fxRaw[id] ~= nil or slotSet[id] then
-                fx[id] = clamp(tonumber(fxRaw[id]) or fx[id] or 0.5, 0.0, 1.0)
+                fx[id] = clamp(tonumber(fxRaw[id]) or fx[id] or Catalog.getFxParamDefault(id, 1), 0.0, 1.0)
             end
             if onRaw[id] ~= nil or slotSet[id] then
                 fx.on[id] = (onRaw[id] == true)
+            end
+            if type(paramsRaw[id]) == "table" or slotSet[id] then
+                local rp = type(paramsRaw[id]) == "table" and paramsRaw[id] or {}
+                fx.params[id] = {
+                    clamp(tonumber(rp[1]) or Catalog.getFxParamDefault(id, 2), 0.0, 1.0),
+                }
+            end
+        end
+        local custom = Catalog.newCustomPatch()
+        if type(raw.custom) == "table" then
+            local legacy = { width = "detune", bright = "cutoff", bite = "reso", motion = "lfo_depth" }
+            for _, cp in ipairs(Catalog.CUSTOM_PARAMS) do
+                local hi = cp.isWave and (#Catalog.CUSTOM_WAVES - 1) or 1.0
+                local rv = raw.custom[cp.id]
+                if rv == nil and legacy[cp.id] then rv = raw.custom[legacy[cp.id]] end
+                if tonumber(rv) then
+                    custom[cp.id] = clamp(tonumber(rv), 0.0, hi)
+                end
             end
         end
 
@@ -356,6 +373,7 @@ local function buildOfflineTracks(snap, bpm, bars)
             pump         = clamp(math_floor(tonumber(raw.pump) or 1), 1, #Catalog.PUMP_LEVELS),
             muted        = (raw.muted == true),
             fx           = fx,
+            custom       = custom,
             events       = events,
             rev          = 1,
             sounding     = {},

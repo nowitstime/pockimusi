@@ -51,6 +51,8 @@ return {
     ["odd_reverse"] = "4b8d45a8",
     ["odd_talk"] = "1b902740",
     ["odd_swarm"] = "2ac72bc7",
+    -- CUSTOM
+    ["custom_1"] = "6f31fe37",
     -- DRUMS
     ["kick_808"] = "0ccd251c",
     ["kick_909"] = "363c0512",

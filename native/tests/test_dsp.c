@@ -683,8 +683,9 @@ static int test_cancel_future_preserves_note_offs(void) {
 static int test_n3_all_34_patches(void) {
     PockiEngine *eng = alloc_engine(1337u);
     CHECK(eng != NULL, "alloc_engine");
-    CHECK(pocki_patch_count() == 42u, "pocki_patch_count reports 42");
+    CHECK(pocki_patch_count() == 43u, "pocki_patch_count reports 43");
     CHECK(pocki_drum_count() == 40u, "pocki_drum_count reports 40");
+    CHECK(pocki_fx_count() == 16u, "pocki_fx_count reports 16");
     float buf[256 * 2];
     uint32_t hashes[43];
     for (int i = 0; i < 43; i++) hashes[i] = 0u;
@@ -1284,6 +1285,112 @@ static int test_bench_setup_heavy_smoke(void) {
     return 1;
 }
 
+static int test_fx_wave2_and_multifilter(void) {
+    CHECK(pocki_fx_count() == 16u, "pocki_fx_count == 16");
+    CHECK(pocki_patch_count() == 43u, "pocki_patch_count == 43");
+
+    /* Baseline dry render (16384 frames ~= 0.37s = ~3 16th steps @ 120 BPM) */
+    float *dry = (float *)calloc(16384u * 2u, sizeof(float));
+    float *wet = (float *)calloc(16384u * 2u, sizeof(float));
+    CHECK(dry && wet, "alloc dry/wet");
+    {
+        PockiEngine *eng = alloc_engine(77u);
+        CHECK(eng != NULL, "alloc dry");
+        PockiNoteOpts o = default_opts(3);
+        pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
+        pocki_cmd_note_on(eng, 0u, 1u, 1u, 1u, 0.0f, 0.9f, &o);
+        pocki_render(eng, dry, 16384u);
+        free(eng);
+    }
+
+    /* Verify all 6 new pedals (11..16) are finite, audible, and distinct from dry */
+    for (uint8_t fx = POCKI_FX_CRUSH; fx <= POCKI_FX_SHIMMER; fx++) {
+        PockiEngine *eng = alloc_engine(77u);
+        CHECK(eng != NULL, "alloc fx");
+        PockiNoteOpts o = default_opts(3);
+        pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
+        pocki_cmd_track_fx_ex(eng, 1u, 0u, fx, 1u, 0.70f, 0.65f, 0.70f);
+        pocki_cmd_note_on(eng, 0u, 1u, 1u, 1u, 0.0f, 0.9f, &o);
+        pocki_render(eng, wet, 16384u);
+        CHECK(is_finite_buf(wet, 16384u), "wave2 fx finite");
+        CHECK(peak_buf(wet, 16384u) > 0.02f, "wave2 fx audible");
+        float diff = 0.0f;
+        for (uint32_t i = 0; i < 16384u * 2u; i++) {
+            float d = fabsf(wet[i] - dry[i]);
+            if (d > diff) diff = d;
+        }
+        CHECK(diff > 0.015f, "wave2 fx alters signal");
+        PockiTelemetry tm;
+        pocki_read_telemetry(eng, &tm);
+        CHECK(tm.nan_resets == 0u, "wave2 fx zero nan_resets");
+        free(eng);
+    }
+    free(dry);
+    free(wet);
+
+    /* Multi-filter stacking: TONE + HPF active simultaneously vs TONE alone */
+    float tone_only[4096 * 2], stacked[4096 * 2];
+    {
+        PockiEngine *e1 = alloc_engine(88u);
+        PockiEngine *e2 = alloc_engine(88u);
+        PockiNoteOpts o = default_opts(3);
+        pocki_cmd_track_fx_ex(e1, 1u, 0u, POCKI_FX_TONE, 1u, 0.55f, 0.45f, 0.0f);
+        pocki_cmd_track_fx_ex(e2, 1u, 0u, POCKI_FX_TONE, 1u, 0.55f, 0.45f, 0.0f);
+        pocki_cmd_track_fx_ex(e2, 1u, 1u, POCKI_FX_HPF,  1u, 0.65f, 0.35f, 0.0f);
+        pocki_cmd_note_on(e1, 0u, 1u, 1u, 1u, 0.0f, 0.9f, &o);
+        pocki_cmd_note_on(e2, 0u, 1u, 1u, 1u, 0.0f, 0.9f, &o);
+        pocki_render(e1, tone_only, 4096u);
+        pocki_render(e2, stacked, 4096u);
+        CHECK(is_finite_buf(stacked, 4096u), "stacked filters finite");
+        float diff = 0.0f;
+        for (uint32_t i = 0; i < 4096u * 2u; i++) {
+            float d = fabsf(stacked[i] - tone_only[i]);
+            if (d > diff) diff = d;
+        }
+        CHECK(diff > 0.05f, "TONE + HPF stack produces distinct bandpass response");
+        free(e1);
+        free(e2);
+    }
+    return 1;
+}
+
+static int test_custom_synth_patch(void) {
+    float a[4096 * 2], b[4096 * 2];
+    PockiEngine *e1 = alloc_engine(99u);
+    PockiEngine *e2 = alloc_engine(99u);
+    CHECK(e1 && e2, "alloc custom engines");
+
+    /* Engine 1: default SAW custom patch */
+    PockiNoteOpts o = default_opts(4);
+    pocki_cmd_note_on(e1, 0u, 1u, 1u, 43u, 0.0f, 0.9f, &o);
+    pocki_render(e1, a, 4096u);
+    CHECK(is_finite_buf(a, 4096u), "custom default finite");
+    CHECK(peak_buf(a, 4096u) > 0.05f, "custom default audible");
+
+    /* Engine 2: sculpted TRI + high reso + slow LFO + drive */
+    pocki_cmd_custom_param(e2, 1u, POCKI_CP_WAVE, 2.0f);      /* TRI */
+    pocki_cmd_custom_param(e2, 1u, POCKI_CP_SUB, 0.8f);
+    pocki_cmd_custom_param(e2, 1u, POCKI_CP_CUTOFF, 0.25f);
+    pocki_cmd_custom_param(e2, 1u, POCKI_CP_RESO, 0.80f);
+    pocki_cmd_custom_param(e2, 1u, POCKI_CP_LFO_RATE, 0.70f);
+    pocki_cmd_custom_param(e2, 1u, POCKI_CP_LFO_DEPTH, 0.65f);
+    pocki_cmd_custom_param(e2, 1u, POCKI_CP_DRIVE, 0.75f);
+    pocki_cmd_note_on(e2, 0u, 1u, 1u, 43u, 0.0f, 0.9f, &o);
+    pocki_render(e2, b, 4096u);
+    CHECK(is_finite_buf(b, 4096u), "custom sculpted finite");
+    CHECK(peak_buf(b, 4096u) > 0.05f, "custom sculpted audible");
+
+    float diff = 0.0f;
+    for (uint32_t i = 0; i < 4096u * 2u; i++) {
+        float d = fabsf(a[i] - b[i]);
+        if (d > diff) diff = d;
+    }
+    CHECK(diff > 0.05f, "custom params measurably shape waveform");
+    free(e1);
+    free(e2);
+    return 1;
+}
+
 static void run_test(const char *name, int (*fn)(void)) {
     if (fn()) {
         printf("  PASS  %s\n", name);
@@ -1326,6 +1433,8 @@ int main(void) {
     run_test("random_adversarial_stress",   test_random_adversarial_stress);
     run_test("idle_gate_wake_and_flush",    test_idle_gate_wake_and_flush);
     run_test("bench_setup_heavy_smoke",     test_bench_setup_heavy_smoke);
+    run_test("fx_wave2_and_multifilter",    test_fx_wave2_and_multifilter);
+    run_test("custom_synth_patch",          test_custom_synth_patch);
     printf("Result: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

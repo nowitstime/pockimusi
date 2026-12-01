@@ -40,7 +40,57 @@ static inline float allpass_step(float *buf, uint32_t len, uint32_t *idx, float 
     return y;
 }
 
-static void reverb_step(PockiReverb *r, float in_l, float in_r, float *out_l, float *out_r) {
+static inline float shim_read_frac(const float *buf, uint32_t wp, float delay_samples) {
+    const uint32_t mask = POCKI_SHIMMER_LEN - 1u;
+    uint32_t d_int = (uint32_t)delay_samples;
+    float frac = delay_samples - (float)d_int;
+    uint32_t i0 = (wp - d_int) & mask;
+    uint32_t i1 = (i0 - 1u) & mask;
+    return buf[i0] * (1.0f - frac) + buf[i1] * frac;
+}
+
+static void shimmer_step(PockiReverb *r, float in_l, float in_r,
+                         float oct_mix, float fb_amt,
+                         float *out_l, float *out_r) {
+    /* Dual-grain +12st octave-up pitch shifter (read speed = 2x write speed) */
+    const uint32_t mask = POCKI_SHIMMER_LEN - 1u;
+    const float span = (float)(POCKI_SHIMMER_LEN - 64u);
+    uint32_t wp = r->shim_wp;
+    r->shim_l[wp] = pocki_flush_zero(in_l + r->shim_fb_l * fb_amt);
+    r->shim_r[wp] = pocki_flush_zero(in_r + r->shim_fb_r * fb_amt);
+
+    /* Phase decreases delay at 1 sample/sample -> effective 2.0x pitch (+1 octave) */
+    float ph1 = r->shim_ph;
+    float ph2 = ph1 + 0.5f;
+    if (ph2 >= 1.0f) ph2 -= 1.0f;
+
+    float d1 = 16.0f + (1.0f - ph1) * span;
+    float d2 = 16.0f + (1.0f - ph2) * span;
+    /* Smooth raised-cosine (Hann) crossfade windows */
+    float w1 = 0.5f - 0.5f * pocki_cosf(ph1 * POCKI_TWO_PI);
+    float w2 = 0.5f - 0.5f * pocki_cosf(ph2 * POCKI_TWO_PI);
+
+    float sl = shim_read_frac(r->shim_l, wp, d1) * w1 + shim_read_frac(r->shim_l, wp, d2) * w2;
+    float sr = shim_read_frac(r->shim_r, wp, d1) * w1 + shim_read_frac(r->shim_r, wp, d2) * w2;
+
+    /* Gentle silky low-pass so octave shimmer glows without harsh aliasing */
+    r->shim_lp_l = pocki_flush_zero(r->shim_lp_l + (sl - r->shim_lp_l) * 0.34f);
+    r->shim_lp_r = pocki_flush_zero(r->shim_lp_r + (sr - r->shim_lp_r) * 0.34f);
+    r->shim_fb_l = r->shim_lp_r; /* stereo ping-pong shimmer cloud */
+    r->shim_fb_r = r->shim_lp_l;
+
+    r->shim_wp = (wp + 1u) & mask;
+    r->shim_ph = ph1 + (1.0f / span);
+    if (r->shim_ph >= 1.0f) r->shim_ph -= 1.0f;
+
+    /* Blend input + +12st octave shimmer into hall reverb feed */
+    *out_l = in_l * (1.0f - oct_mix * 0.35f) + r->shim_lp_l * (0.55f + oct_mix * 0.85f);
+    *out_r = in_r * (1.0f - oct_mix * 0.35f) + r->shim_lp_r * (0.55f + oct_mix * 0.85f);
+}
+
+static void reverb_step(PockiReverb *r, float in_l, float in_r,
+                        float fb, float damp,
+                        float *out_l, float *out_r) {
     /* 1. Gentle ~110 Hz input HPF so sub-bass doesn't muddy the hall tail */
     float hl = pocki_flush_zero(in_l - r->hp_xl + 0.984f * r->hp_yl);
     float hr = pocki_flush_zero(in_r - r->hp_xr + 0.984f * r->hp_yr);
@@ -59,8 +109,6 @@ static void reverb_step(PockiReverb *r, float in_l, float in_r, float *out_l, fl
     /* 3. Stereo cross-coupled hall feed (preserves L/R panning inside the hall) */
     float feed_l = pl * 0.16f + pr * 0.06f;
     float feed_r = pr * 0.16f + pl * 0.06f;
-    const float fb   = 0.82f;
-    const float damp = 0.36f;
 
     float sl = comb_step(r->c0_l, REV_C0, &r->ic0_l, &r->lp0_l, feed_l, fb, damp)
              + comb_step(r->c1_l, REV_C1, &r->ic1_l, &r->lp1_l, feed_l, fb, damp)
@@ -160,6 +208,7 @@ void pocki_bus_master_reset(PockiEngine *eng) {
 void pocki_bus_master_process(PockiEngine *eng,
                               const float *mix_l, const float *mix_r,
                               const float *rev_l, const float *rev_r,
+                              const float *shim_l, const float *shim_r,
                               float *out_lr, uint32_t frames,
                               float sr, float dt) {
     const float span_dt  = (float)frames * dt;
@@ -168,17 +217,27 @@ void pocki_bus_master_process(PockiEngine *eng,
     const int   fx_lp    = (eng->live_fx_mask & POCKI_LIVE_LP)    ? 1 : 0;
     const int   fx_crush = (eng->live_fx_mask & POCKI_LIVE_CRUSH) ? 1 : 0;
 
-    /* Detect active or non-finite master/reverb inputs */
+    /* Detect active or non-finite master/reverb/shimmer inputs */
     int in_active = 0;
+    int shim_active = 0;
     for (uint32_t n = 0; n < frames; n++) {
         float ml = mix_l[n], mr = mix_r[n], rl = rev_l[n], rr = rev_r[n];
-        if (!pocki_isfinite(ml) || !pocki_isfinite(mr) || !pocki_isfinite(rl) || !pocki_isfinite(rr)) {
+        float sl = shim_l[n], sr_ = shim_r[n];
+        if (!pocki_isfinite(ml) || !pocki_isfinite(mr) ||
+            !pocki_isfinite(rl) || !pocki_isfinite(rr) ||
+            !pocki_isfinite(sl) || !pocki_isfinite(sr_)) {
             for (uint32_t k = 0; k < frames * 2u; k++) out_lr[k] = 0.0f;
             pocki_bus_master_reset(eng);
             atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
             return;
         }
-        if (ml != 0.0f || mr != 0.0f || rl != 0.0f || rr != 0.0f) in_active = 1;
+        if (ml != 0.0f || mr != 0.0f || rl != 0.0f || rr != 0.0f || sl != 0.0f || sr_ != 0.0f) {
+            in_active = 1;
+        }
+        if (sl != 0.0f || sr_ != 0.0f) shim_active = 1;
+    }
+    if (pocki_fabsf(eng->reverb.shim_fb_l) > 1e-5f || pocki_fabsf(eng->reverb.shim_fb_r) > 1e-5f) {
+        shim_active = 1;
     }
 
     if (in_active) {
@@ -199,6 +258,39 @@ void pocki_bus_master_process(PockiEngine *eng,
         if (eng->master_peak_r > 0.0f) eng->master_peak_r = pocki_flush_zero(eng->master_peak_r * fall);
         return;
     }
+
+    /* Resolve shared reverb damp/size & shimmer octave/decay from active tracks */
+    float rev_fb = 0.82f, rev_damp = 0.36f;
+    float sp_w = 0.0f, sp_damp_acc = 0.0f, sp_size_acc = 0.0f;
+    float sh_w = 0.0f, sh_oct_acc = 0.0f, sh_dec_acc = 0.0f;
+    for (int t = 0; t < POCKI_NUM_TRACKS; t++) {
+        const PockiTrackBus *tb = &eng->tracks[t];
+        if (tb->space_on) {
+            float w = 0.1f + tb->space_amt;
+            sp_w += w;
+            sp_damp_acc += tb->space_p1 * w;
+            sp_size_acc += tb->space_p2 * w;
+        }
+        if (tb->shimmer_on) {
+            float w = 0.1f + tb->shimmer_amt;
+            sh_w += w;
+            sh_oct_acc += tb->shimmer_p1 * w;
+            sh_dec_acc += tb->shimmer_p2 * w;
+        }
+    }
+    if (sp_w > 0.0f) {
+        float dp = sp_damp_acc / sp_w;
+        float sz = sp_size_acc / sp_w;
+        rev_damp = 0.12f + dp * 0.60f;      /* at dp=0.40 -> 0.36 exact */
+        rev_fb   = 0.68f + sz * 0.254545f;  /* at sz=0.55 -> 0.82 exact */
+    }
+    float shim_oct = (sh_w > 0.0f) ? (sh_oct_acc / sh_w) : 0.65f;
+    float shim_dec = (sh_w > 0.0f) ? (sh_dec_acc / sh_w) : 0.65f;
+    if (sh_w > 0.0f) {
+        float sh_fb = 0.78f + shim_dec * 0.16f;
+        if (sh_fb > rev_fb) rev_fb = sh_fb;
+    }
+    const float shim_fb = 0.18f + shim_dec * 0.34f;
 
     /* R2+LEFT: smooth resonant master SVF LP sweep (18 kHz -> 220 Hz) */
     if (fx_lp) {
@@ -234,8 +326,16 @@ void pocki_bus_master_process(PockiEngine *eng,
     const float mfade_t = eng->fade_target;
 
     for (uint32_t n = 0; n < frames; n++) {
+        float rin_l = rev_l[n];
+        float rin_r = rev_r[n];
+        if (shim_active) {
+            float shl, shr;
+            shimmer_step(&eng->reverb, shim_l[n], shim_r[n], shim_oct, shim_fb, &shl, &shr);
+            rin_l += shl;
+            rin_r += shr;
+        }
         float rv_l, rv_r;
-        reverb_step(&eng->reverb, rev_l[n], rev_r[n], &rv_l, &rv_r);
+        reverb_step(&eng->reverb, rin_l, rin_r, rev_fb, rev_damp, &rv_l, &rv_r);
         float sum_l = mix_l[n] + rv_l;
         float sum_r = mix_r[n] + rv_r;
 

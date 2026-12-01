@@ -37,6 +37,8 @@
     TRACK_FX: 12,
     MASTER: 13,
     BENCH_SETUP: 14,
+    TRACK_FX_EX: 15,
+    CUSTOM_PARAM: 16,
   };
 
   // Exact IEEE-754 float32 -> uint32 bit reinterpretation
@@ -183,6 +185,24 @@
         const on = parseI(f[4], 0) ? 1 : 0;
         w.push(((on << 24) | (fxid << 16) | (slot << 8) | trk) >>> 0);
         w.push(f32ToU32(parseF(f[5], 0.5)));
+      } else if (tag === "XX") {
+        // XX,trk,slot,fxid,on,p0,p1,p2
+        w.push(WOP.TRACK_FX_EX);
+        const trk = parseI(f[1], 0) & 0xff;
+        const slot = parseI(f[2], 0) & 0xff;
+        const fxid = parseI(f[3], 0) & 0xff;
+        const on = parseI(f[4], 0) ? 1 : 0;
+        w.push(((on << 24) | (fxid << 16) | (slot << 8) | trk) >>> 0);
+        w.push(f32ToU32(parseF(f[5], 0.5)));
+        w.push(f32ToU32(parseF(f[6], 0.5)));
+        w.push(f32ToU32(parseF(f[7], 0.5)));
+      } else if (tag === "CP") {
+        // CP,trk,param_id,val
+        w.push(WOP.CUSTOM_PARAM);
+        const trk = parseI(f[1], 0) & 0xff;
+        const pid = parseI(f[2], 0) & 0xff;
+        w.push(((pid << 8) | trk) >>> 0);
+        w.push(f32ToU32(parseF(f[3], 0.0)));
       } else if (tag === "G") {
         // G,vol,fade,bpm,bph,play,mask
         w.push(WOP.MASTER);

@@ -44,17 +44,41 @@ extern "C" {
 
 /* Track FX IDs (match Catalog.FX_CATALOG 1-based indices; 0 = empty) */
 enum {
-    POCKI_FX_NONE   = 0,
-    POCKI_FX_TONE   = 1,
-    POCKI_FX_HPF    = 2,
-    POCKI_FX_RADIO  = 3,
-    POCKI_FX_DRIVE  = 4,
-    POCKI_FX_PUNCH  = 5,
-    POCKI_FX_CHORUS = 6,
-    POCKI_FX_FLANGE = 7,
-    POCKI_FX_RING   = 8,
-    POCKI_FX_ECHO   = 9,
-    POCKI_FX_SPACE  = 10
+    POCKI_FX_NONE    = 0,
+    POCKI_FX_TONE    = 1,
+    POCKI_FX_HPF     = 2,
+    POCKI_FX_RADIO   = 3,
+    POCKI_FX_DRIVE   = 4,
+    POCKI_FX_PUNCH   = 5,
+    POCKI_FX_CHORUS  = 6,
+    POCKI_FX_FLANGE  = 7,
+    POCKI_FX_RING    = 8,
+    POCKI_FX_ECHO    = 9,
+    POCKI_FX_SPACE   = 10,
+    POCKI_FX_CRUSH   = 11,
+    POCKI_FX_TAPE    = 12,
+    POCKI_FX_PHASER  = 13,
+    POCKI_FX_TREM    = 14,
+    POCKI_FX_GATE    = 15,
+    POCKI_FX_SHIMMER = 16
+};
+
+/* Custom synth patch (patch_idx == 43) parameter IDs */
+enum {
+    POCKI_CP_WAVE      = 0,  /* 0..5: SAW, SQR, TRI, SINE, SUPER, PULSE */
+    POCKI_CP_SUB       = 1,  /* 0..1 */
+    POCKI_CP_DETUNE    = 2,  /* 0..1 */
+    POCKI_CP_CUTOFF    = 3,  /* 0..1 */
+    POCKI_CP_RESO      = 4,  /* 0..1 */
+    POCKI_CP_ENV_AMT   = 5,  /* 0..1 */
+    POCKI_CP_ATTACK    = 6,  /* 0..1 */
+    POCKI_CP_DECAY     = 7,  /* 0..1 */
+    POCKI_CP_SUSTAIN   = 8,  /* 0..1 */
+    POCKI_CP_RELEASE   = 9,  /* 0..1 */
+    POCKI_CP_LFO_RATE  = 10, /* 0..1 */
+    POCKI_CP_LFO_DEPTH = 11, /* 0..1 */
+    POCKI_CP_DRIVE     = 12, /* 0..1 */
+    POCKI_CP_COUNT     = 13
 };
 
 /* Wobble LFO shapes */
@@ -101,6 +125,7 @@ typedef struct {
 POCKI_API size_t   pocki_mem_size(void);
 POCKI_API uint32_t pocki_patch_count(void);
 POCKI_API uint32_t pocki_drum_count(void);
+POCKI_API uint32_t pocki_fx_count(void);
 POCKI_API int      pocki_init(PockiEngine *eng, float sample_rate, uint32_t seed);
 POCKI_API void     pocki_reset(PockiEngine *eng);
 
@@ -130,6 +155,11 @@ POCKI_API int pocki_cmd_track_mix(PockiEngine *eng, uint8_t track, float vol, fl
                                   uint8_t muted, uint8_t pump_level);
 POCKI_API int pocki_cmd_track_fx(PockiEngine *eng, uint8_t track, uint8_t slot,
                                  uint8_t fx_id, uint8_t on, float amount);
+POCKI_API int pocki_cmd_track_fx_ex(PockiEngine *eng, uint8_t track, uint8_t slot,
+                                    uint8_t fx_id, uint8_t on,
+                                    float p0, float p1, float p2);
+POCKI_API int pocki_cmd_custom_param(PockiEngine *eng, uint8_t track,
+                                     uint8_t param_id, float value);
 POCKI_API int pocki_cmd_master(PockiEngine *eng, float vol, float fade, float bpm,
                                uint8_t playing, float beat_phase, uint8_t live_fx_mask);
 

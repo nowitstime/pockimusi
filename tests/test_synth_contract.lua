@@ -20,7 +20,7 @@ return {
         local C = S.Catalog
         S:init()
 
-        H.eq(#C.PATCHES, 42, "42 pitched patches")
+        H.eq(#C.PATCHES, 43, "43 pitched patches (42 factory + 1 CUSTOM)")
         H.eq(#S.patchOrder, #C.PATCH_ORDER, "Synth.patchOrder matches Catalog")
         local seenIdx = {}
         for i, p in ipairs(C.PATCHES) do
@@ -44,14 +44,14 @@ return {
             H.eq(S.KICK_SOUNDS[d.id] == true, C.KICK_SOUNDS[d.id] == true, d.id .. " kick flag")
         end
 
-        H.eq(#C.FX_CATALOG, 10, "10 per-track FX")
+        H.eq(#C.FX_CATALOG, 16, "16 per-track FX")
         local filters, sends = 0, 0
         for i, fx in ipairs(C.FX_CATALOG) do
             H.eq(fx.index, i, fx.id .. " fx index")
             if S:isFilterFx(fx.id) then filters = filters + 1 else sends = sends + 1 end
         end
         H.eq(filters, 3, "3 filter FX")
-        H.eq(sends, #C.FX_SEND_ORDER, "7 send FX")
+        H.eq(sends, #C.FX_SEND_ORDER, "13 send FX")
     end },
 
     -- ------------------------------------------------------------------

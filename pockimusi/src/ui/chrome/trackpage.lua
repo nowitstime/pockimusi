@@ -42,7 +42,7 @@ function Chrome:drawMoonGauge(x, y, r, amount, on, col)
     love.graphics.setLineWidth(1)
 end
 
-Chrome.ROWS_SHOWN = 9
+Chrome.ROWS_SHOWN = 8
 
 -- The instruments as a carousel across the top of the Track page. The
 -- selected one (the instrument previewed with L1 / R1, else the track's own)
@@ -216,7 +216,7 @@ function Chrome:drawTrackPageView(def, state, track, col)
         love.graphics.polygon("fill", 442, 308, 448, 308, 445, 313)
     end
 
-    -- Clean Style 1 hairline rows with SOUND / EFFECTS section subtitles
+    -- Clean hairline rows with non-selectable section / FX-slot subtitles
     local y = 94
     local lastSec = nil
     for i = first, last do
@@ -225,11 +225,11 @@ function Chrome:drawTrackPageView(def, state, track, col)
         if sec and sec ~= lastSec then
             if lastSec ~= nil then y = y + 3 end
             love.graphics.setFont(self.fontTiny)
-            self:setColor(col, 0.55)
+            self:setColor(col, 0.62)
             love.graphics.print(sec, 194, y - 5)
-            self:setColor(col, 0.18)
+            self:setColor(col, 0.20)
             love.graphics.line(194 + self.fontTiny:getWidth(sec) + 6, y, 446, y)
-            y = y + 14
+            y = y + 13
             lastSec = sec
         end
 
@@ -239,15 +239,15 @@ function Chrome:drawTrackPageView(def, state, track, col)
 
         if isSel and self.mockRowGlow then
             self:setColor(col, 0.16)
-            love.graphics.rectangle("fill", 192, y - 9, 256, 19, 5, 5)
-            self:mockGlowRect(192, y - 9, 256, 19, 5, { 0.86, 0.92, 1.0, 1.0 }, 0.8)
+            love.graphics.rectangle("fill", 192, y - 9, 256, 18, 5, 5)
+            self:mockGlowRect(192, y - 9, 256, 18, 5, { 0.86, 0.92, 1.0, 1.0 }, 0.8)
             self:setColor(col)
-            love.graphics.rectangle("fill", 192, y - 6, 3, 13, 1, 1)
+            love.graphics.rectangle("fill", 192, y - 6, 3, 12, 1, 1)
         elseif isSel then
             self:setColor(col, 0.18)
-            love.graphics.rectangle("fill", 192, y - 9, 256, 19, 5, 5)
+            love.graphics.rectangle("fill", 192, y - 9, 256, 18, 5, 5)
             self:setColor(col)
-            love.graphics.rectangle("fill", 192, y - 6, 3, 13, 1, 1)
+            love.graphics.rectangle("fill", 192, y - 6, 3, 12, 1, 1)
         end
 
         love.graphics.setFont(self.fontTiny)
@@ -262,7 +262,7 @@ function Chrome:drawTrackPageView(def, state, track, col)
         self:setColor((isSel and not off) and C.TEXT or (self.mockBright and not off and C.TEXT or C.MUTED), isSel and 1.0 or (off and (self.mockBright and 0.55 or 0.42) or va))
         love.graphics.print(value, valueX, y - 7)
 
-        if row.amount then
+        if row.amount and not row.isWave then
             local bx, bw = 382, 60
             self:setColor(C.DIM, isSel and 0.8 or 0.45)
             love.graphics.rectangle("fill", bx, y - 2, bw, 4, 2, 2)
@@ -279,7 +279,7 @@ function Chrome:drawTrackPageView(def, state, track, col)
                 love.graphics.print(hint, hx, y - 5)
             end
         end
-        y = y + 20
+        y = y + 19
     end
 end
 

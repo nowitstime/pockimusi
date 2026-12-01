@@ -314,11 +314,12 @@ return {
         local page = function() return package.loaded["src.modes"].trackPage end
         H.hold("SELECT"); H.play(0.3)
         local seen = {}
-        for _ = 1, 16 do
+        -- 8 drum rows + 4 FX slots x 3 unique rows (EFFECT + 2 knobs) = 20 total rows per full cycle
+        for _ = 1, 20 do
             H.tap("DOWN")
             seen[page().row] = true
         end
-        for i = 1, 16 do H.truthy(seen[i], "row " .. i) end
+        for i = 1, 20 do H.truthy(seen[i], "row " .. i) end
         H.release("SELECT"); H.play(0.1)
     end },
 

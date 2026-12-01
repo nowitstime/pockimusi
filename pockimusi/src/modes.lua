@@ -27,7 +27,7 @@ local Modes = {
     -- pending = instrument id previewed with L1/R1, applied on SELECT release
     -- picker  = { key, timer }: the list picker is open for the row `key`
     -- previewIn = seconds until the sound row `previewRow` is previewed
-    trackPage = { row = 1, pending = nil, pendingSlot = nil, picker = nil, previewIn = nil, previewRow = nil },
+    trackPage = { row = 1, pending = nil, pendingSlot = nil, picker = nil, previewIn = nil, previewRow = nil, previewCustom = false },
     mixTrack  = 1,                       -- 1..4 = track, 5 = master
 
     -- Timings (seconds)
@@ -377,7 +377,7 @@ function handlers.TRACK(ctx, dt)
 
     if Modes.previous ~= "TRACK" then
         page.row = (def.getDefaultSoundRow and def:getDefaultSoundRow(state)) or 1
-        page.picker, page.previewIn = nil, nil
+        page.picker, page.previewIn, page.previewCustom = nil, nil, false
     end
     page.row = clamp(page.row, 1, #rows)
 
@@ -388,7 +388,7 @@ function handlers.TRACK(ctx, dt)
     elseif Input.pressed.L1 or Input.pressed.R1 then
         local from = page.pending or track.instrumentId
         local nextId = Instruments:stepInstrumentId(from, Input.pressed.L1 and -1 or 1)
-        page.picker, page.previewIn = nil, nil
+        page.picker, page.previewIn, page.previewCustom = nil, nil, false
         if nextId == track.instrumentId then
             page.pending, page.pendingSlot = nil, nil
             Looper:showToast("INSTRUMENT: NO CHANGE")
@@ -401,21 +401,21 @@ function handlers.TRACK(ctx, dt)
     -- A previewed swap shows its card in place of the rows, so they wait
     if page.pending then return true end
 
-    -- Effects on the face buttons: on / off, and the cursor goes to its row
+    -- Effects on the face buttons: toggle on/off and jump directly to that slot's primary param
     for _, btn in ipairs({ "X", "Y", "A", "B" }) do
         if Input.pressed[btn] and not def.NO_FX then
             page.fxBtn = btn
             Looper:toggleTrackFx(Looper.activeTrack, btn)
             for i, row in ipairs(rows) do
-                if row.kind == "fx" and row.button == btn then page.row = i end
+                if row.key == "FX_" .. btn then page.row = i; break end
             end
-            page.picker, page.previewIn = nil, nil
+            page.picker, page.previewIn, page.previewCustom = nil, nil, false
         end
     end
 
     if Input.repeated.UP or Input.repeated.DOWN then
         page.row = Input.repeated.UP and ((page.row - 2) % #rows) + 1 or (page.row % #rows) + 1
-        page.picker, page.previewIn = nil, nil
+        page.picker, page.previewIn, page.previewCustom = nil, nil, false
     end
 
     -- LEFT / RIGHT: change the selected row. A press previews a sound at once;
@@ -425,13 +425,18 @@ function handlers.TRACK(ctx, dt)
         local row = rows[page.row]
         local quiet = not (Input.pressed.LEFT or Input.pressed.RIGHT)
         Instruments:cycleRow(def, state, page.row, delta, track, quiet)
-        if row.items then
+        if row and row.items then
             page.picker = { key = row.key, timer = Modes.PICKER_HOLD }
+        else
+            page.picker = nil
         end
-        if quiet and not row.kind then
-            page.previewIn, page.previewRow = Modes.PREVIEW_SETTLE, page.row
+        if quiet and row and (not row.kind or row.kind == "custom_param" or row.kind == "custom_base") then
+            page.previewIn = Modes.PREVIEW_SETTLE
+            page.previewRow = page.row
+            page.previewCustom = (row.kind == "custom_param" or row.kind == "custom_base")
         else
             page.previewIn = nil
+            page.previewCustom = false
         end
     end
 
@@ -443,7 +448,12 @@ function handlers.TRACK(ctx, dt)
         page.previewIn = page.previewIn - (dt or 0)
         if page.previewIn <= 0 then
             page.previewIn = nil
-            if def.previewRowSound then def:previewRowSound(state, page.previewRow) end
+            if page.previewCustom then
+                page.previewCustom = false
+                Instruments:previewCustom(def, state, track)
+            elseif def.previewRowSound then
+                def:previewRowSound(state, page.previewRow)
+            end
         end
     end
     return true

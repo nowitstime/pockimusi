@@ -60,13 +60,14 @@ local SoundCheck = {
         "THIN", "MUDDY", "PITCH OFF",
     },
 
-    GROUP_ORDER = { "BASS", "LEAD", "PAD", "PLUCK", "ODD", "DRUMS", "BREAKS" },
+    GROUP_ORDER = { "BASS", "LEAD", "PAD", "PLUCK", "ODD", "CUSTOM", "DRUMS", "BREAKS" },
     GROUP_INST_COLOR = {
         BASS   = "bass",
         LEAD   = "lead",
         PAD    = "pad",
         PLUCK  = "harp",
         ODD    = "slide",
+        CUSTOM = "lead",
         DRUMS  = "drums",
         BREAKS = "breaks",
     },

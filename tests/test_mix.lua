@@ -296,25 +296,24 @@ return {
     end },
 
     -- ------------------------------------------------------------------
-    -- 4-slot swappable effects & 1-filter-per-track rule
+    -- 4-slot swappable effects (16 pedals, multi-filter stacking, 3 params)
     -- ------------------------------------------------------------------
-    { "swappable FX slots enforce one filter per track and no duplicates", function()
+    { "swappable FX slots allow multi-filter stacking and reject exact duplicates", function()
         local M, L = boot()
         -- Default: X=tone (filter), Y=drive, A=echo, B=space
         H.eq(L:getTrackFxId(1, "X"), "tone", "default X is tone")
-        -- Putting a 2nd filter on Y is rejected with toast
-        H.falsy(L:setTrackFxSlot(1, "Y", "hpf"), "second filter rejected")
-        H.eq(L.toastText, "ONLY ONE FILTER PER TRACK", "toast warns")
-        H.eq(L:getTrackFxId(1, "Y"), "drive", "Y unchanged")
-        -- Replacing the existing filter on X with hpf succeeds
-        H.truthy(L:setTrackFxSlot(1, "X", "hpf"), "replacing existing filter allowed")
-        H.eq(L:getTrackFxId(1, "X"), "hpf", "X is now hpf")
-        -- Swapping A to chorus and B to ring succeeds
-        H.truthy(L:setTrackFxSlot(1, "A", "chorus"), "A -> chorus")
-        H.truthy(L:setTrackFxSlot(1, "B", "ring"), "B -> ring")
-        -- Duplicating chorus onto Y is rejected
-        H.falsy(L:setTrackFxSlot(1, "Y", "chorus"), "duplicate rejected")
-        H.eq(L:getTrackFxId(1, "Y"), "drive", "Y unchanged")
+        -- Putting a 2nd filter (hpf) on Y is now allowed!
+        H.truthy(L:setTrackFxSlot(1, "Y", "hpf"), "second filter allowed")
+        H.eq(L:getTrackFxId(1, "Y"), "hpf", "Y is now hpf")
+        -- Putting a 3rd filter (radio) on A is also allowed!
+        H.truthy(L:setTrackFxSlot(1, "A", "radio"), "third filter allowed")
+        H.eq(L:getTrackFxId(1, "A"), "radio", "A is now radio")
+        -- Swapping to the 6 new pedals succeeds
+        H.truthy(L:setTrackFxSlot(1, "A", "shimmer"), "A -> shimmer")
+        H.truthy(L:setTrackFxSlot(1, "B", "phaser"), "B -> phaser")
+        -- Duplicating phaser onto Y is still rejected
+        H.falsy(L:setTrackFxSlot(1, "Y", "phaser"), "duplicate rejected")
+        H.eq(L:getTrackFxId(1, "Y"), "hpf", "Y unchanged")
     end },
 
     { "swapped HPF and RADIO filters apply highpass and bandpass via Synth:applyFilter", function()
@@ -334,32 +333,98 @@ return {
         H.eq(lastFilter and lastFilter.type, "bandpass", "RADIO uses bandpass")
     end },
 
-    { "custom FX slots survive Session.snapshot and Session.restore", function()
+    { "custom FX slots, 2-knob params, and 6-macro CUSTOM synth survive Session snapshot/restore", function()
         local M, L = boot()
-        H.truthy(L:setTrackFxSlot(3, "X", "radio"), "X -> radio")
+        local C = M.Synth.Catalog
+        H.truthy(L:setTrackFxSlot(3, "X", "hpf"), "X -> hpf")
+        H.truthy(L:setTrackFxSlot(3, "Y", "tone"), "Y -> tone (multi-filter)")
         H.truthy(L:setTrackFxSlot(3, "A", "chorus"), "A -> chorus")
-        H.truthy(L:setTrackFxSlot(3, "B", "flange"), "B -> flange")
+        H.truthy(L:setTrackFxSlot(3, "B", "shimmer"), "B -> shimmer")
         L:toggleTrackFx(3, "A")
         L:adjustTrackFx(3, "A", 0.2)
+        L:adjustTrackFxParam(3, "A", 2, 0.25)
+        L:adjustTrackCustomParam(3, "wave", 1)
+        L:adjustTrackCustomParam(3, "bright", -4)
+        L:adjustTrackCustomParam(3, "shape", 8) -- morph toward PAD
         local snap = M.Session.snapshot()
         H.truthy(M.Session.restore(snap), "restored")
-        H.eq(L:getTrackFxId(3, "X"), "radio", "X restored")
+        H.eq(L:getTrackFxId(3, "X"), "hpf", "X restored")
+        H.eq(L:getTrackFxId(3, "Y"), "tone", "Y multi-filter restored")
         H.eq(L:getTrackFxId(3, "A"), "chorus", "A restored")
-        H.eq(L:getTrackFxId(3, "B"), "flange", "B restored")
+        H.eq(L:getTrackFxId(3, "B"), "shimmer", "B restored")
         H.truthy(L.tracks[3].fx.on.chorus, "chorus still on")
-        H.near(L.tracks[3].fx.chorus, 0.6, "chorus amount restored", 0.01)
+        H.near(L.tracks[3].fx.chorus, 0.7, "chorus p1 amount restored", 0.01)
+        H.near(L:getTrackFxParam(3, "chorus", 2), 0.65, "chorus p2 speed restored", 0.01)
+        H.eq(L.tracks[3].custom.wave, 1, "custom wave restored")
+        H.near(L.tracks[3].custom.bright, 0.45, "custom bright restored", 0.01)
+        H.near(L.tracks[3].custom.shape, 0.90, "custom shape restored", 0.01)
+
+        -- Verify macro-to-C99 resolution for FX and CUSTOM
+        local s0, s1, s2 = C.resolveFxCParams("space", 0.60, 0.85)
+        H.near(s0, 0.60, "space mix -> c0", 0.01)
+        H.near(s2, 0.85, "space size -> c2", 0.01)
+        local cPluck = C.resolveCustomCParams({ wave = 0, width = 0.1, bright = 0.4, bite = 0.5, shape = 0.0, motion = 0.0 })
+        local cPad   = C.resolveCustomCParams({ wave = 4, width = 0.8, bright = 0.5, bite = 0.2, shape = 1.0, motion = 0.5 })
+        H.truthy(cPad[6] > cPluck[6] + 0.4, "SHAPE pad attack >> pluck attack")
+        H.truthy(cPad[9] > cPluck[9] + 0.4, "SHAPE pad release >> pluck release")
+        H.truthy(cPad[11] > 0.3, "MOTION drives LFO depth")
     end },
 
-    { "Track page FX row swaps the slot right above its amount row", function()
+    { "Track page FX and CUSTOM rows have no duplicates, swap slots, and render Planetarium Star-Rack", function()
         local M, L = boot()
+        local Chrome = require("src.ui.chrome")
         H.hold("SELECT"); H.play(0.3)
-        H.tap("A")                             -- focus A AMT
-        H.tap("UP")                            -- right above A AMT is A FX
+        H.tap("A")                             -- focus FX_A
+        Chrome:draw()                          -- renders FX Star-Rack cleanly
+        H.tap("UP")                            -- right above FX_A is FX_TYPE_A (EFFECT)
         local rows = M.Instruments:getSoundRows(M.Instruments:getTrackInstrument(1), L.tracks[1].state, L.tracks[1])
-        H.eq(rows[M.Modes.trackPage.row].key, "FX_TYPE_A", "on A FX row")
+        H.eq(rows[M.Modes.trackPage.row].key, "FX_TYPE_A", "on A EFFECT row")
         H.tap("RIGHT")                         -- swaps slot A
         H.play(0.1)
         H.truthy(L:getTrackFxId(1, "A") ~= "echo", "slot A swapped")
         H.release("SELECT"); H.play(0.05)
+
+        -- Switch track 3 (bass) to CUSTOM patch: verify every row has a unique key & lean count
+        L.activeTrack = 3
+        L.tracks[3].state.patch = "custom_1"
+        local def, st = M.Instruments:getTrackInstrument(3)
+        local cRows = M.Instruments:getSoundRows(def, st, L.tracks[3])
+        H.truthy(#cRows <= 24, "lean CUSTOM row count (" .. #cRows .. ")")
+        local seen = {}
+        for _, r in ipairs(cRows) do
+            H.falsy(seen[r.key], "unique row key " .. r.key)
+            seen[r.key] = true
+        end
+        H.hold("SELECT"); H.play(0.3)
+        for _ = 1, 10 do
+            H.tap("DOWN")
+            Chrome:draw()
+        end
+        H.tap("RIGHT")                         -- changes custom macro and triggers live preview
+        Chrome:draw()
+        H.release("SELECT"); H.play(0.05)
+
+        -- Verify CUSTOM preview scales with SHAPE and stays quiet over a playing recorded loop
+        local Patches = require("src.instruments.patches")
+        local origPreview = Patches.preview
+        local calls = {}
+        Patches.preview = function(_, _, _, _, _, len) calls[#calls + 1] = len end
+        local okPrev, errPrev = pcall(function()
+            local trk = L.tracks[3]
+            trk.events = {}
+            trk.custom.shape = 0.0
+            M.Instruments:previewCustom(def, st, trk)
+            trk.custom.shape = 1.0
+            M.Instruments:previewCustom(def, st, trk)
+            H.eq(#calls, 2, "preview fires when track has no recorded notes")
+            H.truthy(calls[2] > calls[1] + 0.5, "PAD preview holds longer than PLUCK")
+
+            L.playing = true
+            trk.events = { { tick = 0, len = 240, action = "B", vel = 0.8, degree = 1, octave = 0 } }
+            M.Instruments:previewCustom(def, st, trk)
+            H.eq(#calls, 2, "no preview clash while playing recorded loop")
+        end)
+        Patches.preview = origPreview
+        if not okPrev then error(errPrev, 0) end
     end },
 }
