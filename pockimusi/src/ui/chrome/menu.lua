@@ -105,7 +105,7 @@ local ROOT_SECTIONS = {
     GOTO = "PATTERNS", COPY = "PATTERNS", CLEAR = "PATTERNS", EXPORT_WAV = "PATTERNS",
     SONG = "PERFORM",
     FONTS = "DISPLAY", MOTION = "DISPLAY", BOOT = "DISPLAY", STATS = "DISPLAY",
-    TESTING = "APP", QUIT = "APP",
+    MY_STATS = "APP", TESTING = "APP", QUIT = "APP",
 }
 
 local TEST_SECTIONS = {
@@ -363,6 +363,8 @@ function Chrome:drawMenu()
         self:drawMenuExport()
     elseif Menu.page == "SOUND_CHECK" then
         self:drawSoundCheck()
+    elseif Menu.page == "MY_STATS" then
+        self:drawMenuStats()
     else
         self:drawMenuSlots()
     end

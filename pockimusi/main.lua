@@ -16,6 +16,7 @@ local Modes       = require("src.modes")
 local Chrome      = require("src.ui.chrome")
 local Display     = require("src.ui.display")
 local Autosave    = require("src.autosave")
+local Stats       = require("src.stats")
 local Patterns    = require("src.patterns")
 local Song        = require("src.song")
 local Migrate     = require("src.migrate")
@@ -45,6 +46,7 @@ function love.load()
         Instruments:handleLooperNote(kind, ev, track)
     end)
     Autosave:load()            -- the last session comes back
+    Stats:load()               -- the fun stats (MENU -> MY STATS)
     Patterns.ensureSlot()      -- and always lives in a pattern slot
     Song:load()                -- the song (song mode)
     Synth:startPregen()        -- the other sounds, a little each frame
@@ -60,13 +62,14 @@ end
 -- Save on the way out, and when the app goes to the background
 function love.quit()
     Autosave:saveNow()
+    Stats:save()
     if Song:hasSong() then Song:save() end
     Synth:shutdown()
     return false
 end
 
 function love.focus(focused)
-    if not focused then Autosave:saveNow() end
+    if not focused then Autosave:saveNow(); Stats:save() end
 end
 
 function love.update(dt)
@@ -82,6 +85,7 @@ function love.update(dt)
     Instruments:update(dt, controlsBlocked)
     Synth:update(dt, Looper)
     Autosave:update(dt)
+    Stats:update(dt)
 end
 
 function love.draw()

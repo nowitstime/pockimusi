@@ -6,6 +6,7 @@ local Config = require("src.config")
 local Input  = require("src.input")
 local Looper = require("src.looper")
 local Util   = require("src.instruments.util")
+local Stats  = require("src.stats")
 
 local Lane  = require("src.instruments.lane")    -- track C, never in a slot
 
@@ -348,7 +349,9 @@ end
 
 -- One-shot from a live press
 function Instruments:playNote(track, ev)
-    defOf(self, track):noteOn(ev, track.state, track, false)
+    local def = defOf(self, track)
+    def:noteOn(ev, track.state, track, false)
+    Stats:note(track, ev, def)
     if Input:isRecording() then
         Looper:recordEvent(track.slot, copyEvent(ev))
     end
@@ -423,7 +426,9 @@ end
 -- opts.manual = true: the button going up does not end the note; the
 -- instrument ends it with h:release().
 function Instruments:holdNote(track, ev, opts)
-    defOf(self, track):noteOn(ev, track.state, track, false)
+    local def = defOf(self, track)
+    def:noteOn(ev, track.state, track, false)
+    Stats:note(track, ev, def)
     local h = setmetatable({ ev = ev, track = track, held = true, elapsed = 0.0, lastTick = Looper.tick,
                              ageSec = 0.0, fixedLen = opts and opts.fixedLen or nil,
                              recLen = opts and opts.recLen or nil,

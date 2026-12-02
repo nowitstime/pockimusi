@@ -130,6 +130,7 @@ for _, part in ipairs({
     "menu",
     "menu_bench",
     "menu_export",
+    "menu_stats",
     "soundcheck",
     "stats",
 }) do

@@ -173,6 +173,7 @@ function TrackFx.installOn(Looper)
         track.fx[slot] = track.fx[slot] or 0.5
         track.fx.on[slot] = not track.fx.on[slot]
         if track.fx.on[slot] and track.fx[slot] <= 0.0 then track.fx[slot] = 0.5 end
+        if track.fx.on[slot] then require("src.stats"):fxOn(slot) end
         Synth:configureTrackFx(track)
         local label = (Synth.FX_BY_ID[slot] and Synth.FX_BY_ID[slot].label) or slot:upper()
         self:showToast(string.format("TRACK %d %s: %s", trackIdx, label,

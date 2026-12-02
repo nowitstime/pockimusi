@@ -46,7 +46,8 @@ local Menu = {
         { id = "FONTS",      label = "FONTS",           hint = "LEFT / RIGHT TO CHANGE" },
         { id = "OPT", key = "MOTION", label = "MOTION",      hint = "PAGE TRANSITIONS, RIPPLES AND BEAT PULSE" },
         { id = "OPT", key = "BOOT",   label = "BOOT SCREEN", hint = "SHOW CONSTELLATION INTRO ON LAUNCH" },
-        { id = "OPT", key = "STATS",  label = "STATS",       hint = "FPS, CPU AND BATTERY IN THE CORNER" },
+        { id = "OPT", key = "STATS",  label = "PERF METER",  hint = "FPS, CPU AND BATTERY IN THE CORNER" },
+        { id = "MY_STATS",   label = "MY STATS",        hint = "NOTES, JAMS AND FAVOURITES SO FAR" },
         { id = "TESTING",    label = "TESTING",         hint = "VISUAL & AUDIO TEST OPTIONS" },
         { id = "QUIT",       label = "QUIT",            hint = "SAVE AND EXIT POCKIMUSI" },
     },
@@ -69,9 +70,11 @@ local Menu = {
     open = false,
     closing = false,         -- closed; waiting for every button to be let go
     waitRelease = false,     -- just opened; waiting for every button to be let go
-    page = "ROOT",           -- ROOT, TESTING, GOTO, COPY, CLEAR, BENCH, EXPORT, SOUND_CHECK
+    page = "ROOT",           -- ROOT, TESTING, GOTO, COPY, CLEAR, BENCH, EXPORT, SOUND_CHECK, MY_STATS
     row = 1,                 -- cursor on the top list
     testRow = 1,             -- cursor on the Testing submenu
+    statsView = "RACE",      -- MY STATS: RACE (instruments by notes) or TALLIES
+    statsAge = 0.0,          -- seconds since the race (re)started
     slotRow = 1,             -- cursor on the slot list
     confirm = nil,           -- the slot waiting for a second B
     slots = {},              -- slot -> Patterns.summary, read when a slot list opens
@@ -158,6 +161,12 @@ function Menu:openSlots(page)
     self:refreshSlots()
     self.page, self.confirm = page, nil
     self.slotRow = startRow(self, page)
+end
+
+function Menu:openStats()
+    self.page, self.confirm = "MY_STATS", nil
+    self.statsView, self.statsAge = "RACE", 0.0
+    self.statsPatterns = require("src.stats"):patternsSaved()
 end
 
 function Menu:openTesting()
@@ -250,6 +259,8 @@ local function updateRoot(menu)
         menu:openExport()
     elseif item.id == "TESTING" then
         menu:openTesting()
+    elseif item.id == "MY_STATS" then
+        menu:openStats()
     elseif item.id == "FONTS" then
         menu:changeFonts(1)
     elseif item.id == "OPT" then
@@ -308,6 +319,19 @@ local function updateTesting(menu)
     elseif item.id == "OPT" then
         menu:say(require("src.ui.chrome"):cycleMockOpt(item.key, 1))
     end
+end
+
+local function updateStats(menu, dt)
+    menu.statsAge = menu.statsAge + (dt or 0)
+    if Input.pressed.A then
+        menu.page, menu.confirm = "ROOT", nil
+        return
+    end
+    if Input.pressed.LEFT or Input.pressed.RIGHT or Input.pressed.L1 or Input.pressed.R1 then
+        menu.statsView = (menu.statsView == "RACE") and "TALLIES" or "RACE"
+        menu.statsAge = 0.0
+    end
+    if Input.pressed.B then menu.statsAge = 0.0 end   -- run the race again
 end
 
 local function updateSlots(menu)
@@ -458,6 +482,8 @@ function Menu:update(dt)
         updateRoot(self)
     elseif self.page == "TESTING" then
         updateTesting(self)
+    elseif self.page == "MY_STATS" then
+        updateStats(self, dt)
     elseif self.page == "BENCH" then
         updateBench(self)
     elseif self.page == "EXPORT" then
