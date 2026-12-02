@@ -59,7 +59,7 @@ function Chrome:drawCenterStage()
     self:drawFrame(8, 50, 624, 306, borderCol, 1)
     self.haloDrawn = false
     if playMode and not songPage then
-        self.haloDrawn = self:drawStageMood(def, instCol, 102, 188, 538, 188)
+        self.haloDrawn = self:drawPlayStage(def, instCol, 102, 188, 538, 188)
     end
     if mode == "ERASE" or mode == "NEW" then
         self:setColor(C.RED, 0.07)
