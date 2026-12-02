@@ -10,8 +10,10 @@
 --   TINT    the same sky, filled, nearly grey
 --   COLOUR  the sky in full colour (before 2026-12-02)
 --
--- MOON draws the sky once, offscreen, in neutral white, runs an edge shader
--- over it and keeps the result; each frame after that is one cached image.
+-- MOON draws the sky once, offscreen, in neutral white at twice the size,
+-- traces a one-pixel line inside each shape's edge, halves it
+-- with smooth filtering and keeps the result; each frame after that is one
+-- cached image.
 -- No shader (some GLES 2 devices) falls back to TINT.
 -- ============================================================================
 
@@ -31,23 +33,19 @@ extern vec3 tint;
 extern float base;
 float lum(vec2 uv) { return dot(Texel(MainTex, uv).rgb, vec3(0.299, 0.587, 0.114)); }
 vec4 effect(vec4 color, Image tex, vec2 uv, vec2 sc) {
-    float l00 = lum(uv + texel * vec2(-1.0, -1.0));
-    float l10 = lum(uv + texel * vec2( 0.0, -1.0));
-    float l20 = lum(uv + texel * vec2( 1.0, -1.0));
-    float l01 = lum(uv + texel * vec2(-1.0,  0.0));
-    float l11 = lum(uv);
-    float l21 = lum(uv + texel * vec2( 1.0,  0.0));
-    float l02 = lum(uv + texel * vec2(-1.0,  1.0));
-    float l12 = lum(uv + texel * vec2( 0.0,  1.0));
-    float l22 = lum(uv + texel * vec2( 1.0,  1.0));
-    float gx = (l20 + 2.0 * l21 + l22) - (l00 + 2.0 * l01 + l02);
-    float gy = (l02 + 2.0 * l12 + l22) - (l00 + 2.0 * l10 + l20);
-    float e = smoothstep(0.05, 0.22, length(vec2(gx, gy)));
-    float f = clamp((l11 - base) * 1.3, 0.0, 1.0);
-    float ea = e * 0.50;
-    float fa = f * 0.20;
-    vec3 rgb = silver * ea + tint * fa * (1.0 - ea);
-    return vec4(rgb, ea + fa * (1.0 - ea)) * color.a;
+    float c = lum(uv);
+    float n = lum(uv + vec2(0.0, -texel.y));
+    float s = lum(uv + vec2(0.0,  texel.y));
+    float w = lum(uv + vec2(-texel.x, 0.0));
+    float e = lum(uv + vec2( texel.x, 0.0));
+    // a one-pixel line on the bright side of each edge only (thin, no halo)
+    float d = max(max(c - n, c - s), max(c - w, c - e));
+    float line = smoothstep(0.035, 0.14, d);
+    float fill = clamp((c - base) * 1.3, 0.0, 1.0);
+    float la = line * 0.70;
+    float fa = fill * 0.16;
+    vec3 rgb = silver * la + tint * fa * (1.0 - la);
+    return vec4(rgb, la + fa * (1.0 - la)) * color.a;
 }
 ]]
 
@@ -78,14 +76,19 @@ local function getShader()
 end
 
 -- Draw drawFn's 640x480 picture into a fresh canvas k times larger
+-- (No MSAA canvas: LÖVE 11.5 resolved only a window-sized corner of one
+-- larger than the window; drawing at 2x and halving smooths the edges anyway)
 local function renderOffscreen(k, drawFn)
     local W, H = Config.SCREEN_W * k, Config.SCREEN_H * k
     local ok, canvas = pcall(love.graphics.newCanvas, W, H, { dpiscale = 1 })
     if not ok or not canvas then return nil end
+    canvas:setFilter("linear", "linear")
     local saved = { Display.onCanvas, Display.scale, Display.offsetX, Display.offsetY }
     love.graphics.push("all")
     love.graphics.setCanvas(canvas)
-    love.graphics.setScissor()
+    -- An explicit scissor the canvas's size: with none set, intersectScissor
+    -- (Display:pushClip) clips to the window, which is smaller than this canvas
+    love.graphics.setScissor(0, 0, W, H)
     love.graphics.origin()
     love.graphics.clear(0, 0, 0, 0)
     love.graphics.setShader()
@@ -112,16 +115,20 @@ local function moonImage(self, def, instCol, lx, ly, rx, ry)
     if cache.key == key and cache.img then return cache.img, cache.k end
 
     if cache.img then cache.img:release(); cache.img = nil end
+    -- Drawn at SS x the final size, traced
+    -- there, then halved with linear filtering: thin lines without steps
+    local SS = 2
+    local hi = k * SS
     -- 1. the sky in neutral white: strongest contrast for the edges
     local haloDrawn = false
-    local src = renderOffscreen(k, function()
+    local src = renderOffscreen(hi, function()
         haloDrawn = self:drawStageMood(def, WHITE, lx, ly, rx, ry)
     end)
     if not src then return nil end
     -- 2. edges -> silver lines, light areas -> a faint wash of the colour
     local tint = moonColor(instCol, 0.55)
     local base = Chrome.STAGE_SHADE * 0.9
-    local dst = renderOffscreen(k, function()
+    local traced = renderOffscreen(hi, function()
         love.graphics.origin()
         love.graphics.setShader(sh)
         sh:send("texel", { 1.0 / src:getWidth(), 1.0 / src:getHeight() })
@@ -133,6 +140,16 @@ local function moonImage(self, def, instCol, lx, ly, rx, ry)
         love.graphics.setShader()
     end)
     src:release()
+    if not traced then return nil end
+    -- 3. halve (each final pixel averages a 2x2 block)
+    local dst = renderOffscreen(k, function()
+        love.graphics.origin()
+        love.graphics.setBlendMode("alpha", "premultiplied")
+        love.graphics.setColor(1, 1, 1, 1)
+        love.graphics.draw(traced, 0, 0, 0, 1 / SS, 1 / SS)
+        love.graphics.setBlendMode("alpha")
+    end)
+    traced:release()
     if not dst then return nil end
     cache.key, cache.img, cache.k, cache.halo = key, dst, k, haloDrawn
     return dst, k
