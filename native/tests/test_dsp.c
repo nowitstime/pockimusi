@@ -1354,6 +1354,47 @@ static int test_fx_wave2_and_multifilter(void) {
     return 1;
 }
 
+/* GATE follows the transport's bar: the host says which beat of the 4/4 bar
+ * the playhead is on (live_fx_mask high bits), and the 16-step pattern lines
+ * up with it instead of with how long the engine has been running. */
+static float rms_range(const float *buf, uint32_t from, uint32_t to) {
+    double acc = 0.0;
+    for (uint32_t i = from * 2u; i < to * 2u; i++) acc += (double)buf[i] * buf[i];
+    return (float)sqrt(acc / (double)((to - from) * 2u));
+}
+
+static int gate_first_sixteenth(uint8_t bar_beat, int tell_host, float *rms_out) {
+    enum { BEAT = 22050u, BAR = 4u * 22050u };   /* 120 BPM at 44.1 kHz */
+    static float buf[BAR * 2u];
+    PockiEngine *e = alloc_engine(7u);
+    if (!e) return 0;
+    uint8_t mask = tell_host ? (uint8_t)(POCKI_MASTER_BAR_VALID | (bar_beat << POCKI_MASTER_BAR_SHIFT)) : 0u;
+    pocki_cmd_master(e, 0.85f, 1.0f, 120.0f, 1u, 0.0f, mask);
+    pocki_cmd_track_fx_ex(e, 1u, 0u, POCKI_FX_GATE, 1u, 1.0f, 0.5f, 0.0f); /* full depth, TRANCE */
+    PockiNoteOpts o = default_opts(0);
+    o.attack_sec = 0.002f;
+    pocki_cmd_note_on(e, 0u, 1u, 1u, 17u, 0.0f, 0.9f, &o);                 /* sustained drone */
+    pocki_render(e, buf, BAR);            /* one whole bar: back on the same beat */
+    pocki_render(e, buf, BEAT / 4u);      /* the first 1/16 of that beat */
+    *rms_out = rms_range(buf, 900u, BEAT / 4u - 200u);
+    free(e);
+    return 1;
+}
+
+static int test_gate_follows_bar(void) {
+    float on_beat1 = 0.0f, on_beat2 = 0.0f, again = 0.0f, untold = 0.0f;
+    CHECK(gate_first_sixteenth(0u, 1, &on_beat1), "alloc gate engine (beat 1)");
+    CHECK(gate_first_sixteenth(1u, 1, &on_beat2), "alloc gate engine (beat 2)");
+    CHECK(gate_first_sixteenth(0u, 1, &again), "alloc gate engine (repeat)");
+    CHECK(gate_first_sixteenth(0u, 0, &untold), "alloc gate engine (old host)");
+    /* TRANCE: step 0 open, step 4 closed */
+    CHECK(on_beat1 > 0.01f, "gate open on the first 1/16 of beat 1");
+    CHECK(on_beat2 < on_beat1 * 0.25f, "gate closed on the first 1/16 of beat 2");
+    CHECK(fabsf(again - on_beat1) < 1e-6f, "same bar position renders identically");
+    CHECK(fabsf(untold - on_beat1) < 1e-6f, "a host without bar bits starts on beat 1");
+    return 1;
+}
+
 static int test_custom_synth_patch(void) {
     float a[4096 * 2], b[4096 * 2];
     PockiEngine *e1 = alloc_engine(99u);
@@ -1435,6 +1476,7 @@ int main(void) {
     run_test("bench_setup_heavy_smoke",     test_bench_setup_heavy_smoke);
     run_test("fx_wave2_and_multifilter",    test_fx_wave2_and_multifilter);
     run_test("custom_synth_patch",          test_custom_synth_patch);
+    run_test("gate_follows_bar",            test_gate_follows_bar);
     printf("Result: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

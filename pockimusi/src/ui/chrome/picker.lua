@@ -90,11 +90,15 @@ function Chrome:drawPickerShelf()
     love.graphics.rectangle("line", X, Y, W, H, 6, 6)
     love.graphics.setLineWidth(1)
 
-    -- Groups, in list order
-    local groups = {}
+    -- Groups, each once, in the order they first appear (a list can come back
+    -- to a group: the second wave of effects adds more GRIT, MOD and SPACE)
+    local groups, seen = {}, {}
     if cur.group then
         for _, it in ipairs(items) do
-            if it.group and groups[#groups] ~= it.group then groups[#groups + 1] = it.group end
+            if it.group and not seen[it.group] then
+                seen[it.group] = true
+                groups[#groups + 1] = it.group
+            end
         end
     end
     local cy = Y + 12
@@ -116,24 +120,31 @@ function Chrome:drawPickerShelf()
         cy = Y + 28
     end
 
-    -- Chips: the current group, or a window of the list around the current item
-    local from, to = 1, #items
+    -- Chips: every item of the current group, or a window of the list around
+    -- the current item
+    local shown = {}
     if cur.group then
-        from, to = idx, idx
-        while from > 1 and items[from - 1].group == cur.group do from = from - 1 end
-        while to < #items and items[to + 1].group == cur.group do to = to + 1 end
-    elseif #items > self.SHELF_CHIPS then
-        from = clamp(idx - math_floor(self.SHELF_CHIPS / 2), 1, #items - self.SHELF_CHIPS + 1)
-        to = from + self.SHELF_CHIPS - 1
+        for i, it in ipairs(items) do
+            if it.group == cur.group then shown[#shown + 1] = i end
+        end
+    else
+        local from, to = 1, #items
+        if #items > self.SHELF_CHIPS then
+            from = clamp(idx - math_floor(self.SHELF_CHIPS / 2), 1, #items - self.SHELF_CHIPS + 1)
+            to = from + self.SHELF_CHIPS - 1
+        end
+        for i = from, to do shown[#shown + 1] = i end
     end
-    local count = to - from + 1
+    local curPos = 1
+    for k, i in ipairs(shown) do if i == idx then curPos = k end end
+    local count = #shown
     local gap, ch = 6, (#groups > 0) and 44 or 52
     local cw = math_min(150, (W - 24 - (count - 1) * gap) / count)
     local cx0 = X + (W - (count * cw + (count - 1) * gap)) * 0.5
-    local targetX = cx0 + (idx - from) * (cw + gap)
+    local targetX = cx0 + (curPos - 1) * (cw + gap)
 
     -- The highlight slides to the current chip (and jumps when the chips change)
-    local animKey = row.key .. ":" .. from .. ":" .. count
+    local animKey = row.key .. ":" .. (shown[1] or 0) .. ":" .. count
     local anim = self.shelfAnim
     if not anim or anim.key ~= animKey then
         anim = { key = animKey, x = targetX }
@@ -144,9 +155,9 @@ function Chrome:drawPickerShelf()
 
     self:setColor(col, 0.18 * a)
     love.graphics.rectangle("fill", anim.x, cy, cw, ch, 8, 8)
-    for i = from, to do
+    for k, i in ipairs(shown) do
         local it = items[i]
-        local x = cx0 + (i - from) * (cw + gap)
+        local x = cx0 + (k - 1) * (cw + gap)
         local isCur = (i == idx)
         local dis = it.disabled and not isCur
         self:setColor(isCur and col or C.DIM, dis and (0.35 * a) or a)

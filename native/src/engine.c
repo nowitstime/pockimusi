@@ -62,6 +62,7 @@ static void pocki_init_dsp_state(PockiEngine *eng) {
     eng->bpm = 115.0f;
     eng->playing = 0u;
     eng->beat_phase = 0.0f;
+    eng->bar_beat = 0u;
     eng->live_fx_mask = 0u;
     eng->last_kick_age = 100.0f;
 
@@ -676,9 +677,13 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
         eng->master_vol_target = c->f0;
         eng->fade_target = c->f1;
         eng->bpm = c->f2;
+        if (c->u8_a && !eng->playing) eng->bar_beat = 0u; /* transport starts on beat 1 */
         eng->playing = c->u8_a;
         eng->beat_phase = c->f3;
-        eng->live_fx_mask = c->u8_b;
+        if (c->u8_b & POCKI_MASTER_BAR_VALID) {
+            eng->bar_beat = (uint8_t)((c->u8_b >> POCKI_MASTER_BAR_SHIFT) & 3u);
+        }
+        eng->live_fx_mask = (uint8_t)(c->u8_b & 0x0Fu);
         break;
     }
     default:
@@ -772,7 +777,11 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
 
     if (eng->playing && beat_sec > 0.01f) {
         eng->beat_phase += span_dt / beat_sec;
-        if (eng->beat_phase >= 1.0f) eng->beat_phase -= pocki_floorf(eng->beat_phase);
+        if (eng->beat_phase >= 1.0f) {
+            float whole = pocki_floorf(eng->beat_phase);
+            eng->beat_phase -= whole;
+            eng->bar_beat = (uint8_t)((eng->bar_beat + (uint32_t)whole) & 3u);
+        }
     }
 
     /* ----------------------------------------------------------------------

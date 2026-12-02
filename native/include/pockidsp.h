@@ -41,6 +41,11 @@ extern "C" {
 #define POCKI_LIVE_HALF    (1u << 1)
 #define POCKI_LIVE_LP      (1u << 2)
 #define POCKI_LIVE_CRUSH   (1u << 3)
+/* pocki_cmd_master live_fx_mask high bits: the playhead's beat inside the
+ * 4/4 bar (bits 4-5), valid when bit 7 is set. Lets the GATE pedal's 16-step
+ * pattern start on beat 1. Hosts that never set bit 7 keep the old behaviour. */
+#define POCKI_MASTER_BAR_VALID (1u << 7)
+#define POCKI_MASTER_BAR_SHIFT 4u
 
 /* Track FX IDs (match Catalog.FX_CATALOG 1-based indices; 0 = empty) */
 enum {

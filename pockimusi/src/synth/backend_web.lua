@@ -105,6 +105,11 @@ end
 function BackendWeb:_eventSample(facade, explicit)
     return eventSampleOf(self, facade, explicit)
 end
+-- The worklet's current sample and rate, in the same space as _eventSample
+-- (events are converted to worklet samples; _lastSamplePos is kept in Lua's)
+function BackendWeb:_eventClock()
+    return self:_toWorkletSample(self._lastSamplePos or 0), self._workletSr or Config.SAMPLE_RATE or 44100
+end
 function BackendWeb:_sendNoteOff(at, vid, dt)
     self:_push(string_fmt("F,%s,%d,%s", fmtNum(at), vid, fmtNum(dt)))
 end
@@ -138,6 +143,7 @@ function BackendWeb:init(facade, opts)
     self._emit = opts.emit or print
     self._queue = {}
     self._voices = {}
+    self._customSent = nil
     self._nextVoiceId = 1
     self._ready = false
     self._workletSr = Config.SAMPLE_RATE or 44100
@@ -265,7 +271,6 @@ function BackendWeb:trigger(facade, soundName, pitchSemis, volume, decayMod, gli
             local offAt = base + math_floor(sr * 0.025)
             self:_push(string_fmt("F,%.0f,%d,%s", offAt, v.id, fmtNum(v.releaseTime)))
             v._schedRelDelay = 0.025
-            v._schedDamp = v.releaseTime
         end
         return v
     end
@@ -331,18 +336,40 @@ function BackendWeb:configureTrackFx(_facade, track)
         self:_push(string_fmt("XX,%d,%d,%d,%d,%s,%s,%s",
             track.slot, s - 1, fxIdx, on, fmtNum(c0), fmtNum(c1), fmtNum(c2)))
     end
+    -- The track's CUSTOM synth only when it changed since last sent (this runs
+    -- on every FX edit, session restore and pattern switch, for all tracks)
     if track.custom then
-        self:syncCustomPatch(_facade, track.slot, track.custom)
+        self:_sendCustomPatch(track.slot, track.custom, false, false)
     end
 end
 
+-- A live CUSTOM edit: always sent, and mirrored to the aux bus (0) so a
+-- preview of the patch there hears it too
 function BackendWeb:syncCustomPatch(_facade, trackSlot, custom)
+    self:_sendCustomPatch(trackSlot, custom, true, true)
+end
+
+function BackendWeb:_sendCustomPatch(trackSlot, custom, force, mirror)
     if not (trackSlot and custom) then return end
     local resolved = Catalog.resolveCustomCParams(custom)
+    self._customSent = self._customSent or {}
+    local sent = self._customSent[trackSlot]
+    if not force and sent then
+        local same = true
+        for cIdx = 0, 12 do
+            if sent[cIdx] ~= (resolved[cIdx] or 0.0) then same = false; break end
+        end
+        if same then return end
+    end
+    sent = sent or {}
+    self._customSent[trackSlot] = sent
     for cIdx = 0, 12 do
         local val = resolved[cIdx] or 0.0
+        sent[cIdx] = val
         self:_push(string_fmt("CP,%d,%d,%s", trackSlot, cIdx, fmtNum(val)))
-        self:_push(string_fmt("CP,0,%d,%s", cIdx, fmtNum(val)))
+        if mirror and trackSlot ~= 0 then
+            self:_push(string_fmt("CP,0,%d,%s", cIdx, fmtNum(val)))
+        end
     end
 end
 
@@ -353,12 +380,8 @@ function BackendWeb:syncMix(_facade, state)
     if state.fxLowPass    then mask = mask + LIVE_LP end
     if state.fxBitcrush   then mask = mask + LIVE_CRUSH end
 
-    local Looper = package.loaded["src.looper"]
-    local beatPhase = 0.0
-    if Looper and Looper.playing then
-        local ppqn = Looper.PPQN or 480
-        beatPhase = ((Looper.tick or 0.0) % ppqn) / ppqn
-    end
+    local beatPhase, barBits = V2Voice.transportPhase(package.loaded["src.looper"])
+    mask = mask + barBits
 
     self:_push(string_fmt("G,%s,%s,%s,%s,%d,%d",
         fmtNum(state.masterVolume or 0.85),
@@ -425,6 +448,7 @@ function BackendWeb:_pollTelemetry(facade, dt)
     -- matches current session state even if the page sat idle beforehand.
     if self._ready and not wasReady and facade then
         facade._syncCache = nil
+        self._customSent = nil   -- the fresh instance has default CUSTOM patches
         if facade.syncState then facade:syncState() end
         self:_flush()
     end
@@ -475,6 +499,7 @@ function BackendWeb:pumpGain(facade, track)
 end
 
 function BackendWeb:panic(_facade)
+    self._customSent = nil
     self._voices = {}
     self._queue = {}
     self:_push("R")
