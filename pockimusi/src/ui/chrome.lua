@@ -111,6 +111,7 @@ for _, part in ipairs({
     "drums",
     "trackpage",
     "modeplate",
+    "moonstage",
     "ornament",
     "motion",
     "boot",

@@ -52,7 +52,7 @@ function Chrome:drawLeadView(def, state, track, col)
         { patch and patch.label or "?", C.GRID, C.PANEL_HI, col },
         { "ARP " .. rate, state.arpBtn and col or C.GRID, state.arpBtn and col or C.PANEL_HI, state.arpBtn and C.BG or C.MUTED },
         { Harmony:followChip(state.follow),
-          C.GRID, C.PANEL_HI, state.follow and C.CYAN or C.DIM },
+          C.GRID, C.PANEL_HI, state.follow and C.MUTED or C.DIM },
     })
 
     -- Arp ladder: one pass of the sequence a press would play (or is playing)

@@ -131,9 +131,6 @@ function Instruments:getSoundRows(def, state, track)
     end
     for _, row in ipairs(rows) do
         row.section = row.section or "SOUND"
-        if row.key == "FOLLOW" and row.value == "ON" and not require("src.harmony"):hasChords() then
-            row.note = "NO CHORDS YET"          -- drawn after the value; ON plays as OFF until then
-        end
     end
 
     if track and not def.NO_FX then

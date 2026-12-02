@@ -114,7 +114,7 @@ function Chrome:drawCenterStage()
         if kind == "drums" then
             l1Label, r1Label = "L1: 1/4", "R1: 1/8"
         elseif kind == "harp" then
-            l1Label, r1Label = "L1: OCT -", "R1: OCT +"
+            l1Label, r1Label = "L1: OCT -1", "R1: OCT +1"
         elseif kind == "lead" and lOn and rOn then
             l1Label, r1Label = "L1+R1: RATE x2", "L1+R1: RATE x2"
         elseif kind == "lab" then

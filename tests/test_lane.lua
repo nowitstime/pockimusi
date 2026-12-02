@@ -260,7 +260,7 @@ return {
         L:undo()
         H.eq(#lane.events, 8, "undo")
     end },
-    { "FOLLOW says when there is nothing to follow; recording with FOLLOW OFF over chords warns", function()
+    { "FOLLOW stays plain with nothing to follow; recording with FOLLOW OFF over chords warns", function()
         local M, L, lane = boot()
         local Modes = require("src.modes")
         local bassDef, bassState, bass = M.Instruments:getTrackInstrument(3)
@@ -271,8 +271,8 @@ return {
         end
         bassState.follow = true
         M.Instruments:swapTrackInstrument(2, "drums")          -- no Harp chords either
-        H.eq(followRow(), "ON - NO CHORDS YET", "nothing set: the row says so")
-        H.eq(M.Harmony:followChip(true), "FOLLOW - NO CHORDS", "and the chip")
+        H.eq(followRow(), "ON", "nothing set: the row just says ON (no warning on screen)")
+        H.eq(M.Harmony:followChip(true), "FOLLOW", "and the chip just says FOLLOW")
         fill(M, L, lane, { "I", "V" })
         H.eq(followRow(), "ON", "chords on track C")
         H.eq(M.Harmony:followChip(true):sub(1, 7), "FOLLOW ", "chip names the chord")

@@ -43,7 +43,7 @@ function Chrome:drawStrumView(def, state, track, col, t)
     self:drawCapsuleRow(320, 166, 16, {
         { v.patch, C.GRID, C.PANEL_HI, col },
         { v.middle, C.GRID, C.PANEL_HI, C.MUTED },
-        { v.follow, C.GRID, C.PANEL_HI, v.followOn and C.CYAN or C.DIM },
+        { v.follow, C.GRID, C.PANEL_HI, v.followOn and C.MUTED or C.DIM },
     })
 
     -- strings, high at the top

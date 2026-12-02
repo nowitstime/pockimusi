@@ -431,7 +431,7 @@ return {
         local M, frame = bootCapturing()
         local expect = {
             drums = { "ACCENT", "RATCHET", "1/4", "1/8", "REPEAT OFF" },
-            harp  = { "bVI", "IVm", "OCT -", "OCT +" },
+            harp  = { "bVI", "IVm", "OCT -1", "OCT +1" },
             bass  = { "L5", "LEGATO", "STAC", "OCT -1", "PITCH TRACE", "GLIDE MEDIUM" },
             pad   = { "BRIGHT +", "SWELL", "OCT -1", "MOVE" },
             lead  = { "NOTE", "UP-DN", "OCT -1", "PITCH TRACE" },

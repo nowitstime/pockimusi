@@ -43,7 +43,7 @@ local function plateFrame(self, title, right)
     local instCol = self:trackColor(Looper.activeTrack)
     self:setColor(C.BG)
     love.graphics.rectangle("fill", X - 2, Y - 2, W + 4, H + 8)
-    self:drawStageMood(def, instCol, 102, 188, 538, 188)
+    self:drawModeStage(def, instCol, 102, 188, 538, 188)
     self:setColor(C.BG, 0.55)
     love.graphics.rectangle("fill", X, Y, W, H)
     local edge = self:mockEdge("MENU")
@@ -109,7 +109,7 @@ local ROOT_SECTIONS = {
 }
 
 local TEST_SECTIONS = {
-    ORNAMENT = "STYLE", BOOT_PREVIEW = "STYLE",
+    ORNAMENT = "STYLE", PAGES = "STYLE", DRUMS = "STYLE", BOOT_PREVIEW = "STYLE",
     LANES = "TAPE DECK", ROWS = "TAPE DECK", INK = "TAPE DECK", BEND = "TAPE DECK", LIFE = "TAPE DECK",
     HINTS = "ONBOARDING",
     AUDIO_BENCH = "AUDIO", SOUND_CHECK = "AUDIO", AUDIO_ENGINE = "AUDIO", AUDIO_SHIM = "AUDIO",
@@ -190,7 +190,9 @@ local function drawMenuList(self, title, right, items, activeRow, sections)
             self:mockChevron(cl, cy, "LEFT", 3.2, cur and instCol or C.SILVER, cur and 1 or 0.45)
             self:mockChevron(cr, cy, "RIGHT", 3.2, cur and instCol or C.SILVER, cur and 1 or 0.45)
         elseif cur then
-            self:menuTextRight("B", xr - 12, cy, self.fontSmall, C.TEXT)
+            -- what B does here (was a bare "B")
+            local verb = (item.id == "QUIT" and "EXIT") or (item.id == "BOOT_PREVIEW" and "PLAY") or "OPEN"
+            self:menuTextRight(verb, xr - 12, cy, self.fontSmall, C.TEXT)
             self:mockChevron(xr - 2, cy, "RIGHT", 3.2, instCol, 1)
         end
         y = y + rh + gap

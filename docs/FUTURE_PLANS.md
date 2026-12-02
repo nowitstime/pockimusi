@@ -207,6 +207,20 @@ Form factor: something Steam Deck-shaped has full-size controls, a bigger screen
 
 ---
 
+## 11b. Look review follow-ups (2026-12-02)
+
+From the real-render look review and your answers to it. Settings-page looks and the drum colour are on test now (MENU → TESTING → PAGES: STAGE and DRUMS: COLOUR).
+
+- 🧪 **Settings pages in moonlight.** MOON (default): the instrument's sky as faint silver outlines over a ground with a trace of its colour, so you can still tell whose page it is. TINT is the same sky filled and nearly grey; COLOUR is the old look.
+- 🧪 **Drums off red**, so red means record and danger. CORAL (default), EMBER, LIME, or the old RED.
+- 👍 **One bottom shelf.** The shelf is the anchor that ties every page together, and the effects rack stays: it makes effect settings readable and obvious for new players. It needs more style (moon-phase dials, star-dot meters instead of LED ladders), and the picker cards and tape deck need to share its frame and weight so the cards stop looking generic next to it.
+- 👍 **Blank spaces.** FRESH's empty disc on the right, the four empty circles on the song's Track S page, and mute drawn two ways (coloured on MIX, grey on LIVE FX).
+- **Song page:** a complete revamp is planned (yours; it may change how song mode works, and silver needs background art if used). **Track S** settings: total overhaul. **MIX** is probably right as it is.
+- In progress already: button hints (one grammar), the instrument passes (bare worlds on roller, wobble and breaks).
+- ✅ Small fixes: harp shoulders say OCT -1 / OCT +1; a selected menu row names what B does (OPEN, PLAY, EXIT); the FOLLOW chip just says FOLLOW (no "NO CHORDS"), in the same grey as the other chips, and the Track page row drops "NO CHORDS YET".
+
+---
+
 ## 12. Suggested order
 
 1. ~~Track page: control swap, effect rows, picker (§3)~~ ✅

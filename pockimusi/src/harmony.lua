@@ -123,7 +123,7 @@ end
 -- The FOLLOW chip on a follower's stage: what it follows
 function Harmony:followChip(on)
     if not on then return "FOLLOW OFF" end
-    if not self:hasChords() then return "FOLLOW - NO CHORDS" end
+    if not self:hasChords() then return "FOLLOW" end
     return "FOLLOW " .. Theory:chordName((self:current()))
 end
 

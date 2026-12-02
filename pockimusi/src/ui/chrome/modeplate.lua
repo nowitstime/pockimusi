@@ -30,6 +30,8 @@ Chrome.MOCK_OPTS = {
     STATS    = { "OFF", "ON" },
     -- Testing submenu -> STYLE
     ORNAMENT = { "OFF", "CORNERS", "CARTOUCHE", "FULL" },
+    PAGES    = { "MOON", "TINT", "COLOUR" },
+    DRUMS    = { "RED", "CORAL", "EMBER", "LIME" },
     -- Testing submenu -> TAPE DECK
     LANES    = { "EVEN", "SOFT", "FOCUS" },
     ROWS     = { "CENTRE", "BUTTON" },
@@ -42,14 +44,14 @@ Chrome.MOCK_OPTS = {
 
 Chrome.MOCK_OPT_ORDER = {
     "MOTION", "BOOT", "STATS",
-    "ORNAMENT",
+    "ORNAMENT", "PAGES", "DRUMS",
     "LANES", "ROWS", "INK", "BEND", "LIFE",
     "HINTS",
 }
 
 Chrome.mockOpt = {
     MOTION = "ON", BOOT = "ON", STATS = "OFF",
-    ORNAMENT = "FULL",
+    ORNAMENT = "FULL", PAGES = "MOON", DRUMS = "CORAL",
     LANES = "EVEN", ROWS = "BUTTON", INK = "STAR-RIBBON", BEND = "LINE", LIFE = "ON",
     HINTS = "CLASSIC",
 }
@@ -67,13 +69,31 @@ function Chrome:hasChamferFrame(mode)
     return mode == "TRACK" or self.MOCK_PAGES[mode] == true
 end
 
+-- Drum colours on test (TEST: DRUMS COLOUR): red is also record and erase
+Chrome.DRUM_COLORS = {
+    RED   = { 0xFF / 255, 0x5D / 255, 0x5D / 255, 1.0 },  -- #FF5D5D (before 2026-12-02)
+    CORAL = { 0xFF / 255, 0x8C / 255, 0x6B / 255, 1.0 },  -- #FF8C6B warm salmon
+    EMBER = { 0xFF / 255, 0x70 / 255, 0x33 / 255, 1.0 },  -- #FF7033 deep orange
+    LIME  = { 0xB8 / 255, 0xE4 / 255, 0x6A / 255, 1.0 },  -- #B8E46A off the warm side entirely
+}
+
+local function applyMockOpt(key, v)
+    if key == "DRUMS" and Chrome.DRUM_COLORS[v] then
+        Config.INST_COLORS.drums = Chrome.DRUM_COLORS[v]
+    end
+end
+
 function Chrome:setMockOpt(key, value)
     local list = self.MOCK_OPTS[key]
     if not list then return end
     for _, v in ipairs(list) do
-        if v == value then self.mockOpt[key] = v end
+        if v == value then
+            self.mockOpt[key] = v
+            applyMockOpt(key, v)
+        end
     end
 end
+applyMockOpt("DRUMS", Chrome.mockOpt.DRUMS)
 
 function Chrome:cycleMockOpt(key, dir)
     local list = self.MOCK_OPTS[key]
@@ -335,9 +355,11 @@ function Chrome:mockModeBackdrop(def, instCol, mode)
     local C = Config.COLORS
     local X, Y, W, Hh, CH = 8, 50, 624, 306, 12
     local edge = self:mockEdge(mode)
-    self.haloDrawn = self:drawStageMood(def, instCol, 102, 188, 538, 188)
-    self:setColor(C.BG, 0.36)
-    love.graphics.rectangle("fill", 9, 51, 622, 304)
+    self.haloDrawn = self:drawModeStage(def, instCol, 102, 188, 538, 188)
+    if (self.mockOpt.PAGES or "MOON") ~= "MOON" then
+        self:setColor(C.BG, 0.36)
+        love.graphics.rectangle("fill", 9, 51, 622, 304)
+    end
     local plate = chamferPts(184, 86, 272, 230, 10)
     self:setColor(C.BG, 0.72)
     love.graphics.polygon("fill", chamferPts(180, 82, 280, 238, 12))

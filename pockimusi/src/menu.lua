@@ -54,6 +54,8 @@ local Menu = {
 
     TEST_ITEMS = {
         { id = "OPT", key = "ORNAMENT", label = "ORNAMENT",       hint = "ENGRAVED CORNERS AND TITLE PLAQUE" },
+        { id = "OPT", key = "PAGES",    label = "PAGES: STAGE",   hint = "SETTINGS PAGES: SILVER OUTLINES, GREYED, OR FULL COLOUR" },
+        { id = "OPT", key = "DRUMS",    label = "DRUMS: COLOUR",  hint = "TRY A COLOUR FOR DRUMS SO RED MEANS RECORD" },
         { id = "BOOT_PREVIEW",          label = "BOOT PREVIEW",   hint = "PLAY THE BOOT SCREEN ANIMATION NOW" },
         { id = "OPT", key = "LANES",    label = "DECK: LANES",    hint = "EVEN LANES, OR THE SELECTED ONE OPENS UP" },
         { id = "OPT", key = "ROWS",     label = "DECK: ROWS",     hint = "HITS ON THE CENTRE LINE OR ON THEIR BUTTON'S ROW" },

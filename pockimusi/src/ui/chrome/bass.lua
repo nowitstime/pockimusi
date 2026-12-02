@@ -59,7 +59,7 @@ function Chrome:drawBassView(def, state, track, col)
         { patch and patch.label or "?", C.GRID, C.PANEL_HI, col },
         { middle, C.GRID, C.PANEL_HI, C.MUTED },
         { Harmony:followChip(state.follow),
-          C.GRID, C.PANEL_HI, state.follow and C.CYAN or C.DIM },
+          C.GRID, C.PANEL_HI, state.follow and C.MUTED or C.DIM },
     })
 
     -- An instrument borrowing this view may draw its own top panel
