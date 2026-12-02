@@ -145,98 +145,9 @@ end
 
 function Chrome:drawEraseView(track, def)
     local C = Config.COLORS
-    if self.MOCK == "D" and not Song.page then
-        local edge = self:mockEdge("ERASE")
-        local trackCol = self:trackColor(track.slot)
-        local x0, x1 = 202, 438
-
-        -- Target track header bar (unmistakable track colour + event count)
-        local target = string.format("%s · %s", Looper:slotLabel(track.slot), track.name)
-        local count  = string.format("%d %s", #track.events, #track.events == 1 and "EVENT" or "EVENTS")
-        self:drawDiamond(x0 + 5, 114, 4, trackCol)
-        love.graphics.setFont(self.fontMed)
-        self:setColor(trackCol)
-        self:printBold(target, x0 + 15, 105)
-        love.graphics.setFont(self.fontTiny)
-        self:setColor(#track.events > 0 and C.TEXT or C.MUTED)
-        love.graphics.print(count, x1 - self.fontTiny:getWidth(count), 109)
-
-        self:setColor(edge, 0.35)
-        love.graphics.line(x0, 130, x1, 130)
-
-        -- Structured keycap action rows
-        local padMapLine = nil
-        local parts = {}
-        if def and def.ERASE then
-            for _, btn in ipairs({ "B", "A", "Y", "X" }) do
-                local e = def.ERASE[btn]
-                if e then parts[#parts + 1] = btn .. " - " .. (e.label or table.concat(e.actions, " + ")) end
-            end
-            if #parts > 0 then padMapLine = table.concat(parts, "   ") end
-        end
-        -- the face ring already says CLR X / Y / A / B; a row for the pads
-        -- only when the instrument's own map says more (KICK, STROKES ...)
-        local rows = {}
-        if padMapLine then
-            -- the map, wrapped to the plate's width
-            local lines, cur = {}, ""
-            local room = x1 - (x0 + 72 + 8)
-            for _, part in ipairs(parts) do
-                local try = (cur == "") and part:upper() or (cur .. "   " .. part:upper())
-                if cur ~= "" and self.fontTiny:getWidth(try) > room then
-                    lines[#lines + 1] = cur
-                    cur = part:upper()
-                else
-                    cur = try
-                end
-            end
-            if cur ~= "" then lines[#lines + 1] = cur end
-            rows[#rows + 1] = { key = "X Y A B", lines = lines, col = C.TEXT, edge = edge, tiny = true }
-        end
-        rows[#rows + 1] = { key = "LEFT / L1", desc = "UNDO OVERDUB",     col = C.TEXT,  edge = C.SILVER }
-        rows[#rows + 1] = { key = "START",     desc = "CLEAR FULL TRACK", col = C.TEXT,  edge = edge }
-        rows[#rows + 1] = { key = "+ SELECT",  desc = "FRESH SESSION",    col = C.MUTED, edge = C.MUTED }
-        local y = (#rows < 4) and 160 or 148
-        for _, r in ipairs(rows) do
-            local kw = 72
-            self:setColor(r.edge, 0.14)
-            love.graphics.rectangle("fill", x0, y, kw, 20, 4, 4)
-            self:setColor(r.edge, 0.55)
-            love.graphics.rectangle("line", x0, y, kw, 20, 4, 4)
-            love.graphics.setFont(self.fontTiny)
-            self:setColor(r.col)
-            local tw = self.fontTiny:getWidth(r.key)
-            love.graphics.print(r.key, math_floor(x0 + (kw - tw) * 0.5), y + 4)
-
-            if r.lines then
-                love.graphics.setFont(self.fontTiny)
-                self:setColor(r.col)
-                for li, line in ipairs(r.lines) do
-                    love.graphics.print(line, x0 + kw + 8, y + 4 + (li - 1) * 12)
-                end
-                y = y + (#r.lines - 1) * 12
-            elseif r.tiny then
-                love.graphics.setFont(self.fontTiny)
-                self:setColor(r.col)
-                love.graphics.print(r.desc, x0 + kw + 8, y + 4)
-            else
-                love.graphics.setFont(self.fontSmall)
-                self:setColor(r.col)
-                love.graphics.print(r.desc, x0 + kw + 12, y + 3)
-            end
-            y = y + 32
-        end
-
-        love.graphics.setFont(self.fontTiny)
-        self:setColor(C.MUTED, 0.85)
-        local note = "HOLD L2 + R2 · TAP TO CLEAR"
-        love.graphics.print(note, math_floor(320 - self.fontTiny:getWidth(note) * 0.5), 290)
-        return
-    end
-
-    self:setColor(C.RED)
-    love.graphics.setFont(self.fontLarge)
     if Song.page then
+        self:setColor(C.RED)
+        love.graphics.setFont(self.fontLarge)
         local ew = self.fontLarge:getWidth("SONG ERASE")
         love.graphics.print("SONG ERASE", math_floor(320 - ew * 0.5), 142)
         love.graphics.setFont(self.fontSmall)
@@ -251,38 +162,94 @@ function Chrome:drawEraseView(track, def)
         love.graphics.print(string.format("%d STEPS IN SONG  -  %d QUEUED", nSteps, nQueue), 232, 276)
         return
     end
-    local ew = self.fontLarge:getWidth("ASTRAL ERASE")
-    love.graphics.print("ASTRAL ERASE", math_floor(320 - ew * 0.5), 142)
 
-    love.graphics.setFont(self.fontSmall)
-    self:setColor(C.TEXT)
+    local edge = self:mockEdge("ERASE")
+    local trackCol = self:trackColor(track.slot)
+    local x0, x1 = 202, 438
+
+    local target = string.format("%s · %s", Looper:slotLabel(track.slot), track.name)
+    local count  = string.format("%d %s", #track.events, #track.events == 1 and "EVENT" or "EVENTS")
+    self:drawDiamond(x0 + 5, 114, 4, trackCol)
+    love.graphics.setFont(self.fontMed)
+    self:setColor(trackCol)
+    self:printBold(target, x0 + 15, 105)
+    love.graphics.setFont(self.fontTiny)
+    self:setColor(#track.events > 0 and C.TEXT or C.MUTED)
+    love.graphics.print(count, x1 - self.fontTiny:getWidth(count), 109)
+
+    self:setColor(edge, 0.35)
+    love.graphics.line(x0, 130, x1, 130)
+
+    local padMapLine = nil
+    local parts = {}
     if def and def.ERASE then
-        -- the instrument's erase map: what each face button clears
-        local parts = {}
         for _, btn in ipairs({ "B", "A", "Y", "X" }) do
-            local entry = def.ERASE[btn]
-            if entry then parts[#parts + 1] = btn .. " - " .. (entry.label or table.concat(entry.actions, " + ")) end
+            local e = def.ERASE[btn]
+            if e then parts[#parts + 1] = btn .. " - " .. (e.label or table.concat(e.actions, " + ")) end
         end
-        local line = table.concat(parts, "   ")
-        if self.fontSmall:getWidth(line) > 200 then love.graphics.setFont(self.fontTiny) end
-        love.graphics.print(line, 232, 178)
-        love.graphics.setFont(self.fontSmall)
-    else
-        love.graphics.print("B / A / Y / X - Clear pad lane", 232, 178)
+        if #parts > 0 then padMapLine = table.concat(parts, "   ") end
     end
-    love.graphics.print("LEFT / L1 - Undo last overdub", 232, 202)
-    love.graphics.print("START - Clear entire track", 232, 226)
-    self:setColor(C.MUTED)
-    love.graphics.print("+ hold SELECT - Fresh session", 232, 250)
-    love.graphics.print(string.format("%d EVENTS ON TRACK %s", #track.events, Looper:slotLabel(track.slot)), 244, 276)
+    local rows = {}
+    if padMapLine then
+        local lines, cur = {}, ""
+        local room = x1 - (x0 + 72 + 8)
+        for _, part in ipairs(parts) do
+            local try = (cur == "") and part:upper() or (cur .. "   " .. part:upper())
+            if cur ~= "" and self.fontTiny:getWidth(try) > room then
+                lines[#lines + 1] = cur
+                cur = part:upper()
+            else
+                cur = try
+            end
+        end
+        if cur ~= "" then lines[#lines + 1] = cur end
+        rows[#rows + 1] = { key = "X Y A B", lines = lines, col = C.TEXT, edge = edge, tiny = true }
+    end
+    rows[#rows + 1] = { key = "LEFT / L1", desc = "UNDO OVERDUB",     col = C.TEXT,  edge = C.SILVER }
+    rows[#rows + 1] = { key = "START",     desc = "CLEAR FULL TRACK", col = C.TEXT,  edge = edge }
+    rows[#rows + 1] = { key = "+ SELECT",  desc = "FRESH SESSION",    col = C.MUTED, edge = C.MUTED }
+    local y = (#rows < 4) and 160 or 148
+    for _, r in ipairs(rows) do
+        local kw = 72
+        self:setColor(r.edge, 0.14)
+        love.graphics.rectangle("fill", x0, y, kw, 20, 4, 4)
+        self:setColor(r.edge, 0.55)
+        love.graphics.rectangle("line", x0, y, kw, 20, 4, 4)
+        love.graphics.setFont(self.fontTiny)
+        self:setColor(r.col)
+        local tw = self.fontTiny:getWidth(r.key)
+        love.graphics.print(r.key, math_floor(x0 + (kw - tw) * 0.5), y + 4)
+
+        if r.lines then
+            love.graphics.setFont(self.fontTiny)
+            self:setColor(r.col)
+            for li, line in ipairs(r.lines) do
+                love.graphics.print(line, x0 + kw + 8, y + 4 + (li - 1) * 12)
+            end
+            y = y + (#r.lines - 1) * 12
+        elseif r.tiny then
+            love.graphics.setFont(self.fontTiny)
+            self:setColor(r.col)
+            love.graphics.print(r.desc, x0 + kw + 8, y + 4)
+        else
+            love.graphics.setFont(self.fontSmall)
+            self:setColor(r.col)
+            love.graphics.print(r.desc, x0 + kw + 12, y + 3)
+        end
+        y = y + 32
+    end
+
+    love.graphics.setFont(self.fontTiny)
+    self:setColor(C.MUTED, 0.85)
+    local note = "HOLD L2 + R2 · TAP TO CLEAR"
+    love.graphics.print(note, math_floor(320 - self.fontTiny:getWidth(note) * 0.5), 290)
 end
 
 -- Hold L2 + R2 + SELECT: a ring fills over NEW_HOLD seconds
 function Chrome:drawFreshSessionView()
     local C = Config.COLORS
-    local plate = (self.MOCK == "D")
-    local accent = plate and self:mockEdge("NEW") or C.RED
-    local cx, cy, r = 320, plate and 162 or 176, 34
+    local accent = self:mockEdge("NEW")
+    local cx, cy, r = 320, 162, 34
     local frac = math_min(1.0, Modes.newHold / Modes.NEW_HOLD)
     local done = Modes.newFired
 
@@ -301,15 +268,13 @@ function Chrome:drawFreshSessionView()
         self:setColor(col)
         love.graphics.print(text, math_floor(320 - font:getWidth(text) * 0.5), y)
     end
-    local titleY = plate and 214 or 222
-    local bodyFont = plate and self.fontTiny or self.fontSmall
     if done then
-        centred("FRESH", titleY, self.fontLarge, accent)
-        centred(plate and "LET GO · UNDO WITH LEFT" or "LET GO - UNDO WITH L2 + R2 + LEFT", 246, self.fontSmall, C.TEXT)
+        centred("FRESH", 214, self.fontLarge, accent)
+        centred("LET GO · UNDO WITH LEFT", 246, self.fontSmall, C.TEXT)
     else
-        centred("KEEP HOLDING", titleY, self.fontLarge, accent)
-        centred(plate and "CLEARS NOTES ON ALL 4 TRACKS" or "CLEARS THE NOTES ON ALL 4 TRACKS", 244, bodyFont, C.TEXT)
-        centred(plate and "TEMPO, KEY & SOUNDS STAY" or "TEMPO, KEY, SOUNDS AND EFFECTS STAY", 262, bodyFont, C.MUTED)
+        centred("KEEP HOLDING", 214, self.fontLarge, accent)
+        centred("CLEARS NOTES ON ALL 4 TRACKS", 244, self.fontTiny, C.TEXT)
+        centred("TEMPO, KEY & SOUNDS STAY", 262, self.fontTiny, C.MUTED)
     end
 end
 

@@ -40,19 +40,19 @@ local Config = {
     }
 }
 
--- One colour per page. On a settings page the mode colour replaces the
--- instrument colour everywhere except a small track-identity capsule.
+-- One colour per page. Settings pages wear moon silver over the dimmed
+-- instrument stage; recording states keep crimson.
 Config.MODE_COLORS = {
     REC_LATCH = Config.COLORS.RED,
     REC_HOLD  = Config.COLORS.RED,
-    TRACK     = Config.COLORS.PINK,
-    TRANSPORT = Config.COLORS.AMBER,  -- solar gold
+    TRACK     = Config.COLORS.SILVER,
+    TRANSPORT = Config.COLORS.SILVER,
     MIX       = Config.COLORS.SILVER,
     FX        = Config.COLORS.SILVER,
-    ERASE     = Config.COLORS.RED,
-    NEW       = Config.COLORS.RED,
-    MENU_HOLD = Config.COLORS.CYAN,
-    MENU      = Config.COLORS.CYAN,
+    ERASE     = Config.COLORS.SILVER,
+    NEW       = Config.COLORS.SILVER,
+    MENU_HOLD = Config.COLORS.SILVER,
+    MENU      = Config.COLORS.SILVER,
 }
 
 -- Each instrument's own colour, grouped by family: rhythm warm, chords cool
@@ -68,7 +68,6 @@ Config.INST_COLORS = {
     bass = hex("A07CFF"), roller = hex("7C6CFF"), wobble = hex("C46CFF"),
     lead = hex("FF7AC6"), dial = hex("D59BFF"), slide = hex("7FA6FF"), valves = hex("FFE9C2"),
     pad = hex("5CE3A0"),
-    fingers = hex("DCE3F5"),
 }
 
 -- A colour at strength k over black, for flat dark fills: 0.12 = the stage

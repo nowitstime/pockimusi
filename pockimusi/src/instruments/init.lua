@@ -5,6 +5,7 @@
 local Config = require("src.config")
 local Input  = require("src.input")
 local Looper = require("src.looper")
+local Util   = require("src.instruments.util")
 
 local Lane  = require("src.instruments.lane")    -- track C, never in a slot
 
@@ -21,7 +22,6 @@ local Instruments = {
         "harp", "strum",                     -- CHORDS
         "pad",                               -- TEXTURE
         "lead", "dial", "slide", "valves",   -- LEAD
-        "fingers",                           -- test screen (dev)
     },
     -- The groups, in tab order, with the colour of their mark and swap card
     GROUPS = {
@@ -129,7 +129,7 @@ function Instruments:getSoundRows(def, state, track)
         rows = { { key = "PATCH", label = "PATCH", value = name, items = { { label = name } }, index = 1 } }
     end
     for _, row in ipairs(rows) do
-        row.section = "SOUND"
+        row.section = row.section or "SOUND"
         if row.key == "FOLLOW" and row.value == "ON" and not require("src.harmony"):hasChords() then
             row.note = "NO CHORDS YET"          -- drawn after the value; ON plays as OFF until then
         end
@@ -460,15 +460,8 @@ function Instruments:releaseAll(slot)
 end
 
 -- The bend keyframe in effect `elapsed` ticks after a note's start, or nil
--- (no bend yet: the note's own pitch)
 function Instruments:bendAt(ev, elapsed)
-    local bend = ev.bend
-    if not bend then return nil end
-    local found
-    for i = 1, #bend do
-        if bend[i].dt <= elapsed then found = bend[i] else break end
-    end
-    return found
+    return Util.bendAt(ev, elapsed)
 end
 
 -- Playback from the looper: kind = "on", "off" or "grace"

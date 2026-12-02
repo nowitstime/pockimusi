@@ -80,7 +80,7 @@ function love.update(dt)
     Song:afterLooper()         -- the song position follows the playhead
 
     Instruments:update(dt, controlsBlocked)
-    Synth:update(dt)
+    Synth:update(dt, Looper)
     Autosave:update(dt)
 end
 

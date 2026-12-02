@@ -5,13 +5,13 @@ A gamepad-first 4-track groovebox, chord lane, and song arranger built in [LÖVE
 ## Highlights
 - **4 swappable instrument tracks + Track C chord lane** — 13 playable instruments across Rhythm (Drums, Hand Drums, Breaks), Bass (Bass, Roller, Wobble), Chords (Chord Harp, Strum), Texture (Pad), and Lead (Lead/Arp, Dial, Slide, Valves).
 - **Chord-follow harmony** — record or stamp progressions on Track C and have Bass, Pad, Lead, and others follow automatically.
-- **4 swappable per-track FX slots** — 10 per-track stereo effects (`TONE`, `HPF`, `RADIO`, `DRIVE`, `PUNCH`, `CHORUS`, `FLANGE`, `RING`, `ECHO`, `SPACE`) with moon-phase gauges, audio-rate pump, and master brickwall limiter.
+- **4 swappable per-track FX slots** — 16 per-track stereo effects (`TONE`, `LOW CUT`, `RADIO`, `DRIVE`, `PUNCH`, `CHORUS`, `FLANGE`, `RING`, `ECHO`, `SPACE`, `CRUSH`, `TAPE`, `PHASER`, `TREM`, `GATE`, `SHIMMER`) with moon-phase gauges, audio-rate pump, and master brickwall limiter.
 - **Song Mode, Pattern Slots A–Z & `.wav` Loop Export** — queue, cut, record mutes/FX/fades/overdubs, arrange full songs without stopping the clock, and export deterministic 16/24-bit stereo `.wav` loops.
-- **Zero-sample procedural Audio Engine v2** — portable C99 real-time DSP core (`native/pockidsp`, LuaJIT FFI on native + `pockidsp.wasm` AudioWorklet on Web) synthesizing all 34 pitched patches and 40 hybrid drums live. It is the default everywhere; the pure-Lua LÖVE v1 engine stays as a fallback and as a menu option (`AUDIO ENGINE`).
+- **Zero-sample procedural Audio Engine v2** — portable C99/C11 real-time DSP core (`native/pockidsp`, LuaJIT FFI on native + `pockidsp.wasm` AudioWorklet on Web) synthesizing all 43 pitched patches (including the track Custom Synth) and 40 hybrid drums live. It is the default everywhere; the pure-Lua LÖVE v1 engine stays isolated in the `TESTING` menu (`AUDIO ENGINE`).
 
 ## Downloads & Try in Browser
 - **Native Releases** (Windows `.exe`, Linux / Steam Deck `.AppImage`, macOS `.app`, PortMaster `.zip`, and universal `.love`): grab a numbered release from [**GitHub Releases**](https://github.com/nowitstime/pockimusi/releases), or the newest `Pockimusi.love` from `main` in [**Latest build**](https://github.com/nowitstime/pockimusi/releases/tag/latest-build) (rebuilt on every merge).
-- **Try in Browser**: [**Play on GitHub Pages**](https://nowitstime.github.io/pockimusi/) *(plug in a gamepad or use keyboard controls — powered by Audio Engine v2 via `pockidsp.wasm` + Web Audio `AudioWorklet` for all 10 per-track FX, stereo hall reverb, pump, and brickwall limiter; falls back cleanly to WebAudio v1 on older browsers)*.
+- **Try in Browser**: [**Play on GitHub Pages**](https://nowitstime.github.io/pockimusi/) *(plug in a gamepad or use keyboard controls — powered by Audio Engine v2 via `pockidsp.wasm` + Web Audio `AudioWorklet` for all 16 per-track FX, stereo hall reverb, pump, and brickwall limiter; falls back cleanly to WebAudio v1 on older browsers)*.
 
 ## Controls Quick Reference
 | Button | Action |

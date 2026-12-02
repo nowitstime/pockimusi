@@ -23,6 +23,7 @@
 
 local Config = require("src.config")
 local Fonts  = require("src.ui.fonts")
+local Prefs  = require("src.prefs")
 
 local math_min, math_floor = math.min, math.floor
 
@@ -32,20 +33,14 @@ local function dpiScale()
     return (type(s) == "number" and s > 0) and s or 1
 end
 
-local function defaultAudioShim()
-    local osName = love and love.system and love.system.getOS and love.system.getOS()
-    if osName == "Android" or osName == "OS X" or osName == "OSX" then return "QUEUEABLE" end
-    return "MINIAUDIO"
-end
-
 local Display = {
-    FILE = "display.txt",
+    FILE = Prefs.FILE,
     STYLES = { "CRISP", "PIXEL" },
 
     style = "CRISP",
     fullscreen = false,
-    audioEngine = "NATIVE",          -- "NATIVE" (v2, the default since 2026-11-30) | "LOVE" (v1)
-    audioShim   = defaultAudioShim(), -- "MINIAUDIO" (Linux/Win/Mac) | "QUEUEABLE" (Android)
+    audioEngine = "NATIVE",              -- "NATIVE" (v2, default) | "LOVE" (v1)
+    audioShim   = Prefs.defaultAudioShim(), -- "MINIAUDIO" (Linux/Win) | "QUEUEABLE" (Android/macOS)
 
     scale = 1.0, offsetX = 0, offsetY = 0,  -- where the 640x480 picture lands
     fontScale = nil,                        -- the scale the fonts were last built for
@@ -55,54 +50,32 @@ local Display = {
 }
 
 -- ---------------------------------------------------------------------------
--- Remembered settings: "style=PIXEL\nfullscreen=1\nfont=NEON\n"
+-- Remembered settings (delegated to src/prefs.lua)
 -- ---------------------------------------------------------------------------
 function Display:load()
-    local fs = love.filesystem
-    if not (fs and fs.getInfo and fs.getInfo(self.FILE)) then return end
-    local ok, text = pcall(fs.read, self.FILE)
-    if not ok or type(text) ~= "string" then return end
-    local style = text:match("style=(%u+)")
-    for _, s in ipairs(self.STYLES) do
-        if s == style then self.style = s end
-    end
-    self.fullscreen = text:match("fullscreen=1") ~= nil
-    local font = text:match("font=(%u+)")
-    if font then Fonts:setByName(font) end
-    self.look = text:match("look=([%u%- ]+)\n")
-    -- audio_v2=1/0 since the v2 cutover. The older audio_engine= key was written
-    -- for everyone while v1 was the default, so it is ignored: every install
-    -- moves to v2, and V1 stays one menu switch away
-    local v2 = text:match("audio_v2=(%d)")
-    if v2 then self.audioEngine = (v2 == "0") and "LOVE" or "NATIVE" end
-    local shim = text:match("audio_shim=(%u+)")
-    if shim == "QUEUEABLE" or shim == "MINIAUDIO" then self.audioShim = shim end
-    self.mockOpts = {}
-    for key, value in text:gmatch("(%l+)=([%u%-]+)\n") do
-        self.mockOpts[key:upper()] = value
-    end
-    self.recent = nil
-    local rec = text:match("recent=([%u,%-]+)\n")
-    if rec then
-        self.recent = {}
-        for k in rec:gmatch("[%u%-]+") do self.recent[#self.recent + 1] = k end
-    end
+    local data = Prefs.read(self.STYLES)
+    if not data then return end
+    if data.style then self.style = data.style end
+    self.fullscreen = data.fullscreen
+    if data.font then Fonts:setByName(data.font) end
+    if data.audioEngine then self.audioEngine = data.audioEngine end
+    if data.audioShim then self.audioShim = data.audioShim end
+    self.mockOpts = data.mockOpts
+    self.recent = data.recent
 end
 
 function Display:save()
-    local fs = love.filesystem
-    if not (fs and fs.write) then return end
     local ch = self.chrome
-    local look = ch and ch.look or self.look or "PLATE"
-    local opt = ch and ch.mockOpt or {}
-    local text = string.format("style=%s\nfullscreen=%d\nfont=%s\nlook=%s\naudio_v2=%d\naudio_shim=%s\n",
-        self.style, self.fullscreen and 1 or 0, Fonts.set, look,
-        (self.audioEngine == "LOVE") and 0 or 1, self.audioShim or "QUEUEABLE")
-    for _, key in ipairs(ch and ch.MOCK_OPT_ORDER or {}) do
-        if opt[key] then text = text .. key:lower() .. "=" .. opt[key] .. "\n" end
-    end
-    if ch and ch.recent then text = text .. "recent=" .. table.concat(ch.recent, ",") .. "\n" end
-    pcall(fs.write, self.FILE, text)
+    Prefs.write({
+        style = self.style,
+        fullscreen = self.fullscreen,
+        font = Fonts.set,
+        audioEngine = self.audioEngine,
+        audioShim = self.audioShim,
+        mockOpt = ch and ch.mockOpt or nil,
+        mockOptOrder = ch and ch.MOCK_OPT_ORDER or nil,
+        recent = ch and ch.recent or nil,
+    })
 end
 
 function Display:cycleAudioEngine()
@@ -129,7 +102,6 @@ function Display:init(chrome)
     if chrome and chrome.setMockOpt and self.mockOpts then
         for key, v in pairs(self.mockOpts) do chrome:setMockOpt(key, v) end
     end
-    if chrome and chrome.setLook and self.look then chrome:setLook(self.look) end
     if chrome and chrome.setRecent and self.recent then chrome:setRecent(self.recent) end
     if self.fullscreen then self:applyFullscreen() end
 end

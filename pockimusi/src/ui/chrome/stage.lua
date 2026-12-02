@@ -40,17 +40,17 @@ function Chrome:drawCenterStage()
     local songPage = Song.page and playMode
     local songRows = Song.page and mode == "TRACK"
     if songPage then instCol = Config.COLORS.SONG end
-    if self.MOCK and mode == "TRACK" and not songRows and not track.isLane then
-        return self:drawMockTrackStage(def, state, track, instCol, love.timer.getTime())
+    if mode == "TRACK" and not songRows then
+        return self:drawMockTrackStage(def, state, track, instCol)
     end
     local accent = self:getAccent(mode, instCol)
     local t = love.timer.getTime()
     local kind = self:viewKind(def)
     local view = def.VIEW or {}
 
-    -- Frame: the instrument's dark stage, sky and halo while playing; a
-    -- solid mode-coloured border on a settings page or while recording
-    local mockD = (self.MOCK == "D") and self.MOCK_PAGES[mode] and not songPage
+    -- Frame: the instrument's dark stage, sky and halo while playing; the
+    -- chamfered moonlit plate on settings pages
+    local mockD = self.MOCK_PAGES[mode] and not songPage
     local borderCol = (mode == "NORMAL") and Config.shade(instCol, 0.45) or (Config.MODE_COLORS[mode] or C.GRID)
     if Song.recording and playMode then borderCol = C.RED end
     if mockD then
@@ -202,7 +202,6 @@ function Chrome:drawCenterStage()
 
     -- Left: Star D-Pad & Right: Circle Face Buttons (drawn in the page accent)
     local dpadLabels, faceLabels, flashMap, activeMap = self:getControlLabels(def, state, mode)
-    if mockD and mode == "TRANSPORT" then self:mockClockFaceLabels(faceLabels, track) end
     local activeDir = Input:get8WayDirection()
     local guideDir = playMode and def.getGuideDir and def:getGuideDir(state) or nil
     if songPage then
@@ -289,24 +288,20 @@ function Chrome:drawCenterStage()
     end
 
     -- Center Column Visualizer (x: 204..436, y: 90..314)
-    if mode == "MIX" and mockD then
-        self:drawMixerViewD(t)
-    elseif mode == "FX" and mockD then
+    if mode == "MIX" then
+        self:drawMixerView()
+    elseif mode == "FX" then
         self:drawLiveFxViewD(def, state, track, instCol, t)
-    elseif mode == "MIX" then
-        self:drawMixerView(t)
     elseif songRows then
         self:drawSongRows(accent)
     elseif mode == "TRACK" then
         self:drawTrackPageView(def, state, track, accent)
     elseif mode == "TRANSPORT" then
-        self.mockNoChips = mockD
+        self.mockNoChips = true
         self:drawTransportView(track, instCol, accent)
         self.mockNoChips = false
-        if mockD then
-            self:mockClockFlash(track, accent)
-            self:mockClockReadout(track, accent)
-        end
+        self:mockClockFlash(track)
+        self:mockClockReadout(track)
     elseif mode == "ERASE" then
         self:drawEraseView(track, def)
     elseif mode == "NEW" then
@@ -320,7 +315,7 @@ function Chrome:drawCenterStage()
     end
 
     -- Bottom Integrated Footer Strip (y: 322..355)
-    self:drawFooterStrip(def, mode)
+    self:drawFooterStrip(def)
 end
 
 function Chrome:getControlLabels(def, state, mode)

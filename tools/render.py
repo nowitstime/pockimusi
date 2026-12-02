@@ -156,7 +156,7 @@ def find_native_lib():
         arch = mach
 
     if sys_name == "windows":
-        plat_dir, fname = f"windows-{arch}", "pockidsp.dll"
+        plat_dir, fname = "windows-x64", "pockidsp.dll"
     elif sys_name == "darwin":
         plat_dir, fname = f"macos-{arch}", "libpockidsp.dylib"
     else:
@@ -165,6 +165,7 @@ def find_native_lib():
     candidates = [
         os.path.join(ROOT, "pockimusi", "libs", plat_dir, fname),
         os.path.join(ROOT, "pockimusi", "libs", fname),
+        os.path.join(ROOT, "native", "zig-out", "libs", plat_dir, fname),
         os.path.join(ROOT, "native", "zig-out", "lib", fname),
     ]
     for p in candidates:
@@ -217,8 +218,11 @@ class PockiV2:
 
         self.lib = lib
         self.mem_size = lib.pocki_mem_size()
-        self.arena = (ctypes.c_uint8 * self.mem_size)()
-        self.eng = ctypes.cast(self.arena, ctypes.c_void_p)
+        # 16-byte aligned engine arena (matches pockidsp.h alignment invariant)
+        self.arena = (ctypes.c_uint8 * (self.mem_size + 16))()
+        base_addr = ctypes.addressof(self.arena)
+        aligned_addr = (base_addr + 15) & ~15
+        self.eng = ctypes.c_void_p(aligned_addr)
         lib.pocki_init(self.eng, float(SR), V2_SEED)
 
     def _reset(self, bpm=120.0):

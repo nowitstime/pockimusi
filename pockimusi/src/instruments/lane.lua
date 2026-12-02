@@ -690,10 +690,10 @@ local function indexOf(list, value)
     return 1
 end
 
-local function listRow(key, label, labels, index)
+local function listRow(key, label, labels, index, section)
     local items = {}
     for i, l in ipairs(labels) do items[i] = { label = l } end
-    return { key = key, label = label, kind = "setting", value = labels[index], items = items, index = index }
+    return { key = key, label = label, kind = "setting", section = section, value = labels[index], items = items, index = index }
 end
 
 Lane.SOUND_ROW = 4
@@ -703,13 +703,14 @@ function Lane:getSoundRows(state)
     for i, b in ipairs(self.BARS) do bars[i] = b .. " BARS" end
     local sound = Patches.row(self, state)
     sound.label = "SOUND"
+    sound.section = "PREVIEW"
     return {
-        listRow("BARS", "BARS", bars, indexOf(self.BARS, state.bars)),
-        listRow("GRID", "GRID", self.GRID_LABELS, indexOf(self.GRIDS, state.grid)),
-        listRow("PREVIEW", "PREVIEW", self.PREVIEWS, indexOf(self.PREVIEWS, state.previewStyle)),
+        listRow("BARS", "BARS", bars, indexOf(self.BARS, state.bars), "LANE"),
+        listRow("GRID", "GRID", self.GRID_LABELS, indexOf(self.GRIDS, state.grid), "LANE"),
+        listRow("PREVIEW", "STYLE", self.PREVIEWS, indexOf(self.PREVIEWS, state.previewStyle), "PREVIEW"),
         sound,
-        listRow("COLOUR", "COLOUR", Theory.COLOURS, indexOf(Theory.COLOURS, state.colour)),
-        listRow("SPICE", "SPICE", ChordKit.SPICES, indexOf(ChordKit.SPICES, state.spiceLevel)),
+        listRow("COLOUR", "COLOUR", Theory.COLOURS, indexOf(Theory.COLOURS, state.colour), "CHORDS"),
+        listRow("SPICE", "SPICE", ChordKit.SPICES, indexOf(ChordKit.SPICES, state.spiceLevel), "CHORDS"),
     }
 end
 

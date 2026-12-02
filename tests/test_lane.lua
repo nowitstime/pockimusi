@@ -390,4 +390,18 @@ return {
         H.truthy(L.tracks[2].muted, "A mutes track 2")
         H.release("R2"); H.play(0.1)
     end },
+
+    { "track C settings page: grouped sections and renders under PLATE and all looks", function()
+        local M, L, lane, def = boot()
+        local Chrome = require("src.ui.chrome")
+        local rows = M.Instruments:getSoundRows(def, lane.state, lane)
+        local secs = {}
+        for i, r in ipairs(rows) do secs[i] = r.section end
+        H.eq(table.concat(secs, " "), "LANE LANE PREVIEW PREVIEW CHORDS CHORDS", "grouped into LANE / PREVIEW / CHORDS")
+        L.activeTrack = L.LANE
+        H.hold("SELECT"); H.play(0.3)
+        H.eq(H.mode(), "TRACK", "on track C settings page")
+        love.draw()
+        H.release("SELECT"); H.play(0.1)
+    end },
 }

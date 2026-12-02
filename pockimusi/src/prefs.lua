@@ -1,0 +1,74 @@
+-- ============================================================================
+-- src/prefs.lua — App-Wide User Preferences Persistence (display.txt)
+--
+-- Pure persistence leaf for display, audio engine/shim, UI option toggles,
+-- and desktop 1/2/3 quick-cycle history. Keeps the legacy `display.txt`
+-- filename so existing saves and conf.lua's pre-boot ALSA check stay intact.
+-- ============================================================================
+
+local Prefs = {
+    FILE = "display.txt",
+}
+
+function Prefs.defaultAudioShim()
+    local osName = love and love.system and love.system.getOS and love.system.getOS()
+    if osName == "Android" or osName == "OS X" or osName == "OSX" then return "QUEUEABLE" end
+    return "MINIAUDIO"
+end
+
+function Prefs.read(validStyles)
+    local fs = love and love.filesystem
+    if not (fs and fs.getInfo and fs.getInfo(Prefs.FILE)) then return nil end
+    local ok, text = pcall(fs.read, Prefs.FILE)
+    if not ok or type(text) ~= "string" then return nil end
+
+    local out = { mockOpts = {} }
+    local style = text:match("style=(%u+)")
+    if style and validStyles then
+        for _, s in ipairs(validStyles) do
+            if s == style then out.style = s; break end
+        end
+    elseif style then
+        out.style = style
+    end
+    out.fullscreen = text:match("fullscreen=1") ~= nil
+    out.font = text:match("font=(%u+)")
+
+    local v2 = text:match("audio_v2=(%d)")
+    if v2 then out.audioEngine = (v2 == "0") and "LOVE" or "NATIVE" end
+
+    local shim = text:match("audio_shim=(%u+)")
+    if shim == "QUEUEABLE" or shim == "MINIAUDIO" then out.audioShim = shim end
+
+    for key, value in text:gmatch("(%l+)=([%u%-]+)\n") do
+        out.mockOpts[key:upper()] = value
+    end
+
+    local rec = text:match("recent=([%u,%-]+)\n")
+    if rec then
+        out.recent = {}
+        for k in rec:gmatch("[%u%-]+") do out.recent[#out.recent + 1] = k end
+    end
+    return out
+end
+
+function Prefs.write(state)
+    local fs = love and love.filesystem
+    if not (fs and fs.write) then return false end
+    local text = string.format("style=%s\nfullscreen=%d\nfont=%s\naudio_v2=%d\naudio_shim=%s\n",
+        state.style or "CRISP",
+        state.fullscreen and 1 or 0,
+        state.font or "NEON",
+        (state.audioEngine == "LOVE") and 0 or 1,
+        state.audioShim or "QUEUEABLE")
+    local opt = state.mockOpt or {}
+    for _, key in ipairs(state.mockOptOrder or {}) do
+        if opt[key] then text = text .. key:lower() .. "=" .. opt[key] .. "\n" end
+    end
+    if state.recent then
+        text = text .. "recent=" .. table.concat(state.recent, ",") .. "\n"
+    end
+    return pcall(fs.write, Prefs.FILE, text)
+end
+
+return Prefs

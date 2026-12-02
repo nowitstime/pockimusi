@@ -87,28 +87,25 @@ return {
         local Chrome = require("src.ui.chrome")
         H.play(0.1)
 
-        -- Open Menu directly and jump to AUDIO_BENCH
+        -- Open Menu -> TESTING submenu and jump to AUDIO_BENCH
         Menu:openMenu()
         Menu.waitRelease = false
+        Menu:openTesting()
         local benchIdx = nil
-        for i, item in ipairs(Menu.ITEMS) do
+        for i, item in ipairs(Menu.TEST_ITEMS) do
             if item.id == "AUDIO_BENCH" then benchIdx = i; break end
         end
-        H.truthy(benchIdx, "AUDIO_BENCH present in Menu.ITEMS")
-        Menu.row = benchIdx
+        H.truthy(benchIdx, "AUDIO_BENCH present in Menu.TEST_ITEMS")
+        Menu.testRow = benchIdx
 
         H.tap("B")
         H.eq(Menu.page, "BENCH", "B on AUDIO_BENCH opens BENCH page")
         H.truthy(Menu.benchDiag, "bench diagnostics populated")
         H.truthy(Menu.benchResult, "bench result populated")
 
-        -- Render both PLATE and CLASSIC looks without error
-        Chrome:setLook("PLATE")
-        Chrome:drawMenu()
-        Chrome:setLook("CLASSIC")
         Chrome:drawMenu()
 
-        -- Y runs HEAVY scene; L1 toggles 128/256 block; X fires tap test; A returns to ROOT
+        -- Y runs HEAVY scene; L1 toggles 128/256 block; X fires tap test; A returns to TESTING
         H.tap("Y")
         H.eq(Menu.benchScene, "heavy", "Y selects HEAVY scene benchmark")
         H.tap("L1")
@@ -116,7 +113,7 @@ return {
         H.tap("X")
         H.truthy(Menu.message and Menu.message:find("TAP TEST", 1, true), "X triggers tap test")
         H.tap("A")
-        H.eq(Menu.page, "ROOT", "A returns to menu root")
+        H.eq(Menu.page, "TESTING", "A returns to TESTING submenu")
     end },
 
     -- ------------------------------------------------------------------
@@ -247,14 +244,14 @@ return {
     end },
 
     { "NativeVoice implements every public Voice method and runs every instrument without error", function()
-        -- 1. Static parity check: every `function Voice:<name>` in voice.lua must exist on NativeVoice
+        -- 1. Static parity check: every `function Voice:<name>` in voice.lua must exist on V2Voice
         local vf = assert(io.open("pockimusi/src/synth/voice.lua", "r"))
         local vsrc = vf:read("*a"); vf:close()
-        local nf = assert(io.open("pockimusi/src/synth/backend_native.lua", "r"))
+        local nf = assert(io.open("pockimusi/src/synth/v2_voice.lua", "r"))
         local nsrc = nf:read("*a"); nf:close()
         for method in vsrc:gmatch("function%s+Voice:([%w_]+)") do
-            H.truthy(nsrc:find("function NativeVoice:" .. method .. "%(", 1),
-                "NativeVoice missing Voice:" .. method)
+            H.truthy(nsrc:find("function V2Voice:" .. method .. "%(", 1),
+                "V2Voice missing Voice:" .. method)
         end
 
         -- 2. End-to-end instrument smoke test on backend_native (headless)
@@ -269,14 +266,12 @@ return {
             local Instruments = M.Instruments
             local Looper = M.Looper
             for _, id in ipairs(Instruments.ORDER) do
-                if id ~= "fingers" then
-                    Looper:setTrackInstrument(1, id, Instruments)
-                    Looper.activeTrack = 1
-                    H.hold("B"); H.play(0.15)
-                    H.hold("RIGHT"); H.play(0.10)
-                    H.release("RIGHT", "B"); H.play(0.15)
-                    love.draw()
-                end
+                Looper:setTrackInstrument(1, id, Instruments)
+                Looper.activeTrack = 1
+                H.hold("B"); H.play(0.15)
+                H.hold("RIGHT"); H.play(0.10)
+                H.release("RIGHT", "B"); H.play(0.15)
+                love.draw()
             end
         end)
 

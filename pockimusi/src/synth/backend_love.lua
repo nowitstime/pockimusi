@@ -672,4 +672,19 @@ function BackendLove:install(Synth)
     Synth.updateMeters = updateMeters
 end
 
+local V1_FACADE_KEYS = {
+    "pools", "activeVoices", "loopPools", "sustainVoices", "VARIANTS", "variantTurn",
+    "lazyDrums", "lazyOrder", "sourceTone", "sourceFx", "fxSupported", "maxSends",
+    "duckEnvelope", "lpEnvelope", "kickAge", "lastKick",
+    "FILL_CHUNK", "PREGEN_BUDGET", "LP_DEPTH", "LP_CLOSE", "LP_OPEN", "METER_FALL", "METER_HOLD",
+    "fillSamples", "createBuffer", "createPool", "growPool", "pregenPause", "finishPregenOf",
+    "initTrackFx", "fxName", "applyFilter", "applyTrackFx", "updatePump", "triggerPool", "updateMeters",
+}
+
+function BackendLove:uninstall(Synth)
+    for _, k in ipairs(V1_FACADE_KEYS) do
+        Synth[k] = nil
+    end
+end
+
 return BackendLove

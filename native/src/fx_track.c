@@ -66,23 +66,27 @@ static const uint16_t GATE_MASKS[5] = {
     0xEEEBu  /* 4: STUT (tight rhythmic stutter) */
 };
 
+/* Shared audio-rate sidechain PUMP curves (match Catalog.PUMP_LEVELS) */
+static const float PUMP_DEPTHS[5] = { 0.0f, 0.0f, 0.35f, 0.60f, 0.85f };
+static const float PUMP_RECOVS[5] = { 1.0f, 1.0f, 0.16f, 0.24f, 0.32f };
+
 void pocki_fx_track_refresh(PockiEngine *eng, PockiTrackBus *b) {
-    b->tone_on    = 0u; b->tone_amt    = 0.0f; b->tone_p1    = 0.5f; b->tone_p2    = 0.0f;
-    b->hpf_on     = 0u; b->hpf_amt     = 0.0f; b->hpf_p1     = 0.5f; b->hpf_p2     = 0.0f;
-    b->radio_on   = 0u; b->radio_amt   = 0.0f; b->radio_p1   = 0.5f; b->radio_p2   = 0.5f;
-    b->drive_on   = 0u; b->drive_amt   = 0.0f; b->drive_p1   = 0.5f; b->drive_p2   = 1.0f;
-    b->punch_on   = 0u; b->punch_amt   = 0.0f; b->punch_p1   = 0.3f; b->punch_p2   = 0.5f;
-    b->chorus_on  = 0u; b->chorus_amt  = 0.0f; b->chorus_p1  = 0.4f; b->chorus_p2  = 0.6f;
-    b->flange_on  = 0u; b->flange_amt  = 0.0f; b->flange_p1  = 0.35f;b->flange_p2  = 0.55f;
-    b->ring_on    = 0u; b->ring_amt    = 0.0f; b->ring_p1    = 0.6f; b->ring_p2    = 0.7f;
-    b->echo_on    = 0u; b->echo_amt    = 0.0f; b->echo_p1    = 0.4f; b->echo_p2    = 0.5f;
-    b->space_on   = 0u; b->space_amt   = 0.0f; b->space_p1   = 0.4f; b->space_p2   = 0.55f;
-    b->crush_on   = 0u; b->crush_amt   = 0.0f; b->crush_p1   = 0.4f; b->crush_p2   = 0.8f;
-    b->tape_on    = 0u; b->tape_amt    = 0.0f; b->tape_p1    = 0.4f; b->tape_p2    = 0.45f;
-    b->phaser_on  = 0u; b->phaser_amt  = 0.0f; b->phaser_p1  = 0.65f;b->phaser_p2  = 0.5f;
-    b->trem_on    = 0u; b->trem_amt    = 0.0f; b->trem_p1    = 0.5f; b->trem_p2    = 0.5f;
-    b->gate_on    = 0u; b->gate_amt    = 0.0f; b->gate_p1    = 0.25f;b->gate_p2    = 0.35f;
-    b->shimmer_on = 0u; b->shimmer_amt = 0.0f; b->shimmer_p1 = 0.65f;b->shimmer_p2 = 0.65f;
+    b->tone_on    = 0u; b->tone_amt    = 0.0f; b->tone_p1    = 0.30f; b->tone_p2    = 0.12f;
+    b->hpf_on     = 0u; b->hpf_amt     = 0.0f; b->hpf_p1     = 0.25f; b->hpf_p2     = 0.10f;
+    b->radio_on   = 0u; b->radio_amt   = 0.0f; b->radio_p1   = 0.50f; b->radio_p2   = 0.45f;
+    b->drive_on   = 0u; b->drive_amt   = 0.0f; b->drive_p1   = 0.55f; b->drive_p2   = 1.00f;
+    b->punch_on   = 0u; b->punch_amt   = 0.0f; b->punch_p1   = 0.25f; b->punch_p2   = 0.45f;
+    b->chorus_on  = 0u; b->chorus_amt  = 0.0f; b->chorus_p1  = 0.40f; b->chorus_p2  = 0.65f;
+    b->flange_on  = 0u; b->flange_amt  = 0.0f; b->flange_p1  = 0.35f; b->flange_p2  = 0.58f;
+    b->ring_on    = 0u; b->ring_amt    = 0.0f; b->ring_p1    = 0.65f; b->ring_p2    = 0.70f;
+    b->echo_on    = 0u; b->echo_amt    = 0.0f; b->echo_p1    = 0.25f; b->echo_p2    = 0.532f;
+    b->space_on   = 0u; b->space_amt   = 0.0f; b->space_p1   = 0.40f; b->space_p2   = 0.55f;
+    b->crush_on   = 0u; b->crush_amt   = 0.0f; b->crush_p1   = 0.40f; b->crush_p2   = 0.85f;
+    b->tape_on    = 0u; b->tape_amt    = 0.0f; b->tape_p1    = 0.40f; b->tape_p2    = 0.45f;
+    b->phaser_on  = 0u; b->phaser_amt  = 0.0f; b->phaser_p1  = 0.65f; b->phaser_p2  = 0.50f;
+    b->trem_on    = 0u; b->trem_amt    = 0.0f; b->trem_p1    = 0.50f; b->trem_p2    = 0.50f;
+    b->gate_on    = 0u; b->gate_amt    = 0.0f; b->gate_p1    = 0.25f; b->gate_p2    = 0.35f;
+    b->shimmer_on = 0u; b->shimmer_amt = 0.0f; b->shimmer_p1 = 0.65f; b->shimmer_p2 = 0.65f;
 
     for (int s = 0; s < 4; s++) {
         if (!b->fx_on[s]) continue;
@@ -245,12 +249,10 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
         b->shimmer_wet = b->shimmer_on ? 1.0f : 0.0f;
         b->kick_age   += span_dt;
         if (b->pump_level >= 2u && b->pump_level <= 4u && (pump_fallback || b->kick_age < 0.5f || b->pump_cur < 0.999f)) {
-            static const float p_depths[5] = { 0.0f, 0.0f, 0.35f, 0.60f, 0.85f };
-            static const float p_recovs[5] = { 1.0f, 1.0f, 0.16f, 0.24f, 0.32f };
-            float rec = pump_fallback ? pocki_minf(p_recovs[b->pump_level], beat_sec * 0.9f) : p_recovs[b->pump_level];
+            float rec = pump_fallback ? pocki_minf(PUMP_RECOVS[b->pump_level], beat_sec * 0.9f) : PUMP_RECOVS[b->pump_level];
             float age = pump_fallback ? (eng->beat_phase * beat_sec) : b->kick_age;
             float x   = pocki_clampf(age / pocki_maxf(rec, 0.001f), 0.0f, 1.0f);
-            b->pump_cur = 1.0f - p_depths[b->pump_level] * (1.0f - x) * (1.0f - x);
+            b->pump_cur = 1.0f - PUMP_DEPTHS[b->pump_level] * (1.0f - x) * (1.0f - x);
         } else {
             b->pump_cur = 1.0f;
         }
@@ -398,13 +400,11 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
     const float shm_send = 0.18f + b->shimmer_amt * 0.68f;
 
     /* Audio-rate sidechain PUMP parameters */
-    static const float pump_depths[5] = { 0.0f, 0.0f, 0.35f, 0.60f, 0.85f };
-    static const float pump_recovs[5] = { 1.0f, 1.0f, 0.16f, 0.24f, 0.32f };
     const uint8_t p_lvl   = (b->pump_level >= 2u && b->pump_level <= 4u) ? b->pump_level : 0u;
-    const float   p_depth = pump_depths[p_lvl];
+    const float   p_depth = PUMP_DEPTHS[p_lvl];
     const float   p_rec   = (p_lvl && pump_fallback)
-        ? pocki_minf(pump_recovs[p_lvl], beat_sec * 0.9f)
-        : pump_recovs[p_lvl];
+        ? pocki_minf(PUMP_RECOVS[p_lvl], beat_sec * 0.9f)
+        : PUMP_RECOVS[p_lvl];
     const float   p_inv_rec = (p_rec > 0.001f) ? (1.0f / p_rec) : 1.0f;
     const float   p_atk_c   = 1.0f - pocki_expf(-dt / 0.0010f);
     const float   p_rel_c   = 1.0f - pocki_expf(-dt / 0.0060f);

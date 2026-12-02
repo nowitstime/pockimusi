@@ -43,38 +43,35 @@ local Menu = {
         { id = "CLEAR",      label = "CLEAR PATTERN",   hint = "EMPTY A SLOT" },
         { id = "EXPORT_WAV", label = "EXPORT LOOP WAV", hint = "RENDER THIS LOOP TO A 44.1 KHZ STEREO .WAV" },
         { id = "SONG",       label = "SONG MODE",       hint = "THE S PAGE: PERFORM A SONG FROM YOUR PATTERNS" },
-        { id = "FONTS", label = "FONTS",        hint = "LEFT / RIGHT TO CHANGE" },
-        { id = "LOOK",  label = "LOOK",         hint = "SETTINGS PAGES STYLE (TEST) - LEFT / RIGHT" },
-        { id = "QUIT",  label = "QUIT",         hint = "SAVE AND EXIT POCKIMUSI" },
-        { id = "OPT", key = "DPAD",   label = "PLATE: D-PAD",  hint = "DIAL OR STAR ON THE PLATE PAGES (TEST)" },
-        { id = "OPT", key = "LABELS", label = "PLATE: LABELS", hint = "HOW THE D-PAD DIRECTIONS ARE NAMED (TEST)" },
-        { id = "OPT", key = "EMBLEM", label = "PLATE: EMBLEM", hint = "A DECAL FOR EACH SETTINGS PAGE (TEST)" },
-        { id = "OPT", key = "ORNAMENT", label = "ORNAMENT", hint = "ENGRAVED CORNERS AND TITLE PLAQUE (TEST)" },
-        { id = "OPT", key = "TICKS",    label = "LOOP TICKS", hint = "A TOP EDGE THAT LIGHTS UP WITH THE LOOP (TEST)" },
-        { id = "OPT", key = "MOTION",   label = "MOTION", hint = "TRANSITIONS, RIPPLES, BEAT PULSE (TEST)" },
-        { id = "OPT", key = "BOOT",     label = "BOOT SCREEN", hint = "B TO PREVIEW, LEFT / RIGHT ON OR OFF (TEST)" },
-        { id = "OPT", key = "LANES",    label = "DECK: LANES",    hint = "EVEN LANES, OR THE SELECTED ONE OPENS UP A LITTLE OR A LOT (TEST)" },
-        { id = "OPT", key = "ROWS",     label = "DECK: ROWS",     hint = "HITS ON THE CENTRE LINE OR ON THEIR BUTTON'S ROW (TEST)" },
-        { id = "OPT", key = "INK",      label = "DECK: NOTES",    hint = "DOTS OR STARS; RIBBONS, COMETS OR THREADS (TEST)" },
-        { id = "OPT", key = "BEND",     label = "DECK: BENDS",    hint = "TICKS, CARETS OR DOTS THAT LIGHT AS THE BEND PLAYS, OR THE LINE MOVES (TEST)" },
-        { id = "OPT", key = "HEADER",   label = "DECK: HEADER",   hint = "FULL, TIDY, METER IN THE DIVIDER, OR SLIM (TEST)" },
-        { id = "OPT", key = "FRAME",    label = "DECK: FRAME",    hint = "CORNER GLINTS, BRACKETS, RULE, CUT CORNERS (TEST)" },
-        { id = "OPT", key = "RIM",      label = "DECK: SCALE",    hint = "ONE FRAME WITH THE CHORDS, A GRADUATED EDGE (TEST)" },
-        { id = "OPT", key = "PLAYHEAD", label = "DECK: PLAYHEAD", hint = "THE BRIGHT BAR OR A THIN MERIDIAN WITH A SUN (TEST)" },
-        { id = "OPT", key = "LIFE",     label = "DECK: LIFE",     hint = "NOTES FLARE, RING OR GLOW AS THEY PLAY (TEST)" },
-        { id = "OPT", key = "HINTS",    label = "FOOTER: HINTS",  hint = "TODAY'S ROW, JOINED CAPS, HOLD WORDS, OR TAP / HOLD ZONES (TEST)" },
-        { id = "AUDIO_BENCH",  label = "AUDIO BENCH",  hint = "V2 C99 DSP BENCHMARK & DIAGNOSTICS (TEST)" },
-        { id = "SOUND_CHECK",  label = "SOUND CHECK",  hint = "A/B EVERY SOUND, V1 VS V2 (TEST)" },
-        { id = "AUDIO_ENGINE", label = "AUDIO ENGINE", hint = "V2 (DEFAULT) OR V1 ON NEXT BOOT" },
-        { id = "AUDIO_SHIM",   label = "AUDIO SHIM",   hint = "V2 OUTPUT: QUEUEABLE (A) OR MINIAUDIO (B) (TEST)" },
-        { id = "OPT", key = "STATS",    label = "STATS",          hint = "FPS, CPU AND BATTERY IN THE CORNER (TEST)" },
+        { id = "FONTS",      label = "FONTS",           hint = "LEFT / RIGHT TO CHANGE" },
+        { id = "OPT", key = "MOTION", label = "MOTION",      hint = "PAGE TRANSITIONS, RIPPLES AND BEAT PULSE" },
+        { id = "OPT", key = "BOOT",   label = "BOOT SCREEN", hint = "SHOW CONSTELLATION INTRO ON LAUNCH" },
+        { id = "OPT", key = "STATS",  label = "STATS",       hint = "FPS, CPU AND BATTERY IN THE CORNER" },
+        { id = "TESTING",    label = "TESTING",         hint = "VISUAL & AUDIO TEST OPTIONS" },
+        { id = "QUIT",       label = "QUIT",            hint = "SAVE AND EXIT POCKIMUSI" },
+    },
+
+    TEST_ITEMS = {
+        { id = "OPT", key = "ORNAMENT", label = "ORNAMENT",       hint = "ENGRAVED CORNERS AND TITLE PLAQUE" },
+        { id = "BOOT_PREVIEW",          label = "BOOT PREVIEW",   hint = "PLAY THE BOOT SCREEN ANIMATION NOW" },
+        { id = "OPT", key = "LANES",    label = "DECK: LANES",    hint = "EVEN LANES, OR THE SELECTED ONE OPENS UP" },
+        { id = "OPT", key = "ROWS",     label = "DECK: ROWS",     hint = "HITS ON THE CENTRE LINE OR ON THEIR BUTTON'S ROW" },
+        { id = "OPT", key = "INK",      label = "DECK: NOTES",    hint = "STAR-RIBBON OR STAR-THREAD HELD NOTES" },
+        { id = "OPT", key = "BEND",     label = "DECK: BENDS",    hint = "HOW BENDS DRAW ON HELD NOTES" },
+        { id = "OPT", key = "LIFE",     label = "DECK: LIFE",     hint = "NOTES FLARE, RING OR GLOW AS THEY PLAY" },
+        { id = "OPT", key = "HINTS",    label = "FOOTER: HINTS",  hint = "FOOTER HINT STRIP STYLE" },
+        { id = "AUDIO_BENCH",           label = "AUDIO BENCH",    hint = "V2 C99 DSP BENCHMARK & DIAGNOSTICS" },
+        { id = "SOUND_CHECK",           label = "SOUND CHECK",    hint = "A/B EVERY SOUND, V1 VS V2" },
+        { id = "AUDIO_ENGINE",          label = "AUDIO ENGINE",   hint = "V2 (DEFAULT) OR V1 ON NEXT BOOT" },
+        { id = "AUDIO_SHIM",            label = "AUDIO SHIM",     hint = "V2 OUTPUT: QUEUEABLE (A) OR MINIAUDIO (B)" },
     },
 
     open = false,
     closing = false,         -- closed; waiting for every button to be let go
     waitRelease = false,     -- just opened; waiting for every button to be let go
-    page = "ROOT",           -- ROOT, GOTO, COPY, CLEAR, BENCH
+    page = "ROOT",           -- ROOT, TESTING, GOTO, COPY, CLEAR, BENCH, EXPORT, SOUND_CHECK
     row = 1,                 -- cursor on the top list
+    testRow = 1,             -- cursor on the Testing submenu
     slotRow = 1,             -- cursor on the slot list
     confirm = nil,           -- the slot waiting for a second B
     slots = {},              -- slot -> Patterns.summary, read when a slot list opens
@@ -163,8 +160,8 @@ function Menu:openSlots(page)
     self.slotRow = startRow(self, page)
 end
 
-function Menu:changeLook(dir)
-    self:say(require("src.ui.chrome"):cycleLook(dir))
+function Menu:openTesting()
+    self.page, self.confirm = "TESTING", nil
 end
 
 function Menu:changeFonts(dir)
@@ -198,7 +195,7 @@ function Menu:openSoundCheck()
 end
 
 function Menu:openExport()
-    local WavExport = require("src.synth.wav_export")
+    local WavExport = require("src.export.wav")
     self.page, self.confirm = "EXPORT", nil
     self.exportRow = 1
     self.exportJob = nil
@@ -207,7 +204,7 @@ function Menu:openExport()
 end
 
 function Menu:startExport()
-    local WavExport = require("src.synth.wav_export")
+    local WavExport = require("src.export.wav")
     self.exportInfo = WavExport.describeSnapshot()
     self.exportAvail, self.exportAvailErr = WavExport.isAvailable()
     if not self.exportAvail then
@@ -240,18 +237,9 @@ local function updateRoot(menu)
     if item.id == "OPT" and (Input.pressed.LEFT or Input.pressed.RIGHT) then
         menu:say(require("src.ui.chrome"):cycleMockOpt(item.key, Input.pressed.LEFT and -1 or 1))
     end
-    if item.id == "LOOK" and (Input.pressed.LEFT or Input.pressed.RIGHT) then
-        menu:changeLook(Input.pressed.LEFT and -1 or 1)
-    end
     if item.id == "SONG" and (Input.pressed.LEFT or Input.pressed.RIGHT) then
         Song:setOn(not Song:isOn())
         menu:say(Song:isOn() and "SONG MODE ON - SELECT TAPS REACH S" or "SONG MODE OFF")
-    end
-    if item.id == "AUDIO_ENGINE" and (Input.pressed.LEFT or Input.pressed.RIGHT) then
-        menu:say(require("src.ui.display"):cycleAudioEngine())
-    end
-    if item.id == "AUDIO_SHIM" and (Input.pressed.LEFT or Input.pressed.RIGHT) then
-        menu:say(require("src.ui.display"):cycleAudioShim())
     end
 
     if Input.pressed.A then return menu:close() end
@@ -260,23 +248,10 @@ local function updateRoot(menu)
         menu:openSlots(item.id)
     elseif item.id == "EXPORT_WAV" then
         menu:openExport()
-    elseif item.id == "AUDIO_BENCH" then
-        menu:openBench(256)
-    elseif item.id == "SOUND_CHECK" then
-        menu:openSoundCheck()
-    elseif item.id == "AUDIO_ENGINE" then
-        menu:say(require("src.ui.display"):cycleAudioEngine())
-    elseif item.id == "AUDIO_SHIM" then
-        menu:say(require("src.ui.display"):cycleAudioShim())
+    elseif item.id == "TESTING" then
+        menu:openTesting()
     elseif item.id == "FONTS" then
         menu:changeFonts(1)
-    elseif item.id == "LOOK" then
-        menu:changeLook(1)
-    elseif item.id == "OPT" and item.key == "BOOT" then
-        local Chrome = require("src.ui.chrome")
-        Chrome.bootPreview = true
-        Chrome:startBoot()
-        return menu:close()
     elseif item.id == "OPT" then
         menu:say(require("src.ui.chrome"):cycleMockOpt(item.key, 1))
     elseif item.id == "SONG" then
@@ -293,6 +268,45 @@ local function updateRoot(menu)
         end
         menu.confirm = nil
         if love and love.event and love.event.quit then love.event.quit() end
+    end
+end
+
+local function updateTesting(menu)
+    local n = #menu.TEST_ITEMS
+    if Input.repeated.UP then menu.testRow = wrap(menu.testRow - 1, n); menu.confirm = nil end
+    if Input.repeated.DOWN then menu.testRow = wrap(menu.testRow + 1, n); menu.confirm = nil end
+    local item = menu.TEST_ITEMS[menu.testRow]
+
+    if item.id == "OPT" and (Input.pressed.LEFT or Input.pressed.RIGHT) then
+        menu:say(require("src.ui.chrome"):cycleMockOpt(item.key, Input.pressed.LEFT and -1 or 1))
+    end
+    if item.id == "AUDIO_ENGINE" and (Input.pressed.LEFT or Input.pressed.RIGHT) then
+        menu:say(require("src.ui.display"):cycleAudioEngine())
+    end
+    if item.id == "AUDIO_SHIM" and (Input.pressed.LEFT or Input.pressed.RIGHT) then
+        menu:say(require("src.ui.display"):cycleAudioShim())
+    end
+
+    if Input.pressed.A then
+        menu.page, menu.confirm = "ROOT", nil
+        return
+    end
+    if not Input.pressed.B then return end
+    if item.id == "AUDIO_BENCH" then
+        menu:openBench(256)
+    elseif item.id == "SOUND_CHECK" then
+        menu:openSoundCheck()
+    elseif item.id == "AUDIO_ENGINE" then
+        menu:say(require("src.ui.display"):cycleAudioEngine())
+    elseif item.id == "AUDIO_SHIM" then
+        menu:say(require("src.ui.display"):cycleAudioShim())
+    elseif item.id == "BOOT_PREVIEW" then
+        local Chrome = require("src.ui.chrome")
+        Chrome.bootPreview = true
+        Chrome:startBoot()
+        return menu:close()
+    elseif item.id == "OPT" then
+        menu:say(require("src.ui.chrome"):cycleMockOpt(item.key, 1))
     end
 end
 
@@ -359,7 +373,7 @@ end
 
 local function updateBench(menu)
     if Input.pressed.A then
-        menu.page, menu.confirm = "ROOT", nil
+        menu.page, menu.confirm = "TESTING", nil
         return
     end
     if Input.pressed.B then
@@ -404,7 +418,7 @@ local function updateExport(menu)
         return
     end
 
-    local WavExport = require("src.synth.wav_export")
+    local WavExport = require("src.export.wav")
     if Input.repeated.UP or Input.repeated.DOWN then
         menu.exportRow = wrap(menu.exportRow + (Input.repeated.UP and -1 or 1), 2)
     end
@@ -442,13 +456,15 @@ function Menu:update(dt)
     if self.page ~= "SOUND_CHECK" and Input.pressed.START then return self:close() end
     if self.page == "ROOT" then
         updateRoot(self)
+    elseif self.page == "TESTING" then
+        updateTesting(self)
     elseif self.page == "BENCH" then
         updateBench(self)
     elseif self.page == "EXPORT" then
         updateExport(self)
     elseif self.page == "SOUND_CHECK" then
         if require("src.soundcheck"):update(dt) then
-            self.page, self.confirm = "ROOT", nil
+            self.page, self.confirm = "TESTING", nil
         end
     else
         updateSlots(self)

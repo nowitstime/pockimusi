@@ -46,12 +46,21 @@ local FILES = {
 }
 
 -- Every other instrument: test_<id>.lua runs when the file exists, so an
--- instrument adds its tests by adding the file. The ids are those in
--- Instruments.ORDER (src/instruments/init.lua) without a file listed above.
-local ORDER = {
-    "drums", "hands", "breaks", "bass", "roller", "wobble", "harp", "strum",
-    "pad", "lead", "dial", "slide", "valves", "fingers",
-}
+-- instrument adds its tests by adding the file. Read Instruments.ORDER directly
+-- from src/instruments/init.lua so this list can never drift.
+local ORDER = {}
+do
+    local f = io.open("pockimusi/src/instruments/init.lua", "r")
+    if f then
+        local src = f:read("*a"); f:close()
+        local block = src:match("ORDER%s*=%s*(%b{})")
+        if block then
+            for id in block:gmatch('"([%w_]+)"') do
+                ORDER[#ORDER + 1] = id
+            end
+        end
+    end
+end
 local listed = {}
 for _, f in ipairs(FILES) do listed[f] = true end
 for _, id in ipairs(ORDER) do

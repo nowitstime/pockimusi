@@ -27,83 +27,15 @@ return function(Chrome)
 -- ============================================================================
 -- TRACK PAGE: constellation of sound rows + moon-phase effect gauges
 -- ============================================================================
-function Chrome:drawMoonGauge(x, y, r, amount, on, col)
-    local C = Config.COLORS
-    if on and amount > 0 then
-        self:setColor(col)
-        love.graphics.circle("fill", x, y, r)
-        -- Shadow disc slides off as the amount rises (new moon -> full moon)
-        self:setColor(C.PANEL)
-        love.graphics.circle("fill", x + amount * (2 * r + 2), y, r + 0.5)
-    end
-    self:setColor(on and col or C.DIM)
-    love.graphics.setLineWidth(1.2)
-    love.graphics.circle("line", x, y, r)
-    love.graphics.setLineWidth(1)
-end
-
 Chrome.ROWS_SHOWN = 8
 
--- The instruments as a carousel across the top of the Track page. The
--- selected one (the instrument previewed with L1 / R1, else the track's own)
--- sits in the centre; the others run out to both sides as a ring and fade
--- towards the edges. A step slides the strip under the centre.
-Chrome.TAB_PITCH = 46          -- pixels from one tab's centre to the next
-Chrome.TAB_REACH = 2.5         -- tabs further than this from the centre aren't drawn
-Chrome.TAB_SLIDE = 0.1         -- seconds for the strip to reach its new place
-
--- Catalogue position of the tab that belongs in the centre
+-- Catalogue position of the selected/previewed instrument
 function Chrome:selectedTab(track)
     local id = Modes.trackPage.pending or track.instrumentId
     for i, inst in ipairs(Instruments.catalog) do
         if inst.id == id then return i end
     end
     return 1
-end
-
--- The tabs in view when the strip stands at catalogue position `pos` (a
--- fraction while it slides), left to right: { inst, d, x, alpha } with d =
--- tabs from the centre. No instrument appears twice, however few there are.
-function Chrome:tabLayout(pos)
-    local catalog = Instruments.catalog
-    local n = #catalog
-    local reach = math_min(self.TAB_REACH, n * 0.5)
-    local base = math_floor(pos + 0.5)
-    local out = {}
-    for k = -3, 3 do
-        local d = (base + k) - pos
-        if math_abs(d) < reach then
-            out[#out + 1] = {
-                inst = catalog[((base + k - 1) % n) + 1],
-                d = d,
-                x = 320 + d * self.TAB_PITCH,
-                alpha = clamp((reach - math_abs(d)) / 1.2, 0.0, 1.0),
-            }
-        end
-    end
-    return out
-end
-
--- Where the strip stands this frame: it slides the short way round the ring
--- to the selected tab, and starts in place when the page opens
-function Chrome:tabPosition(track)
-    local n = #Instruments.catalog
-    local target = self:selectedTab(track)
-    local now = love.timer.getTime()
-    local anim = self.tabAnim
-    if not anim or anim.slot ~= track.slot or anim.n ~= n or now - anim.time > 0.2 then
-        anim = { pos = target, slot = track.slot, n = n }
-        self.tabAnim = anim
-    else
-        local diff = ((target - anim.pos + n * 0.5) % n) - n * 0.5
-        local dt = math_max(0.0, now - anim.time)
-        -- most of the way in TAB_SLIDE seconds
-        anim.pos = anim.pos + diff * (1.0 - math.exp(-dt * 3.0 / self.TAB_SLIDE))
-        if math_abs(diff) < 0.02 then anim.pos = target end
-        anim.pos = ((anim.pos - 1) % n) + 1
-    end
-    anim.time = now
-    return anim.pos
 end
 
 function Chrome:drawInstrumentTabs(track, col)
@@ -117,7 +49,6 @@ function Chrome:drawInstrumentTabs(track, col)
     end
     local pending = Modes.trackPage.pending
     local selectedId = pending or track.instrumentId
-    self:tabPosition(track)
     local inst = Instruments:getDefinition(selectedId)
     local group = Instruments:groupOf(inst)
     local idx = self:selectedTab(track)

@@ -352,15 +352,15 @@ int pocki_cmd_track_mix(PockiEngine *eng, uint8_t track, float vol, float pan,
 
 static void fx_default_p12(uint8_t fx_id, float *p1, float *p2) {
     switch (fx_id) {
-    case POCKI_FX_TONE:    *p1 = 0.30f; *p2 = 0.00f; break;
-    case POCKI_FX_HPF:     *p1 = 0.25f; *p2 = 0.00f; break;
-    case POCKI_FX_RADIO:   *p1 = 0.50f; *p2 = 0.50f; break;
+    case POCKI_FX_TONE:    *p1 = 0.30f; *p2 = 0.12f; break;
+    case POCKI_FX_HPF:     *p1 = 0.25f; *p2 = 0.10f; break;
+    case POCKI_FX_RADIO:   *p1 = 0.50f; *p2 = 0.45f; break;
     case POCKI_FX_DRIVE:   *p1 = 0.55f; *p2 = 1.00f; break;
     case POCKI_FX_PUNCH:   *p1 = 0.25f; *p2 = 0.45f; break;
     case POCKI_FX_CHORUS:  *p1 = 0.40f; *p2 = 0.65f; break;
-    case POCKI_FX_FLANGE:  *p1 = 0.35f; *p2 = 0.55f; break;
-    case POCKI_FX_RING:    *p1 = 0.60f; *p2 = 0.70f; break;
-    case POCKI_FX_ECHO:    *p1 = 0.30f; *p2 = 0.50f; break;
+    case POCKI_FX_FLANGE:  *p1 = 0.35f; *p2 = 0.58f; break;
+    case POCKI_FX_RING:    *p1 = 0.65f; *p2 = 0.70f; break;
+    case POCKI_FX_ECHO:    *p1 = 0.25f; *p2 = 0.532f; break;
     case POCKI_FX_SPACE:   *p1 = 0.40f; *p2 = 0.55f; break;
     case POCKI_FX_CRUSH:   *p1 = 0.40f; *p2 = 0.85f; break;
     case POCKI_FX_TAPE:    *p1 = 0.40f; *p2 = 0.45f; break;
@@ -825,9 +825,7 @@ static void exec_due_pending(PockiEngine *eng) {
 /* --------------------------------------------------------------------------
  * Public Audio Render Entry Point (Sample-Accurate FIFO Dispatcher)
  * -------------------------------------------------------------------------- */
-void pocki_render(PockiEngine *eng, float *interleaved_lr, uint32_t frames) {
-    if (!eng || !interleaved_lr || frames == 0u) return;
-
+static void pocki_drain_commands(PockiEngine *eng) {
     /* 1. Execute already-due pending commands BEFORE newly drained immediate
      *    ones so an earlier-scheduled note_on always precedes a later note_off. */
     exec_due_pending(eng);
@@ -850,8 +848,9 @@ void pocki_render(PockiEngine *eng, float *interleaved_lr, uint32_t frames) {
         }
     }
     atomic_store_explicit(&eng->cmd_tail, tail, memory_order_release);
+}
 
-    /* 3. Render block, slicing at exact timestamps of sorted pending[] */
+static void pocki_render_slices(PockiEngine *eng, float *interleaved_lr, uint32_t frames) {
     uint64_t block_end = eng->sample_pos + frames;
     uint32_t rendered = 0u;
     while (rendered < frames) {
@@ -869,19 +868,24 @@ void pocki_render(PockiEngine *eng, float *interleaved_lr, uint32_t frames) {
         render_span(eng, interleaved_lr + rendered * 2u, span);
         rendered += span;
     }
+}
 
-    /* 4. Publish seqlock telemetry snapshot */
+void pocki_render(PockiEngine *eng, float *interleaved_lr, uint32_t frames) {
+    if (!eng || !interleaved_lr || frames == 0u) return;
+    pocki_drain_commands(eng);
+    pocki_render_slices(eng, interleaved_lr, frames);
     pocki_publish_telemetry(eng);
 }
 
 void pocki_render_i16(PockiEngine *eng, int16_t *interleaved_lr, uint32_t frames) {
     if (!eng || !interleaved_lr || frames == 0u) return;
+    pocki_drain_commands(eng);
     float tmp[64 * 2];
     uint32_t done = 0u;
     while (done < frames) {
         uint32_t n = frames - done;
         if (n > 64u) n = 64u;
-        pocki_render(eng, tmp, n);
+        pocki_render_slices(eng, tmp, n);
         int16_t *dst = interleaved_lr + done * 2u;
         for (uint32_t i = 0u; i < n * 2u; i++) {
             float s = pocki_clampf(tmp[i], -1.0f, 1.0f);
@@ -889,10 +893,11 @@ void pocki_render_i16(PockiEngine *eng, int16_t *interleaved_lr, uint32_t frames
         }
         done += n;
     }
+    pocki_publish_telemetry(eng);
 }
 
 /* --------------------------------------------------------------------------
- * Worst-Case Benchmark Setup (24 stereo voices + all 10 N4 FX + Reverb + Limiter)
+ * Worst-Case Benchmark Setup (24 stereo voices + all 16 FX + Reverb + Limiter)
  * -------------------------------------------------------------------------- */
 void pocki_bench_setup(PockiEngine *eng) {
     if (!eng) return;

@@ -22,7 +22,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCALE = 2
-FONT_FILE = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+_BUNDLED_FONT = os.path.join(ROOT, "pockimusi", "assets", "fonts", "AtkinsonHyperlegible-Bold.ttf")
+FONT_FILE = _BUNDLED_FONT if os.path.isfile(_BUNDLED_FONT) else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 
 # Each scene is Lua run after boot, using the tests/helpers.lua input helpers
 SCENES = {
@@ -126,9 +127,6 @@ SCENES = {
     "drums-variation": 'local st = require("src.looper").tracks[1].state; st.variation = "WILD"; st.padTune.Y = 3; st.padLevel.A = 0.6;'
                        ' H.tap("L2"); H.tap("B"); H.play(0.25); H.hold("DOWN"); H.tap("A"); H.play(0.1); H.tap("A"); H.release("DOWN");'
                        ' H.play(0.2); H.tap("Y"); H.play(0.2); H.hold("DOWN"); H.tap("Y"); H.release("DOWN"); H.tap("L2"); H.play(0.4)',
-    "lab-fingers": 'require("src.instruments"):swapTrackInstrument(2, "fingers"); H.tap("SELECT"); H.tap("B"); H.play(0.1);'
-                   ' H.hold("B"); H.play(0.02); H.hold("A"); H.play(0.2); H.release("B", "A"); H.play(0.1);'
-                   ' H.hold("X", "Y"); H.play(0.3)',
     "harp-follow": 'local I = require("src.instruments"); local L = require("src.looper"); local lane = L:getLane();'
                    ' I:getDefinition("lane"):stamp(lane.state, lane); I.byId.harp:cycleSetting(L.tracks[2].state, "FOLLOW", 1);'
                    ' L:resetPlayhead(); L.playing = true; H.tap("SELECT"); H.play(1.3); H.tap("B")',

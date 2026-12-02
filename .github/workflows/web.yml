@@ -36,6 +36,9 @@ jobs:
         working-directory: native
         run: zig build wasm
 
+      - name: Verify WASM AudioWorklet & Bridge
+        run: node tests/test_wasm_bridge.js native/zig-out/libs/wasm/pockidsp.wasm
+
       - name: Build Pockimusi.love
         run: python3 build.py
 

@@ -3,8 +3,8 @@
 -- (part of src/ui/chrome.lua: adds Chrome:drawSoundCheck() in the PLATE look)
 -- ============================================================================
 
-local Config     = require("src.config")
-local SoundCheck = require("src.soundcheck")
+local Config = require("src.config")
+local SoundCheck -- lazy-loaded when the Sound Check page is actually opened
 
 local clamp      = Config.clamp
 local math_floor = math.floor
@@ -26,6 +26,7 @@ local VERDICT_COLORS = {
 }
 
 function Chrome:drawSoundCheck()
+    SoundCheck = SoundCheck or require("src.soundcheck")
     local C = Config.COLORS
     local g = SoundCheck:currentGroup()
     local item, idx, count = SoundCheck:currentItem()

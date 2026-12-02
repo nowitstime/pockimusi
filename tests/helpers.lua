@@ -282,4 +282,15 @@ function H.play(seconds, buttons)
     for _, b in ipairs(buttons or {}) do H.keys[H.KEY[b]] = false end
 end
 
+-- Guard for LuaJIT FFI native DSP tests (hard-fails when POCKIDSP_REQUIRED=1)
+function H.requireNativeOrSkip(BN, label)
+    if BN.isAvailable() then return true end
+    local req = os and os.getenv and os.getenv("POCKIDSP_REQUIRED")
+    if req == "1" or req == "true" then
+        error("POCKIDSP_REQUIRED=1 but libpockidsp unavailable for " .. (label or "native test")
+            .. ": " .. tostring(BN.getLastError()), 2)
+    end
+    return false
+end
+
 return H

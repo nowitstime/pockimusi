@@ -38,12 +38,13 @@ return {
 
         Menu:openMenu()
         Menu.waitRelease = false
+        Menu:openTesting()
         local scIdx = nil
-        for i, item in ipairs(Menu.ITEMS) do
+        for i, item in ipairs(Menu.TEST_ITEMS) do
             if item.id == "SOUND_CHECK" then scIdx = i; break end
         end
-        H.truthy(scIdx, "SOUND_CHECK present in Menu.ITEMS")
-        Menu.row = scIdx
+        H.truthy(scIdx, "SOUND_CHECK present in Menu.TEST_ITEMS")
+        Menu.testRow = scIdx
 
         H.tap("B")
         H.eq(Menu.page, "SOUND_CHECK", "B on SOUND_CHECK opens SOUND_CHECK page")
@@ -70,10 +71,7 @@ return {
         H.truthy(type(copiedText) == "string" and copiedText:find("# summary", 1, true),
             "SELECT copied report with group summary to clipboard")
 
-        -- Draw cleanly in both PLATE and CLASSIC looks
-        Chrome:setLook("PLATE")
-        Chrome:drawMenu()
-        Chrome:setLook("CLASSIC")
+        -- Draw cleanly
         Chrome:drawMenu()
 
         -- Switch groups and sounds
@@ -82,9 +80,9 @@ return {
         H.tap("DOWN")
         Chrome:drawMenu()
 
-        -- A returns to Menu root and restores Looper playback state
+        -- A returns to Testing submenu and restores Looper playback state
         H.tap("A")
-        H.eq(Menu.page, "ROOT", "A returns to Menu ROOT")
+        H.eq(Menu.page, "TESTING", "A returns to TESTING submenu")
         H.eq(SoundCheck.active, false, "SoundCheck closed on A")
         H.eq(Looper.playing, beforePlaying, "Looper playing state restored on exit")
 

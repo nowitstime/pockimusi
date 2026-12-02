@@ -163,7 +163,7 @@ end
 return {
     { "2-bar loop export (drums + bass + pad + echo/reverb + pump): valid WAV, exact frames, stereo, <= -0.3 dBFS, deterministic", function()
         local M = H.fresh({ realSynth = true })
-        local WavExport = require("src.synth.wav_export")
+        local WavExport = require("src.export.wav")
         if not requireNativeOrSkip(WavExport, "wav export 16-bit full groove") then return end
 
         populateFullGroove(M)
@@ -211,7 +211,7 @@ return {
 
     { "24-bit PCM stereo loop export produces valid 24-bit RIFF/WAVE within limiter ceiling", function()
         local M = H.fresh({ realSynth = true })
-        local WavExport = require("src.synth.wav_export")
+        local WavExport = require("src.export.wav")
         if not requireNativeOrSkip(WavExport, "wav export 24-bit") then return end
 
         populateFullGroove(M)
@@ -234,7 +234,7 @@ return {
 
     { "tail mode captures reverb/echo ring-out and auto-trims dry loops cleanly", function()
         local M = H.fresh({ realSynth = true })
-        local WavExport = require("src.synth.wav_export")
+        local WavExport = require("src.export.wav")
         if not requireNativeOrSkip(WavExport, "wav export tail mode") then return end
 
         -- 1. Wet loop: heavy reverb + echo rings out past the 2-bar loop end
@@ -254,7 +254,7 @@ return {
 
         -- 2. Dry loop: single early kick decays long before tailMaxSec, so auto-trim cuts short
         local M2 = H.fresh({ realSynth = true })
-        local WavExport2 = require("src.synth.wav_export")
+        local WavExport2 = require("src.export.wav")
         M2.Synth:init()
         M2.Looper.bpm = 120
         M2.Looper.bars = 2
@@ -276,7 +276,7 @@ return {
 
     { "chunked export uses an isolated PockiEngine and never disturbs live Looper/Synth/Theory state", function()
         local M = H.fresh({ realSynth = true })
-        local WavExport = require("src.synth.wav_export")
+        local WavExport = require("src.export.wav")
         if not requireNativeOrSkip(WavExport, "wav export live isolation") then return end
 
         local S = M.Synth
@@ -355,7 +355,7 @@ return {
 
     { "Menu EXPORT LOOP WAV page toggles options, renders chunked progress, draws in PLATE & CLASSIC, handles errors, and supports cancel", function()
         local M = H.loadMain()
-        local WavExport = require("src.synth.wav_export")
+        local WavExport = require("src.export.wav")
         if not requireNativeOrSkip(WavExport, "menu export wav ui") then return end
 
         local Menu   = require("src.menu")
@@ -380,10 +380,8 @@ return {
         H.tap("B")
         H.eq(Menu.page, "EXPORT", "entered EXPORT page")
 
-        -- Draw ready state in both PLATE and CLASSIC looks
-        Chrome:setLook("PLATE");   Chrome:draw()
-        Chrome:setLook("CLASSIC"); Chrome:draw()
-        Chrome:setLook("PLATE")
+        -- Draw ready state
+        Chrome:draw()
 
         -- Toggle MODE & BIT DEPTH options
         H.eq(Menu.exportModeIdx, 1, "starts on SEAMLESS LOOP")
@@ -412,9 +410,7 @@ return {
         local okUi, uiErr = pcall(function()
             H.tap("B")
             H.truthy(Menu.exportJob ~= nil and Menu.exportJob:isRunning(), "export job running across frames")
-            Chrome:setLook("PLATE");   Chrome:draw()
-            Chrome:setLook("CLASSIC"); Chrome:draw()
-            Chrome:setLook("PLATE")
+            Chrome:draw()
 
             local frames = 0
             while Menu.exportJob and Menu.exportJob:isRunning() and frames < 600 do
@@ -428,8 +424,6 @@ return {
         love.timer.getTime = origGetTime
         if not okUi then error(uiErr, 0) end
         Chrome:draw()
-        Chrome:setLook("CLASSIC"); Chrome:draw()
-        Chrome:setLook("PLATE")
 
         local rel = Menu.exportJob.relPath
         H.truthy(rel and rel:match("^exports/pockimusi_.*%.wav$") ~= nil, "expected exports filename: " .. tostring(rel))

@@ -219,7 +219,7 @@ SHELL_BOTTOM = r"""
 
   <div class="pm-notice" id="pmAudioBanner" data-state="waiting">
     <strong>Audio Engine v2 (WASM AudioWorklet):</strong>
-    Click the screen or press any key / gamepad button to wake the full stereo synth, 10-FX rack, hall reverb &amp; limiter.
+    Click the screen or press any key / gamepad button to wake the full stereo synth, 16-FX rack, hall reverb &amp; limiter.
     Also available as a
     <a href="https://github.com/nowitstime/pockimusi/releases" target="_blank" rel="noopener">native release</a>
     for Windows, Linux / Steam Deck, macOS, Android &amp; PortMaster.
@@ -363,18 +363,19 @@ def main():
         if m_head_end:
             html = html[:m_head_end.start()] + bridge_tag + html[m_head_end.start():]
 
-    # Wrap the canvases inside our bezel shell
-    m_open = re.search(r"<body[^>]*>", html, flags=re.IGNORECASE)
-    m_script = re.search(r"<script\b", html[m_open.end():] if m_open else html, flags=re.IGNORECASE)
-    if m_open and m_script:
-        body_start = m_open.end()
-        script_pos = body_start + m_script.start()
-        canvas_chunk = html[body_start:script_pos]
-        # Strip <center> wrappers around the canvases
-        canvas_chunk = re.sub(r"</?center[^>]*>", "", canvas_chunk, flags=re.IGNORECASE)
-        canvas_chunk = re.sub(r"<div[^>]*>", "", canvas_chunk, flags=re.IGNORECASE)
-        canvas_chunk = re.sub(r"</div>", "", canvas_chunk, flags=re.IGNORECASE)
-        html = html[:body_start] + SHELL_TOP + canvas_chunk + SHELL_BOTTOM + html[script_pos:]
+    # Wrap the canvases inside our bezel shell (idempotent)
+    if 'class="pm-shell"' not in html:
+        m_open = re.search(r"<body[^>]*>", html, flags=re.IGNORECASE)
+        m_script = re.search(r"<script\b", html[m_open.end():] if m_open else html, flags=re.IGNORECASE)
+        if m_open and m_script:
+            body_start = m_open.end()
+            script_pos = body_start + m_script.start()
+            canvas_chunk = html[body_start:script_pos]
+            # Strip <center> wrappers around the canvases
+            canvas_chunk = re.sub(r"</?center[^>]*>", "", canvas_chunk, flags=re.IGNORECASE)
+            canvas_chunk = re.sub(r"<div[^>]*>", "", canvas_chunk, flags=re.IGNORECASE)
+            canvas_chunk = re.sub(r"</div>", "", canvas_chunk, flags=re.IGNORECASE)
+            html = html[:body_start] + SHELL_TOP + canvas_chunk + SHELL_BOTTOM + html[script_pos:]
 
     # Hook Module.print right before love.js script loads so @@PDSP: frames are intercepted
     if "PockiDspBridge.attachModule" not in html:

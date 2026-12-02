@@ -17,6 +17,7 @@
 
 local Config  = require("src.config")
 local Catalog = require("src.synth.catalog")
+local V2Voice = require("src.synth.v2_voice")
 
 local clamp      = Config.clamp
 local math_floor = math.floor
@@ -25,20 +26,12 @@ local math_min   = math.min
 local string_fmt = string.format
 local tbl_concat = table.concat
 
-local WOBBLE_SHAPES = {
-    sine = 0, tri = 0, triangle = 0,
-    saw = 1, ramp = 1,
-    square = 2, sq = 2,
-    stepped = 3, step = 3,
-}
-
-local LIVE_STUTTER = 1
-local LIVE_HALF    = 2
-local LIVE_LP      = 4
-local LIVE_CRUSH   = 8
-
-local FX_SLOT_BUTTONS  = { "X", "Y", "A", "B" }
-local DEFAULT_FX_SLOTS = { X = "tone", Y = "drive", A = "echo", B = "space" }
+local LIVE_STUTTER     = V2Voice.LIVE_STUTTER
+local LIVE_HALF        = V2Voice.LIVE_HALF
+local LIVE_LP          = V2Voice.LIVE_LP
+local LIVE_CRUSH       = V2Voice.LIVE_CRUSH
+local FX_SLOT_BUTTONS  = V2Voice.FX_SLOT_BUTTONS
+local DEFAULT_FX_SLOTS = V2Voice.DEFAULT_FX_SLOTS
 
 local function fmtNum(v)
     if v == nil or v ~= v then return "_" end
@@ -48,12 +41,6 @@ local function fmtNum(v)
     return string_fmt("%.5g", v)
 end
 
--- ----------------------------------------------------------------------------
--- WebVoice Proxy (implements full Phase N0 Voice facade contract)
--- ----------------------------------------------------------------------------
-local WebVoice = {}
-WebVoice.__index = WebVoice
-
 local function eventSampleOf(backend, facade, explicit)
     local s = (explicit and explicit > 0) and explicit
         or (facade and facade._eventSample and facade._eventSample > 0 and facade._eventSample)
@@ -62,140 +49,6 @@ local function eventSampleOf(backend, facade, explicit)
     return backend:_toWorkletSample(s)
 end
 
-function WebVoice:noteOff(dampTime)
-    if self.released or self.dead then return end
-    local b = self._backend
-    local at = eventSampleOf(b, self._facade)
-    local d = dampTime or 0.0
-    b:_push(string_fmt("F,%.0f,%d,%s", at, self.id, fmtNum(d)))
-
-    local curSample = b:_toWorkletSample(b._lastSamplePos or 0)
-    if at > 0 and at > curSample then
-        local delay = (at - curSample) / (b._workletSr or Config.SAMPLE_RATE)
-        if not self._schedRelDelay or delay < self._schedRelDelay then
-            self._schedRelDelay = delay
-            self._schedDamp = d
-        end
-        return
-    end
-    self.released = true
-    self.releasedAt = self.age
-    if d > 0 and d < self.releaseTime then self.releaseTime = d end
-    self.releaseFrom = self.env
-end
-
-function WebVoice:damp(t)
-    self:noteOff(t or 0.04)
-end
-
-function WebVoice:resume()
-    if self.dead then return end
-    self._schedRelDelay = nil
-    if not self.released then return end
-    self.released = false
-    self.releasedAt = nil
-    local b = self._backend
-    b:_push(string_fmt("U,%.0f,%d", eventSampleOf(b, self._facade), self.id))
-end
-
-function WebVoice:releasedFor()
-    return self.releasedAt and (self.age - self.releasedAt) or nil
-end
-
-function WebVoice:setPitch(semis, instant)
-    if not semis then return end
-    self.targetSemis = semis
-    if instant then self.semis = semis end
-    local b = self._backend
-    b:_push(string_fmt("P,%.0f,%d,%s,0,%d",
-        eventSampleOf(b, self._facade), self.id, fmtNum(semis), instant and 1 or 0))
-end
-
-function WebVoice:setGlideRate(rate)
-    if not rate or rate <= 0 then return end
-    self.glideRate = rate
-    local b = self._backend
-    b:_push(string_fmt("P,%.0f,%d,_,%s,0",
-        eventSampleOf(b, self._facade), self.id, fmtNum(rate)))
-end
-
-function WebVoice:setTone(bright, move)
-    if bright ~= nil then self.bright = clamp(bright, 0.0, 1.0) end
-    if move ~= nil then self.move = clamp(move, 0.0, 1.0) end
-    local b = self._backend
-    b:_push(string_fmt("T,%.0f,%d,%s,%s",
-        eventSampleOf(b, self._facade), self.id,
-        bright ~= nil and fmtNum(self.bright) or "_",
-        move ~= nil and fmtNum(self.move) or "_"))
-end
-
-function WebVoice:setFilterTone(t)
-    self:setTone(t, nil)
-end
-
-function WebVoice:setWobble(rateHz, shape, depth, open)
-    local b = self._backend
-    local sh = type(shape) == "number" and shape or (WOBBLE_SHAPES[shape] or 0)
-    b:_push(string_fmt("W,%.0f,%d,%s,%s,%d,%d",
-        eventSampleOf(b, self._facade), self.id,
-        fmtNum(rateHz or 0.0), fmtNum(clamp(depth or 0.0, 0.0, 1.0)),
-        sh, open and 1 or 0))
-end
-
-function WebVoice:update(dt)
-    if self.dead then return end
-    dt = dt or 0
-    self.age = self.age + dt
-    if self._schedRelDelay and not self.released then
-        self._schedRelDelay = self._schedRelDelay - dt
-        if self._schedRelDelay <= 0 then
-            self._schedRelDelay = nil
-            self.released = true
-            self.releasedAt = self.age
-            local d = self._schedDamp or 0.0
-            if d > 0 and d < self.releaseTime then self.releaseTime = d end
-            self.releaseFrom = self.env
-        end
-    end
-    self.semis = self.semis + (self.targetSemis - self.semis) * math_min(1.0, self.glideRate * dt)
-    if not self.released then
-        if self.env < self.sustainLvl then
-            self.env = math_min(self.sustainLvl, self.env + (self.sustainLvl / math_max(0.002, self.attackSec)) * dt)
-        end
-    else
-        self.env = self.env - (math_max(0.05, self.releaseFrom) / math_max(0.005, self.releaseTime)) * dt
-        if self.env <= 0.001 then
-            self.env = 0
-            self.dead = true
-        end
-    end
-end
-
-function WebVoice:isDead()         return self.dead end
-function WebVoice:isSounding()     return not self.dead end
-function WebVoice:isReleased()     return self.released end
-function WebVoice:isSustaining()   return (not self.dead) and (self.patch and self.patch.hasLoop == true or false) end
-function WebVoice:getPitch()       return self.semis end
-function WebVoice:getTargetPitch() return self.targetSemis end
-function WebVoice:getReleaseTime() return self.releaseTime end
-function WebVoice:envelope()       return self.env end
-function WebVoice:getLevel()       return self.env * self.vel end
-function WebVoice:getBright()      return self.bright end
-function WebVoice:getMove()        return self.move end
-
-function WebVoice:kill()
-    if self.dead then return end
-    self.dead = true
-    self.released = true
-    self.env = 0
-    if self._backend then
-        self._backend:_push(string_fmt("F,0,%d,0.005", self.id))
-    end
-end
-
--- ----------------------------------------------------------------------------
--- BackendWeb
--- ----------------------------------------------------------------------------
 local BackendWeb = {
     name = "web",
     PREFIX = "@@PDSP:",
@@ -247,6 +100,25 @@ function BackendWeb:_flush()
         emit(self.PREFIX .. tbl_concat(self._queue, ";"))
     end
     self._queue = {}
+end
+
+function BackendWeb:_eventSample(facade, explicit)
+    return eventSampleOf(self, facade, explicit)
+end
+function BackendWeb:_sendNoteOff(at, vid, dt)
+    self:_push(string_fmt("F,%s,%d,%s", fmtNum(at), vid, fmtNum(dt)))
+end
+function BackendWeb:_sendVoiceResume(at, vid)
+    self:_push(string_fmt("U,%s,%d", fmtNum(at), vid))
+end
+function BackendWeb:_sendVoicePitch(at, vid, semis, rate, instant)
+    self:_push(string_fmt("P,%s,%d,%s,%s,%d", fmtNum(at), vid, fmtNum(semis), fmtNum(rate), instant))
+end
+function BackendWeb:_sendVoiceTone(at, vid, bright, move)
+    self:_push(string_fmt("T,%s,%d,%s,%s", fmtNum(at), vid, fmtNum(bright), fmtNum(move)))
+end
+function BackendWeb:_sendVoiceWobble(at, vid, rateHz, sh, depth, open)
+    self:_push(string_fmt("W,%s,%d,%s,%s,%d,%d", fmtNum(at), vid, fmtNum(rateHz), fmtNum(depth), sh, open))
 end
 
 function BackendWeb:install(facade)
@@ -353,7 +225,7 @@ function BackendWeb:noteOn(facade, patchId, semis, vel, opts)
         dead        = false,
         _facade     = facade,
         _backend    = self,
-    }, WebVoice)
+    }, V2Voice)
 
     self._voices[#self._voices + 1] = v
     return v
@@ -410,7 +282,7 @@ function BackendWeb:chokeTrack(facade, track, fadeSec)
         for _, v in ipairs(self._voices) do
             if v.trackSlot == slot and not v.released then
                 v.released = true
-                v.releaseTime = math_min(v.releaseTime, fadeSec or 0.02)
+                v.releaseTime = math_min(v.releaseTime or 0.14, fadeSec or 0.02)
             end
         end
     end

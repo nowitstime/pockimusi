@@ -77,6 +77,7 @@ return {
 
         -- Before update(dt), nothing flushed yet (single batched line per frame!)
         H.eq(#emitted, beforeCount, "commands buffered until update(dt)")
+        S:syncCustomPatch(1, M.Looper:ensureTrackCustom(1))
         S:update(1 / 60)
         H.eq(#emitted, beforeCount + 1, "all frame commands flushed in exactly ONE @@PDSP: line")
 
@@ -91,7 +92,8 @@ return {
         H.truthy(batch:find(";U,", 1, true) ~= nil, "contains VOICE_RESUME")
         H.truthy(batch:find(";K,", 1, true) ~= nil, "contains CHOKE_TRACK")
         H.truthy(batch:find(";C,2000", 1, true) ~= nil, "contains CANCEL_FUTURE")
-        H.truthy(batch:find("X,1,", 1, true) ~= nil, "contains TRACK_FX")
+        H.truthy(batch:find(";XX,1,", 1, true) ~= nil, "contains 3-param TRACK_FX_EX (XX)")
+        H.truthy(batch:find(";CP,1,", 1, true) ~= nil, "contains CUSTOM_PARAM (CP)")
         H.truthy(batch:find(";G,", 1, true) ~= nil, "contains MASTER sync")
         H.truthy(batch:find(";M,1,", 1, true) ~= nil, "contains TRACK_MIX sync")
 
@@ -154,7 +156,7 @@ return {
         S:update(1 / 60)
         H.truthy(#emitted > beforeWake, "worklet wake immediately flushes fresh mix + FX resync")
         local resync = emitted[#emitted]
-        H.truthy(resync:find("X,1,", 1, true) ~= nil, "resync includes track 1 FX: " .. tostring(resync))
+        H.truthy(resync:find("XX,1,", 1, true) ~= nil, "resync includes track 1 3-param FX (XX): " .. tostring(resync))
         H.truthy(resync:find("G,", 1, true) ~= nil, "resync includes master state")
         H.truthy(resync:find("M,1,", 1, true) ~= nil, "resync includes track mix")
 

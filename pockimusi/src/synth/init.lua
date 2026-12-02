@@ -97,6 +97,9 @@ local function tryLoadBackend(modName)
 end
 
 function Synth:setBackend(backend, name)
+    if self.backend and self.backend ~= backend and self.backend.uninstall then
+        self.backend:uninstall(self)
+    end
     self.backend = backend
     self.backendName = name or backend.name or "custom"
     self._syncCache = nil
@@ -154,6 +157,9 @@ function Synth:shutdown()
 end
 
 function Synth:runAudioBench(audioSecs, blockFrames, scene)
+    if self.backend and self.backend.runBench then
+        return self.backend.runBench(audioSecs, blockFrames, scene)
+    end
     local ok, mod = pcall(require, "src.synth.backend_native")
     if not (ok and type(mod) == "table" and mod.runBench) then
         return { ok = false, err = "backend_native unavailable" }
@@ -162,9 +168,9 @@ function Synth:runAudioBench(audioSecs, blockFrames, scene)
 end
 
 function Synth:getAudioDiagnostics()
-    if self.backendName == "web" and self.backend and self.backend.getDiagnostics then
+    if self.backend and self.backend.getDiagnostics then
         local d = self.backend:getDiagnostics()
-        d.engine = "web"
+        d.engine = self.backendName or "custom"
         return d
     end
     local ok, mod = pcall(require, "src.synth.backend_native")
@@ -339,9 +345,9 @@ function Synth:init()
     return self.backend:init(self)
 end
 
-function Synth:update(dt)
+function Synth:update(dt, looper)
     self.clock = self.clock + dt
-    self:syncState()
+    self:syncState(looper)
     return self.backend:update(self, dt)
 end
 

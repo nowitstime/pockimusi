@@ -1,5 +1,5 @@
 -- ============================================================================
--- src/synth/wav_export.lua — Phase N5: Offline Deterministic .wav Export
+-- src/export/wav.lua — Phase N5: Offline Deterministic .wav Export
 --
 -- Renders the current loop (and provides reusable infrastructure for future
 -- Song Mode export) using a second, completely isolated headless PockiEngine.

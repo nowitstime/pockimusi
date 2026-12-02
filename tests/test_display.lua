@@ -132,33 +132,33 @@ return {
         local Chrome = require("src.ui.chrome")
         local Looper = require("src.looper")
         H.eq(Chrome.recent[1], "INK", "before any change: the deck tests")
-        Chrome:setMockOpt("BEND", "TICKS"); Chrome:setMockOpt("FRAME", "OFF")
+        Chrome:setMockOpt("BEND", "TICKS"); Chrome:setMockOpt("LIFE", "OFF")
         Chrome:cycleMockOpt("BEND", 1)               -- BEND: CARET
-        Chrome:cycleMockOpt("FRAME", 1)              -- FRAME: CORNERS
+        Chrome:cycleMockOpt("LIFE", 1)               -- LIFE: ON
         love.keypressed("f8")                        -- FONTS
-        H.eq(table.concat(Chrome.recent, ","), "FONTS,FRAME,BEND", "newest first, three kept")
+        H.eq(table.concat(Chrome.recent, ","), "FONTS,LIFE,BEND", "newest first, three kept")
         love.keypressed("3")
         H.eq(Chrome.mockOpt.BEND, "DOT", "3 steps the oldest: BEND")
         H.truthy(Looper.toastText:find("DECK BENDS: DOT"), "toast says what changed")
         love.keypressed("2")
-        H.eq(Chrome.mockOpt.FRAME, "BRACKETS", "2 steps FRAME")
-        H.eq(table.concat(Chrome.recent, ","), "FONTS,FRAME,BEND", "the keys keep the order")
+        H.eq(Chrome.mockOpt.LIFE, "RING", "2 steps LIFE")
+        H.eq(table.concat(Chrome.recent, ","), "FONTS,LIFE,BEND", "the keys keep the order")
         H.keys["lctrl"] = true
         love.keypressed("2")
         H.keys["lctrl"] = nil
-        H.eq(Chrome.mockOpt.FRAME, "CORNERS", "Ctrl steps back")
+        H.eq(Chrome.mockOpt.LIFE, "ON", "Ctrl steps back")
         H.falsy(require("src.modes").current == "REC_LATCH", "no recording")
         love.keypressed("kp3")
         H.eq(Chrome.mockOpt.BEND, "LINE", "keypad works too")
         love.keypressed("3")
         H.eq(Chrome.mockOpt.BEND, "TICKS", "and wraps round")
-        H.truthy(H.files["display.txt"]:find("recent=FONTS,FRAME,BEND"), "written to display.txt")
+        H.truthy(H.files["display.txt"]:find("recent=FONTS,LIFE,BEND"), "written to display.txt")
 
         H.keepFiles = true
         boot(640, 480)
-        H.eq(table.concat(require("src.ui.chrome").recent, ","), "FONTS,FRAME,BEND", "order restored")
+        H.eq(table.concat(require("src.ui.chrome").recent, ","), "FONTS,LIFE,BEND", "order restored")
         H.keepFiles = false
         local C2 = require("src.ui.chrome")
-        C2:setMockOpt("BEND", "LINE"); C2:setMockOpt("FRAME", "CHAMFER")
+        C2:setMockOpt("BEND", "LINE"); C2:setMockOpt("LIFE", "ON")
     end },
 }

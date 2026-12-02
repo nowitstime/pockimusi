@@ -341,44 +341,31 @@ return {
         H.tap("B"); Chrome:draw()
     end },
 
-    { "the look changes from the menu, is remembered, and every look draws the settings pages", function()
+    { "the Testing submenu and surviving UI options save, restore, and draw every settings page", function()
         local M = boot()
         local Chrome = require("src.ui.chrome")
-        local Config = require("src.config")
-        H.eq(Chrome.look, "PLATE", "starts on PLATE")
-        H.eq(Chrome.mockOpt.DPAD, "STAR", "default D-pad is STAR")
-        H.eq(Chrome.mockOpt.LABELS, "REVEAL", "default labels is REVEAL")
-        H.eq(Chrome.mockOpt.EMBLEM, "CLEAN", "default emblem is CLEAN")
+        H.eq(Chrome.mockOpt.MOTION, "ON", "default MOTION is ON")
+        H.eq(Chrome.mockOpt.BOOT, "ON", "default BOOT is ON")
+        H.eq(Chrome.mockOpt.STATS, "OFF", "default STATS is OFF")
+        H.eq(Chrome.mockOpt.INK, "STAR-RIBBON", "default INK is STAR-RIBBON")
         openMenu()
-        goTo(M, "LOOK")
+        goTo(M, "TESTING")
+        H.tap("B")
+        H.eq(M.Menu.page, "TESTING", "B enters TESTING submenu")
+        Chrome:draw()
+        -- First item in TEST_ITEMS is ORNAMENT (default FULL -> wraps to OFF on RIGHT)
         H.tap("RIGHT")
-        H.eq(Chrome.look, "CLASSIC", "RIGHT wraps to CLASSIC")
-        H.eq(Config.MODE_COLORS.TRACK, Config.COLORS.PINK, "classic colours back")
-        H.tap("LEFT")
-        H.eq(Chrome.look, "PLATE", "LEFT wraps back to PLATE")
-        goTo(M, "OPT")
-        H.tap("RIGHT")
-        H.eq(Chrome.mockOpt.DPAD, "DIAL", "D-pad option toggles to DIAL")
-        H.truthy(H.files["display.txt"]:find("dpad=DIAL", 1, true), "option remembered")
-        H.eq(Chrome.MOCK, "D", "plate is style D")
-        H.truthy(H.files["display.txt"]:find("look=PLATE\n", 1, true), "remembered")
+        H.eq(Chrome.mockOpt.ORNAMENT, "OFF", "ORNAMENT toggled to OFF")
+        H.truthy(H.files["display.txt"]:find("ornament=OFF", 1, true), "option remembered")
+        H.tap("A")
+        H.eq(M.Menu.page, "ROOT", "A returns to ROOT")
         H.tap("START"); H.play(0.2)
         boot(true)
-        H.eq(require("src.ui.chrome").look, "PLATE", "restored after a restart")
-        H.eq(require("src.ui.chrome").mockOpt.DPAD, "DIAL", "option restored")
-        -- every look draws Track, Clock, Mix, Live FX, Erase and Fresh
+        H.eq(require("src.ui.chrome").mockOpt.ORNAMENT, "OFF", "option restored after restart")
+        -- Draw every settings page: Track, Clock, Mix, Live FX, Erase and Fresh
         local C2 = require("src.ui.chrome")
-        local combos = {}
-        for _, l in ipairs(C2.LOOKS) do combos[#combos + 1] = { l.name } end
-        local embs = C2.MOCK_OPTS.EMBLEM
-        for _, d in ipairs(C2.MOCK_OPTS.DPAD) do
-            for _, lb in ipairs(C2.MOCK_OPTS.LABELS) do
-                combos[#combos + 1] = { "PLATE", d, lb, embs[(#combos % #embs) + 1] }
-            end
-        end
-        for _, c in ipairs(combos) do
-            C2:setLook(c[1])
-            if c[2] then C2:setMockOpt("DPAD", c[2]); C2:setMockOpt("LABELS", c[3]); C2:setMockOpt("EMBLEM", c[4]) end
+        for _, o in ipairs(C2.MOCK_OPTS.ORNAMENT) do
+            C2:setMockOpt("ORNAMENT", o); C2:setMockOpt("MOTION", "ON")
             H.hold("SELECT"); H.play(0.3); H.tap("DOWN"); H.tap("RIGHT"); H.release("SELECT"); H.play(0.1)
             H.hold("START"); H.play(0.3); H.tap("A"); H.release("START"); H.play(0.1)
             H.hold("SELECT", "R2"); H.play(0.2); H.release("SELECT", "R2"); H.play(0.1)
@@ -386,23 +373,12 @@ return {
             H.hold("L2", "R2"); H.play(0.1); H.release("L2", "R2"); H.play(0.1)
             H.hold("L2", "R2", "SELECT"); H.play(0.1); H.release("L2", "R2", "SELECT"); H.play(0.1)
         end
-        -- the style tests draw too: ornament, loop ticks, motion, the boot screen
-        C2:setLook("PLATE")
-        for _, o in ipairs(C2.MOCK_OPTS.ORNAMENT) do
-            C2:setMockOpt("ORNAMENT", o); C2:setMockOpt("TICKS", "LOOP"); C2:setMockOpt("MOTION", "ON")
-            H.play(0.1)
-            H.hold("SELECT"); H.play(0.3); H.tap("B"); H.release("SELECT"); H.play(0.3)
-            H.hold("START"); H.play(0.3); H.release("START"); H.play(0.1)
-        end
         C2:setMockOpt("BOOT", "ON"); C2.bootPreview = true; C2:startBoot()
         H.play(1.2)
         H.falsy(C2.bootDone, "the boot screen is still up")
         H.play(5.6)
         H.truthy(C2.bootDone, "and then gone")
-        C2:setMockOpt("MOTION", "OFF"); C2:setMockOpt("ORNAMENT", "OFF"); C2:setMockOpt("TICKS", "OFF"); C2:setMockOpt("BOOT", "OFF")
-        C2:setLook("CLASSIC")
-        local Cf2 = require("src.config")
-        H.eq(Cf2.MODE_COLORS.TRACK, Cf2.COLORS.PINK, "classic again")
+        C2:setMockOpt("MOTION", "OFF"); C2:setMockOpt("ORNAMENT", "OFF"); C2:setMockOpt("BOOT", "OFF")
     end },
 
     { "boot screen: hides the app while it's up, goes lite on slow frames, then hands over", function()
@@ -426,10 +402,11 @@ return {
         C2:setMockOpt("BOOT", "OFF")
     end },
 
-    { "tape deck tests draw in every combination, recording and on a page", function()
+    { "tape deck tests draw in every combination, recording, pending mutes, and on a page", function()
         H.loadMain(); H.play(0.1)
         local C2 = require("src.ui.chrome")
         local L = require("src.looper")
+        local Song = require("src.song")
         for t = 1, 4 do
             L.tracks[t].events = {
                 { tick = 0, len = 0, action = "B", vel = 0.95, degree = 1, octave = 0 },
@@ -439,8 +416,10 @@ return {
             }
         end
         L.tracks[2].muted = true
-        local keys = { "LANES", "ROWS", "INK", "BEND", "HEADER", "FRAME", "RIM", "PLAYHEAD", "LIFE" }
-        for n = 0, 199 do
+        Song.pendingMutes[3] = true
+        local keys = { "LANES", "ROWS", "INK", "BEND", "LIFE" }
+        H.eq(#C2.MOCK_OPTS.INK, 2, "INK trimmed to STAR-RIBBON and STAR-THREAD")
+        for n = 0, 119 do
             for i, k in ipairs(keys) do
                 local list = C2.MOCK_OPTS[k]
                 C2:setMockOpt(k, list[((n * (i + 2) + i) % #list) + 1])
@@ -448,10 +427,8 @@ return {
             L.activeTrack = (n % 5) + 1
             love.draw()
         end
-        H.truthy(C2:deckMockOn(), "a test deck is on")
         H.tap("L2"); H.hold("B"); H.play(0.3); love.draw(); H.release("B"); H.tap("L2")
         H.hold("SELECT"); H.play(0.3); love.draw(); H.release("SELECT"); H.play(0.1)
-        for _, k in ipairs(keys) do C2:setMockOpt(k, C2.MOCK_OPTS[k][1]) end
-        H.falsy(C2:deckMockOn(), "all off: the original deck")
+        Song.pendingMutes[3] = nil
     end },
 }

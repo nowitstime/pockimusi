@@ -491,7 +491,7 @@
                 "active",
                 "<strong>Audio Engine v2 Active (WASM AudioWorklet):</strong> " +
                   (bridge.sampleRate / 1000).toFixed(1) +
-                  " kHz stereo · All 10 per-track FX, hall reverb, pump & brickwall limiter."
+                  " kHz stereo · All 16 per-track FX, hall reverb, pump & brickwall limiter."
               );
             }
           } catch (_e) {}
@@ -554,7 +554,7 @@
               "active",
               "<strong>Audio Engine v2 Active (WASM AudioWorklet):</strong> " +
                 (bridge.sampleRate / 1000).toFixed(1) +
-                " kHz stereo · All 10 per-track FX, hall reverb, pump & brickwall limiter."
+                " kHz stereo · All 16 per-track FX, hall reverb, pump & brickwall limiter."
             );
           } else if (msg.type === "telem" && msg.data) {
             bridge.lastTelem = msg.data;

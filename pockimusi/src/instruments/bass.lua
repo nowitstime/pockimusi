@@ -8,19 +8,10 @@ local Synth  = require("src.synth")
 local Looper = require("src.looper")
 local Harmony = require("src.harmony")
 local Patches = require("src.instruments.patches")
+local Util    = require("src.instruments.util")
 
-local math_max   = math.max
-
--- The latest bend keyframe at `elapsed` ticks into a note (same rule as
--- Instruments:bendAt; local to avoid a circular require)
-local function Instruments_bendAt(ev, elapsed)
-    local bend, found = ev.bend, nil
-    if not bend then return nil end
-    for i = 1, #bend do
-        if bend[i].dt <= elapsed then found = bend[i] else break end
-    end
-    return found
-end
+local math_max           = math.max
+local Instruments_bendAt = Util.bendAt
 
 local Bass = {
     id = "bass",
@@ -86,20 +77,9 @@ end
 -- ---------------------------------------------------------------------------
 -- Track page rows: PATCH (sound) and GLIDE (setting)
 -- ---------------------------------------------------------------------------
-local function indexOf(list, value)
-    for i, v in ipairs(list) do
-        if v == value then return i end
-    end
-    return 1
-end
-
--- Picker items for a list row of plain labels
-local function itemsOf(list)
-    local items = {}
-    for i, v in ipairs(list) do items[i] = { label = v } end
-    return items
-end
-local ON_OFF = { { label = "OFF" }, { label = "ON" } }
+local indexOf = Util.indexOf
+local itemsOf = Util.itemsOf
+local ON_OFF  = Util.ON_OFF
 
 function Bass:getPatch(state)
     return Patches.get(self, state)
