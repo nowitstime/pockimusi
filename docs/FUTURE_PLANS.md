@@ -202,6 +202,7 @@ Form factor: something Steam Deck-shaped has full-size controls, a bigger screen
 - Transport setting rows, which would give replace / overdub and auto-stop a home (both blocked today by "no free button", SPEC §4).
 - Named session slots, before or alongside scenes.
 - More devices: resolution scaling.
+- **Fun stats page** 👍 (asked for 2026-12-02; maybe built the same day). The FPS / CPU STATS overlay prompted it: a page of playful counters drawn as bars, or bars that race (for example instruments racing by notes played). About a dozen stats, such as: notes played (all time and this session), time played, the longest jam, loops recorded, bends played, chords strummed or plucked, the favourite instrument and favourite sound (by notes), the most-used effect pedal, the busiest track, the favourite key and scale, the fastest BPM, patterns made, songs recorded, loops exported to .wav, and days played. It needs a small save file of counters (e.g. `stats.txt`) that is cheap to bump while playing and written with the autosave. Name it so it isn't confused with the existing STATS overlay (that one could become PERF).
 - Housekeeping: ✅ README and licence, ✅ CI, ✅ release builds (`Pockimusi.love` stays committed so any device can download and play it without cloning or building), ✅ phase docs in a `docs/` folder, ✅ `ui/chrome.lua` split into `ui/chrome/`, ✅ the rename to Pockimusi (window title, launcher, `.love`, folder and save path, with a one-time copy of old saves).
 
 ---
