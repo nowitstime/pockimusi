@@ -54,7 +54,7 @@ All hardware maps to a virtual button table (`down`, `pressed`, `released`). Gam
 | Shoulders `L1 R1` | **Register & density** | `L1` = lower / sparser, `R1` = higher / denser, both = a special "extra" |
 | `L2` | **Record** | Latch or momentary (§4) |
 | `R2` | **Performance** | Mutes and punch-in FX; with `L2` = erase |
-| `SELECT` (hold) | **Track page = sound** | Sounds, settings, instrument and effects for the active track (§3.4) |
+| `SELECT` (hold) | **Sound page** | Sounds, settings, instrument and effects for the active track (§3.4) |
 | `START` (hold) | **Transport = timing** | Tempo, key, scale, bars, and the active track's grid and swing (§3.5) |
 
 **Rule:** a gesture may use at most two buttons plus the D-pad. No nested menus.
@@ -94,7 +94,9 @@ D-pad picks one of 9 chords from the current key: neutral = **I**, `↑` = **♭
 - **Chord colour** (triad, 7th, 9th, sus4, add9) is a **Track page setting row** (§3.4), set once and left. ✅ Strings per colour: triad root-3rd-5th-8ve · 7th root-3rd-5th-7th · 9th root-3rd-7th-9th · sus4 root-4th-5th-8ve · add9 root-3rd-5th-9th. The 7th comes from the scale, so V7 is dominant (G7) and vi7 is minor (Am7).
 - ❓ Momentary colour gesture for live variation. Decide after playtesting.
 
-### 3.4 Track page = sound (hold `SELECT`) ✅ / 📐
+### 3.4 Sound page (hold `SELECT`) ✅ / 📐
+
+On screen it is `SOUND` (its tag, the top bar's badge and the `HOLD SELECT SOUND` hint) since 2026-12-03; older notes call it the Track page. On S the same hold opens the song rows, tagged `SONG`.
 
 The same layout on every instrument:
 

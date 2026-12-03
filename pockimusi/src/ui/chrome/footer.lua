@@ -75,9 +75,9 @@ Chrome.FOOTER_HINTS = {
     FX        = { { "dpad", "U", "STUTTER" }, { "dpad", "D", "SLOW" }, { "dpad", "L", "FILTER" }, { "dpad", "R", "CRUSH" },
                   { "face", "XYAB", "MUTE 1-4" } },
 }
-Chrome.FOOTER_TAGS = { REC_LATCH = "REC", REC_HOLD = "REC", TRACK = "TRACK", MIX = "MIX", TRANSPORT = "CLOCK",
+Chrome.FOOTER_TAGS = { REC_LATCH = "REC", REC_HOLD = "REC", TRACK = "SOUND", MIX = "MIX", TRANSPORT = "CLOCK",
                        ERASE = "ERASE", NEW = "FRESH", FX = "LIVE FX", SONG = "SONG", SONG_POINT = "SONG",
-                       SONG_WRITE = "WRITE", SONG_WRITE_POINT = "WRITE", SONG_ROWS = "TRACK", SONG_ERASE = "ERASE" }
+                       SONG_WRITE = "WRITE", SONG_WRITE_POINT = "WRITE", SONG_ROWS = "SONG", SONG_ERASE = "ERASE" }
 -- Pages whose hints stay up even while a toast is showing
 local HELD_PAGES = { TRACK = true, MIX = true, TRANSPORT = true, ERASE = true, NEW = true, FX = true }
 

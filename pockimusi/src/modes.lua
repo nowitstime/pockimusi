@@ -535,7 +535,7 @@ function handlers.TRANSPORT(ctx, dt)
     if Input.pressed.B then Looper:toggleBars() end
     if Input.pressed.A then
         if lane then
-            Looper:showToast("TRACK C: ITS GRID ROW IS ON THE TRACK PAGE (SELECT)")
+            Looper:showToast("TRACK C: ITS GRID ROW IS ON THE SOUND PAGE (HOLD SELECT)")
         else
             Looper:cycleGridMode(tIdx)
         end

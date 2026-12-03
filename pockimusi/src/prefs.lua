@@ -8,6 +8,10 @@
 
 local Prefs = {
     FILE = "display.txt",
+    -- 2: CORNERS became the default layout (2026-12-03). A file from before
+    -- then saved every option, so its layout= line is the old default, not a
+    -- choice: it is dropped once and the new default shows
+    VERSION = 2,
 }
 
 function Prefs.defaultAudioShim()
@@ -43,6 +47,8 @@ function Prefs.read(validStyles)
     for key, value in text:gmatch("(%l+)=([%u%-]+)\n") do
         out.mockOpts[key:upper()] = value
     end
+    out.version = tonumber(text:match("prefs=(%d+)")) or 1
+    if out.version < 2 then out.mockOpts.LAYOUT = nil end
 
     local rec = text:match("recent=([%u,%-]+)\n")
     if rec then
@@ -55,7 +61,8 @@ end
 function Prefs.write(state)
     local fs = love and love.filesystem
     if not (fs and fs.write) then return false end
-    local text = string.format("style=%s\nfullscreen=%d\nfont=%s\naudio_v2=%d\naudio_shim=%s\n",
+    local text = string.format("prefs=%d\nstyle=%s\nfullscreen=%d\nfont=%s\naudio_v2=%d\naudio_shim=%s\n",
+        Prefs.VERSION,
         state.style or "CRISP",
         state.fullscreen and 1 or 0,
         state.font or "NEON",

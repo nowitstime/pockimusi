@@ -538,6 +538,8 @@ return {
         local L = require("src.looper")
         local Inst = require("src.instruments")
         local Modes = require("src.modes")
+        H.eq(C2.mockOpt.LAYOUT, "CORNERS", "the default")
+        C2:setMockOpt("LAYOUT", "CLASSIC")
         H.eq(C2:geom().floor, nil, "CLASSIC: no floor")
         local classicDeck = C2:deckGeom().top
         C2:setMockOpt("LAYOUT", "CORNERS")

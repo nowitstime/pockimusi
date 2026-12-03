@@ -65,7 +65,7 @@ The new looks also change the content:
 
 Next, once a look is picked: modifier-held hints everywhere (ROADMAP "Hints only for the held modifier"), and the same caps in toasts and the coach.
 
-**Layout test (2026-12-03).** `MENU → SCREEN: LAYOUT` switches between `CLASSIC` (today) and `CORNERS` (src/ui/chrome/corners.lua). `CORNERS` is "D with the gaps closed" from the layout mockups (the "Layout Ideas" canvas, round 5):
+**Layout (2026-12-03): `CORNERS` is the default.** A `display.txt` from before then gives way to it once (it saved every setting, so its `layout=CLASSIC` was the old default, not a choice); `CLASSIC` stays in the menu. `MENU → SCREEN: LAYOUT` switches between `CLASSIC` and `CORNERS` (src/ui/chrome/corners.lua). `CORNERS` is "D with the gaps closed" from the layout mockups (the "Layout Ideas" canvas, round 5):
 
 | Band | What it shows |
 | :-- | :-- |

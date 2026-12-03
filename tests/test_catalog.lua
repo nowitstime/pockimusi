@@ -348,7 +348,8 @@ return {
         H.truthy(seen["SLIDE"], "its name as the title")
         H.hold("L1", "R1")
         seen = frame()
-        H.truthy((seen["L1+R1"] and seen["WIDE"]), "the label for both shoulders")
+        -- CLASSIC writes "L1+R1"; CORNERS draws the two caps
+        H.truthy(seen["WIDE"] and (seen["L1+R1"] or (seen["L1"] and seen["R1"])), "the label for both shoulders")
         H.release("L1", "R1")
     end },
 
@@ -394,7 +395,11 @@ return {
         H.truthy(seen["DOWN STROKE"], "the small line")
         H.truthy(seen["FIRST LINE"] and seen["SECOND LINE"], "further lines")
         H.truthy(seen["LEAD"], "its group in the capsule row")
-        H.truthy((seen["L1"] and seen["-"]) and (seen["R1"] and seen["-"]), "no shoulder labels of its own")
+        if require("src.ui.chrome").mockOpt.LAYOUT == "CORNERS" then
+            H.falsy(seen["L1"] or seen["R1"], "no shoulder labels of its own: the corners leave them out")
+        else
+            H.truthy((seen["L1"] and seen["-"]) and (seen["R1"] and seen["-"]), "no shoulder labels of its own")
+        end
         H.truthy(seen["B"] and seen["X"], "plain face labels")
     end },
 
@@ -445,7 +450,8 @@ return {
         end
         playOn(M, 3, "lead")
         H.hold("L1", "R1")
-        H.truthy((function(f) return f["L1+R1"] and f["RATE x2"] end)(frame()), "the Lead's both-shoulders label")
+        H.truthy((function(f) return f["RATE x2"] and (f["L1+R1"] or (f["L1"] and f["R1"])) end)(frame()),
+            "the Lead's both-shoulders label")
         H.release("L1", "R1")
     end },
 

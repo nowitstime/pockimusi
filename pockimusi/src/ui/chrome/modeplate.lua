@@ -54,7 +54,9 @@ Chrome.mockOpt = {
     MOTION = "ON", BOOT = "ON", STATS = "OFF",
     ORNAMENT = "FULL", PAGES = "MOON", DRUMS = "CORAL",
     LANES = "EVEN", ROWS = "BUTTON", INK = "STAR-RIBBON", BEND = "LINE", LIFE = "ON",
-    HINTS = "CLASSIC", LAYOUT = "CLASSIC",
+    -- CORNERS since 2026-12-03 (a display.txt from before then keeps no
+    -- layout: src/prefs.lua)
+    HINTS = "CLASSIC", LAYOUT = "CORNERS",
 }
 
 Chrome.MOCK_WING_QUIET = { 0.54, 0.58, 0.66, 1.0 }
