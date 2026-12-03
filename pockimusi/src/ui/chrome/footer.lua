@@ -32,8 +32,19 @@ return function(Chrome)
 -- bold. On a page held open (Track, Mixer, Transport...) the hints stay put.
 -- ============================================================================
 local FOOT_Y, FOOT_H = 322, 33
-local MID = FOOT_Y + 17          -- the strip's centre line
+local MID = FOOT_Y + 17          -- the strip's centre line (atHintLine moves it)
 local TOAST_TIME = 2.4           -- Looper:showToast's duration
+Chrome.TOAST_TIME = TOAST_TIME
+
+-- Draw fn with the hint glyphs (caps, D-pad, face, words) centred on line y
+-- instead of the strip's: the CORNERS layout's top corners and floor use it
+function Chrome:atHintLine(y, fn)
+    local old = MID
+    MID = y
+    local ok, err = pcall(fn)
+    MID = old
+    if not ok then error(err, 0) end
+end
 
 -- Hints per page: { kind, keys, word }. kind = "key" (keycaps), "dpad"
 -- (arms: U D L R) or "face" (buttons: X Y A B)
@@ -183,6 +194,8 @@ end
 --            ("L1/R1"); a hold has a bar under its cap; plain gaps between
 --   TAGGED   as CAPSULE, but a hold says HOLD in small letters before its cap
 --   SPLIT    the strip in two zones, TAP and HOLD, each named once
+--   UNIFIED  one grammar for every button (FOOTER_HINTS3, below)
+--   CALM     SPLIT's zones with the UNIFIED glyphs, fewer hints (below)
 -- Every entry may say how it's pressed: how = "tap" | "hold" | "release"
 -- (let go of a held key) | "add" (press while the page's key is held).
 -- ----------------------------------------------------------------------------
@@ -319,6 +332,320 @@ function Chrome:drawHintRow2(x, hints, col, style)
     return x
 end
 
+-- ----------------------------------------------------------------------------
+-- UNIFIED (Phase O1, from the "Pockimusi Button Hints" mockup): one grammar
+-- for every button the app names.
+--   glyphs   keycap (shoulders, triggers, SELECT, START) · face diamond (by
+--            position, never by letter) · D-pad (lit arms do something, the
+--            rest stay dim so up/down and left/right read as shapes)
+--   how      tap = the bare glyph · HOLD / LET GO / 2× in small letters before
+--            it · together = one cap with + inside (SELECT+START) · either =
+--            two glyphs with / between · add = + before a glyph (press it
+--            while the page's key is held)
+--   layout   space between hints, no separators; the key being pressed lights
+-- An entry: { g = { glyph | "/" | "+", ... }, w = word, how = nil | "hold" |
+-- "release" | "double", c = nil | the word's colour }, a glyph being
+-- { "cap", { keys } } (one key, or keys pressed together), { "dpad", "UDLR" }
+-- or { "face", "XYAB" }.
+-- On the resting play row, after a few seconds without input the strip turns
+-- to a second row (Live FX, Mix, Erase, pause) and back, the same for everyone.
+-- ----------------------------------------------------------------------------
+local function K(...) return { "cap", { ... } } end
+local function DP(arms) return { "dpad", arms } end
+local function FC(btns) return { "face", btns } end
+
+Chrome.FOOTER_HINTS3 = {
+    NORMAL      = { { g = { K("L2") }, w = "RECORD" }, { g = { K("SELECT") }, w = "NEXT TRACK" },
+                    { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "CLOCK", how = "hold" },
+                    { g = { K("SELECT", "START") }, w = "MENU", how = "hold" } },
+    NORMAL_IDLE = { { g = { K("R2") }, w = "LIVE FX", how = "hold" }, { g = { K("SELECT", "R2") }, w = "MIX", how = "hold" },
+                    { g = { K("L2", "R2") }, w = "ERASE", how = "hold" }, { g = { K("START") }, w = "PAUSE" },
+                    { g = { K("START") }, w = "TO BAR 1", how = "double" } },
+    NORMAL_SONG = { { g = { K("L2") }, w = "RECORD" }, { g = { K("SELECT") }, w = "SONG PAGE" },
+                    { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "CLOCK", how = "hold" },
+                    { g = { K("SELECT", "START") }, w = "MENU", how = "hold" } },
+    REC_LATCH   = { { g = { K("L2") }, w = "STOP" }, { g = { K("L2") }, w = "PUNCH-IN", how = "hold" },
+                    { g = { K("L2", "R2") }, w = "ERASE", how = "hold" } },
+    REC_HOLD    = { { g = { K("L2") }, w = "STOP", how = "release" }, { g = { "+", K("R2") }, w = "ERASE" } },
+    TRACK       = { { g = { DP("UD") }, w = "NAVIGATE" }, { g = { DP("LR") }, w = "CHANGE" },
+                    { g = { K("L1"), "/", K("R1") }, w = "INSTRUMENT" }, { g = { FC("XYAB") }, w = "FX ON/OFF" },
+                    { g = { "+", K("R2") }, w = "MIX" } },
+    TRACK_LANE  = { { g = { DP("UD") }, w = "NAVIGATE" }, { g = { DP("LR") }, w = "CHANGE" }, { g = { "+", K("R2") }, w = "MIX" } },
+    MIX         = { { g = { DP("LR") }, w = "TRACK" }, { g = { DP("UD") }, w = "LEVEL" }, { g = { FC("XYAB") }, w = "MUTE" },
+                    { g = { K("L1"), "/", K("R1") }, w = "MASTER" } },
+    TRANSPORT   = { { g = { K("L1"), "/", K("R1") }, w = "BPM" }, { g = { DP("LR") }, w = "KEY" }, { g = { DP("UD") }, w = "SCALE" },
+                    { g = { FC("A") }, w = "GRID" }, { g = { FC("Y") }, w = "SWING" }, { g = { FC("X") }, w = "CLICK" } },
+    ERASE       = { { g = { FC("XYAB") }, w = "CLEAR PAD" }, { g = { DP("L"), "/", K("L1") }, w = "UNDO" },
+                    { g = { K("START") }, w = "CLEAR TRACK" }, { g = { "+", K("SELECT") }, w = "FRESH" } },
+    NEW         = { { g = { K("SELECT") }, w = "CLEAR ALL NOTES", how = "hold" }, { g = { K("L2", "R2"), "+", DP("L") }, w = "UNDO", how = "hold" } },
+    FX          = { { g = { DP("U") }, w = "STUTTER" }, { g = { DP("D") }, w = "SLOW" }, { g = { DP("L") }, w = "FILTER" },
+                    { g = { DP("R") }, w = "CRUSH" }, { g = { FC("XYAB") }, w = "MUTE 1-4" } },
+    SONG        = { { g = { FC("XYAB") }, w = "GO TO TRACK" }, { g = { DP("UDLR") }, w = "PATTERNS", how = "hold" },
+                    { g = { K("L1"), "/", K("R1") }, w = "FADE" }, { g = { K("R2"), "+", FC("XYAB") }, w = "MUTE", how = "hold" },
+                    { g = { K("SELECT") }, w = "CHORDS" } },
+    SONG_POINT  = { { g = { FC("B") }, w = "QUEUE" }, { g = { FC("A") }, w = "CUT" }, { g = { FC("Y") }, w = "COPY HERE" },
+                    { g = { FC("X") }, w = "CLEAR", how = "hold" } },
+    SONG_WRITE  = { { g = { DP("UDLR"), "+", FC("B") }, w = "WRITE STEP" }, { g = { K("L1"), "/", K("R1") }, w = "STEP" },
+                    { g = { K("R2"), "+", FC("XYAB") }, w = "IN/OUT", how = "hold" }, { g = { K("START") }, w = "PLAY" } },
+    SONG_WRITE_POINT = { { g = { FC("B") }, w = "WRITE INTO STEP" }, { g = { FC("Y") }, w = "COPY HERE" },
+                         { g = { FC("X") }, w = "CLEAR", how = "hold" } },
+    SONG_ERASE  = { { g = { FC("B") }, w = "TAKE LAST OUT" }, { g = { FC("X") }, w = "EMPTY QUEUE" }, { g = { DP("L") }, w = "UNDO SONG PASS" } },
+    SONG_ROWS   = { { g = { DP("UD") }, w = "ROW" }, { g = { DP("LR") }, w = "CHANGE" }, { g = { K("L1"), "/", K("R1") }, w = "STEP" } },
+}
+Chrome.HINT_HOW_TAGS = { hold = "HOLD", release = "LET GO", double = "2×" }
+Chrome.HINT_IDLE_AFTER = 4.0     -- seconds without input before the second row
+Chrome.HINT_IDLE_SWAP = 4.0      -- then the rows take turns this long each
+Chrome.HINT_GAP_MAX, Chrome.HINT_GAP_MIN = 14, 7
+
+-- Keycap: one key, or keys pressed together with a small + inside. Lit when
+-- every key is down. Returns its width
+function Chrome:drawUnifiedCap(x, keys, col, dry)
+    local C = Config.COLORS
+    local f = self.fontTiny
+    local plusW, padX = f:getWidth("+") + 2, 5
+    local inner = 0
+    for i, k in ipairs(keys) do
+        inner = inner + f:getWidth(k) + (i > 1 and plusW or 0)
+    end
+    local w = math_max(16, inner + padX * 2)
+    if dry then return w end
+    local lit = allDown(keys)
+    self:setColor(lit and col or C.BG)
+    love.graphics.rectangle("fill", x, MID - 8, w, 16, 8, 8)
+    self:setColor(col)
+    love.graphics.rectangle("line", x, MID - 8, w, 16, 8, 8)
+    love.graphics.setFont(f)
+    local ty = math_floor(MID - self:lineHeight(f) * 0.5)
+    local tx = x + math_floor((w - inner) * 0.5)
+    for i, k in ipairs(keys) do
+        if i > 1 then
+            self:setColor(lit and C.BG or Config.shade(col, 0.7))
+            love.graphics.print("+", math_floor(tx + 1), ty)
+            tx = tx + plusW
+        end
+        self:setColor(lit and C.BG or col)
+        love.graphics.print(k, math_floor(tx), ty)
+        tx = tx + f:getWidth(k)
+    end
+    return w
+end
+
+-- D-pad: dim outline, the arms that do something filled, a held arm light
+function Chrome:drawUnifiedDpad(x, arms, col, dry)
+    local s = 7
+    if dry then return 2 * s end
+    local C = Config.COLORS
+    local cx, cy, a = x + s, MID, s * 0.38
+    self:setColor(C.DIM)
+    love.graphics.polygon("line", cx - a, cy - s, cx + a, cy - s, cx + a, cy - a, cx + s, cy - a, cx + s, cy + a,
+        cx + a, cy + a, cx + a, cy + s, cx - a, cy + s, cx - a, cy + a, cx - s, cy + a, cx - s, cy - a, cx - a, cy - a)
+    local box = { U = { cx - a, cy - s, 2 * a, s - a }, D = { cx - a, cy + a, 2 * a, s - a },
+                  L = { cx - s, cy - a, s - a, 2 * a }, R = { cx + a, cy - a, s - a, 2 * a } }
+    for arm in arms:gmatch(".") do
+        local b = box[arm]
+        self:setColor(Input.down[DIR_DOWN[arm]] and C.TEXT or col)
+        love.graphics.rectangle("fill", b[1] + 0.6, b[2] + 0.6, b[3] - 1.2, b[4] - 1.2)
+    end
+    return 2 * s
+end
+
+-- Face diamond by position: the named dots filled, the rest dim rings
+function Chrome:drawUnifiedFace(x, btns, col, dry)
+    if dry then return 16 end
+    local C = Config.COLORS
+    local cx = x + 8
+    local pos = { X = { 0, -1 }, Y = { -1, 0 }, A = { 1, 0 }, B = { 0, 1 } }
+    for b, p in pairs(pos) do
+        local px, py = cx + p[1] * 5.6, MID + p[2] * 5.6
+        local named = btns:find(b, 1, true) ~= nil
+        if named then
+            self:setColor(Input.down[b] and C.TEXT or col)
+            love.graphics.circle("fill", px, py, 2.6)
+        else
+            self:setColor(C.DIM)
+            love.graphics.circle("line", px, py, 2.3)
+        end
+    end
+    return 16
+end
+
+local function glyphDown(g)
+    if g[1] == "cap" then return allDown(g[2]) end
+    local list = g[2]
+    for ch in list:gmatch(".") do
+        if (g[1] == "dpad" and Input.down[DIR_DOWN[ch]]) or (g[1] == "face" and Input.down[ch]) then return true end
+    end
+    return false
+end
+
+-- One hint; returns where it ended. dry = measure only
+function Chrome:drawUnifiedHint(x, h, col, dry)
+    local C = Config.COLORS
+    local held = false
+    local tagWord = self.HINT_HOW_TAGS[h.how]
+    if tagWord then
+        local f = self.fontTiny
+        if not dry then
+            love.graphics.setFont(f)
+            self:setColor(Config.shade(col, 0.75))
+            love.graphics.print(tagWord, math_floor(x), math_floor(MID - self:lineHeight(f) * 0.5))
+        end
+        x = x + f:getWidth(tagWord) + 3
+    end
+    for _, g in ipairs(h.g) do
+        if g == "/" or g == "+" then
+            local f = self.fontSmall
+            if not dry then
+                love.graphics.setFont(f)
+                self:setColor(g == "+" and col or C.MUTED)
+                love.graphics.print(g, math_floor(x + 1), math_floor(MID - self:lineHeight(f) * 0.5))
+            end
+            x = x + f:getWidth(g) + 2
+        else
+            local w
+            if g[1] == "cap" then w = self:drawUnifiedCap(x, g[2], col, dry)
+            elseif g[1] == "dpad" then w = self:drawUnifiedDpad(x, g[2], col, dry)
+            else w = self:drawUnifiedFace(x, g[2], col, dry) end
+            held = held or (not dry and glyphDown(g))
+            x = x + w + 2
+        end
+    end
+    local f = self.fontSmall
+    if not dry then
+        love.graphics.setFont(f)
+        local ty = math_floor(MID - self:lineHeight(f) * 0.5)
+        if held then
+            self:setColor(C.TEXT)
+            self:printBold(h.w, x + 2, ty)
+        else
+            self:setColor(h.c or (col == C.MUTED and C.TEXT or C.MUTED))
+            love.graphics.print(h.w, x + 2, ty)
+        end
+    end
+    return x + 2 + f:getWidth(h.w)
+end
+
+-- How a row fits between x and right: the gap between hints, and how many
+-- hints are drawn (trailing ones drop rather than overlap on a wide font)
+function Chrome:fitUnifiedRow(x, right, hints, col)
+    local widths, total = {}, 0
+    for i, h in ipairs(hints) do
+        widths[i] = self:drawUnifiedHint(0, h, col, true)
+        total = total + widths[i]
+    end
+    local n = #hints
+    while n > 1 do
+        local gap = (right - x - total) / (n - 1)
+        if gap >= self.HINT_GAP_MIN then return math_min(self.HINT_GAP_MAX, math_floor(gap)), n end
+        total = total - widths[n]
+        n = n - 1
+    end
+    return self.HINT_GAP_MAX, n
+end
+
+function Chrome:drawHintRow3(x, hints, col, right)
+    local gap, n = self:fitUnifiedRow(x, right or 622, hints, col)
+    for i = 1, n do
+        if i > 1 then x = x + gap end
+        x = self:drawUnifiedHint(x, hints[i], col)
+    end
+    return x
+end
+
+-- Seconds since any button was down (the idle reveal reads it)
+function Chrome:hintIdleTime()
+    local now = love.timer and love.timer.getTime and love.timer.getTime() or 0
+    for _, btn in ipairs(Input.BUTTON_LIST or {}) do
+        if Input.down[btn] then
+            self.hintLastInput = now
+            return 0
+        end
+    end
+    if not self.hintLastInput then self.hintLastInput = now end
+    return now - self.hintLastInput
+end
+
+-- The resting row's turn: the main row, or (idle) the second row in turns
+function Chrome:unifiedRestingKey(key)
+    local idle = self:hintIdleTime()
+    if key ~= "NORMAL" or idle < self.HINT_IDLE_AFTER then return key end
+    local turn = math_floor((idle - self.HINT_IDLE_AFTER) / self.HINT_IDLE_SWAP)
+    return (turn % 2 == 0) and "NORMAL_IDLE" or "NORMAL"
+end
+
+-- ----------------------------------------------------------------------------
+-- CALM (Phase O1): SPLIT's two zones drawn with the UNIFIED glyphs, and less
+-- in the row. Taps on the left, holds on the right, a thin line between; the
+-- zone names are dim and said once (TAP only when there's a HOLD zone too).
+-- The resting row keeps four hints and points at the menu for the rest; no
+-- idle second row. Other pages use the UNIFIED rows, split the same way.
+-- ----------------------------------------------------------------------------
+Chrome.FOOTER_HINTS_CALM = {
+    NORMAL      = { { g = { K("L2") }, w = "RECORD" }, { g = { K("SELECT") }, w = "NEXT TRACK" },
+                    { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("SELECT", "START") }, w = "MENU", how = "hold" } },
+    NORMAL_SONG = { { g = { K("L2") }, w = "RECORD" }, { g = { K("SELECT") }, w = "SONG PAGE" },
+                    { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("SELECT", "START") }, w = "MENU", how = "hold" } },
+}
+Chrome.CALM_LABEL_SHADE = 0.55
+Chrome.CALM_HINT_GAP = 12        -- between hints inside a zone (shrinks to HINT_GAP_MIN)
+
+-- Taps and holds as two zones; the hold zone's hints lose their own HOLD tag
+function Chrome:calmZones(hints, n)
+    local taps, holds = {}, {}
+    for i = 1, n or #hints do
+        local h = hints[i]
+        if h.how == "hold" then holds[#holds + 1] = { g = h.g, w = h.w } else taps[#taps + 1] = h end
+    end
+    local zones = {}
+    if #taps > 0 then zones[#zones + 1] = { word = (#holds > 0) and "TAP" or nil, list = taps } end
+    if #holds > 0 then zones[#zones + 1] = { word = "HOLD", list = holds } end
+    return zones
+end
+
+-- Draws (or, dry, measures) the zones with a given gap; returns where it ended
+function Chrome:drawCalmZones(x, zones, col, gap, dry)
+    local f = self.fontTiny
+    for zi, z in ipairs(zones) do
+        if zi > 1 then
+            x = x + gap
+            if not dry then
+                self:setColor(Config.COLORS.GRID)
+                love.graphics.rectangle("fill", x, MID - 9, 1, 18)
+            end
+            x = x + 1 + gap
+        end
+        if z.word then
+            if not dry then
+                love.graphics.setFont(f)
+                self:setColor(Config.shade(col, self.CALM_LABEL_SHADE))
+                love.graphics.print(z.word, math_floor(x), math_floor(MID - self:lineHeight(f) * 0.5))
+            end
+            x = x + f:getWidth(z.word) + 6
+        end
+        for i, h in ipairs(z.list) do
+            if i > 1 then x = x + gap end
+            x = self:drawUnifiedHint(x, h, col, dry)
+        end
+    end
+    return x
+end
+
+-- How a calm row fits: the gap, and how many hints (trailing ones drop)
+function Chrome:fitCalmRow(x, right, hints, col)
+    for n = #hints, 1, -1 do
+        local zones = self:calmZones(hints, n)
+        for gap = self.CALM_HINT_GAP, self.HINT_GAP_MIN, -1 do
+            if self:drawCalmZones(x, zones, col, gap, true) <= right then return gap, n end
+        end
+    end
+    return self.HINT_GAP_MIN, 1
+end
+
+function Chrome:drawCalmRow(x, hints, col, right)
+    local gap, n = self:fitCalmRow(x, right or 622, hints, col)
+    return self:drawCalmZones(x, self:calmZones(hints, n), col, gap)
+end
+
 -- What a toast is: its icon, colour, title and detail, read from its text
 function Chrome:readToast(text, instCol)
     local C = Config.COLORS
@@ -408,7 +735,26 @@ function Chrome:drawToast(text, timer, instCol)
     love.graphics.rectangle("fill", 16, FOOT_Y + 29, 608 * clamp(timer / TOAST_TIME, 0, 1), 2)
 end
 
+-- Which hint row a page shows (song mode has rows of its own), and whether
+-- it's the S page (drawn in the song's colour)
+function Chrome:hintPageKey(mode)
+    local Song = package.loaded["src.song"]
+    if Song and Song.page and self:isPlayMode(mode) then
+        if mode ~= "NORMAL" then return mode, true end
+        if Song:writing() then return Song.pointing and "SONG_WRITE_POINT" or "SONG_WRITE", true end
+        return Song.pointing and "SONG_POINT" or "SONG", true
+    elseif Song and Song:isOn() and mode == "NORMAL" then
+        return "NORMAL_SONG", false
+    elseif Song and Song.page and mode == "TRACK" then
+        return "SONG_ROWS", false
+    elseif Song and Song.page and mode == "ERASE" then
+        return "SONG_ERASE", false
+    end
+    return mode, false
+end
+
 function Chrome:drawFooterStrip(def)
+    if self:geom().floor then return end          -- CORNERS: the floor has the hints
     local C = Config.COLORS
     local mode = Modes.current or "NORMAL"
     local instCol = self:trackColor(Looper.activeTrack)
@@ -425,24 +771,8 @@ function Chrome:drawFooterStrip(def)
         love.graphics.line(9, FOOT_Y, 631, FOOT_Y)
     end
 
-    local key = mode
-    local Song = package.loaded["src.song"]
-    if Song and Song.page and self:isPlayMode(mode) then
-        instCol = Config.COLORS.SONG
-        if mode == "NORMAL" then
-            if Song:writing() then
-                key = Song.pointing and "SONG_WRITE_POINT" or "SONG_WRITE"
-            else
-                key = Song.pointing and "SONG_POINT" or "SONG"
-            end
-        end
-    elseif Song and Song:isOn() and mode == "NORMAL" then
-        key = "NORMAL_SONG"
-    elseif Song and Song.page and mode == "TRACK" then
-        key = "SONG_ROWS"
-    elseif Song and Song.page and mode == "ERASE" then
-        key = "SONG_ERASE"
-    end
+    local key, songPage = self:hintPageKey(mode)
+    if songPage then instCol = Config.COLORS.SONG end
 
     if Looper.toastTimer > 0 and not HELD_PAGES[mode] then
         self:drawToast(Looper.toastText, Looper.toastTimer, instCol)
@@ -450,8 +780,17 @@ function Chrome:drawFooterStrip(def)
     end
     local style = (self.mockOpt and self.mockOpt.HINTS) or "CLASSIC"
     local hints = self.FOOTER_HINTS[key] or self.FOOTER_HINTS.NORMAL
-    if style ~= "CLASSIC" and self.FOOTER_HINTS2[key] then hints = self.FOOTER_HINTS2[key] end
-    if mode == "TRACK" and key ~= "SONG_ROWS" and def and def.NO_FX then hints = self.FOOTER_HINTS.TRACK_LANE end
+    local glyphs = (style == "UNIFIED" or style == "CALM")
+    if glyphs then
+        local hintKey = key
+        if mode == "TRACK" and key ~= "SONG_ROWS" and def and def.NO_FX then hintKey = "TRACK_LANE" end
+        if style == "CALM" then
+            hints = self.FOOTER_HINTS_CALM[hintKey] or self.FOOTER_HINTS3[hintKey] or self.FOOTER_HINTS_CALM.NORMAL
+        else
+            hints = self.FOOTER_HINTS3[self:unifiedRestingKey(hintKey)] or self.FOOTER_HINTS3.NORMAL
+        end
+    elseif style ~= "CLASSIC" and self.FOOTER_HINTS2[key] then hints = self.FOOTER_HINTS2[key] end
+    if not glyphs and mode == "TRACK" and key ~= "SONG_ROWS" and def and def.NO_FX then hints = self.FOOTER_HINTS.TRACK_LANE end
     local col = (mode == "NORMAL") and C.MUTED or (Config.MODE_COLORS[mode] or C.MUTED)
     local x = 18
     local tag = self.FOOTER_TAGS[key]
@@ -468,6 +807,10 @@ function Chrome:drawFooterStrip(def)
     end
     if style == "CLASSIC" then
         self:drawHintRow(x, hints, col)
+    elseif style == "UNIFIED" then
+        self:drawHintRow3(x, hints, col, 622)
+    elseif style == "CALM" then
+        self:drawCalmRow(x, hints, col, 622)
     else
         self:drawHintRow2(x, hints, col, style)
     end

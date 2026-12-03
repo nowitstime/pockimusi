@@ -431,4 +431,217 @@ return {
         H.hold("SELECT"); H.play(0.3); love.draw(); H.release("SELECT"); H.play(0.1)
         Song.pendingMutes[3] = nil
     end },
+
+    { "UNIFIED hints: every page draws, every row fits the strip, idle row takes turns, a held key lights", function()
+        local M = H.loadMain()
+        local C2 = require("src.ui.chrome")
+        local Song = require("src.song")
+        C2:setMockOpt("HINTS", "UNIFIED")
+        -- every hint row fits between the widest page chip and the strip's right edge
+        for key, hints in pairs(C2.FOOTER_HINTS3) do
+            local x = 18 + C2.fontTiny:getWidth("LIVE FX") + 26
+            local _, n = C2:fitUnifiedRow(x, 622, hints, { 1, 1, 1, 1 })
+            H.eq(n, #hints, key .. ": every hint fits")
+        end
+        -- the keys a hint names are real buttons, its how is known
+        local VALID = { L1 = true, R1 = true, L2 = true, R2 = true, SELECT = true, START = true }
+        for key, hints in pairs(C2.FOOTER_HINTS3) do
+            for _, h in ipairs(hints) do
+                H.truthy(type(h.w) == "string" and h.w ~= "", key .. ": a word")
+                H.truthy(h.how == nil or C2.HINT_HOW_TAGS[h.how], key .. ": how " .. tostring(h.how))
+                for _, g in ipairs(h.g) do
+                    if type(g) == "table" and g[1] == "cap" then
+                        for _, k in ipairs(g[2]) do H.truthy(VALID[k], key .. ": key " .. k) end
+                    end
+                end
+            end
+        end
+        -- draw every page and state with the new look
+        love.draw()
+        H.tap("L2"); H.play(0.2); love.draw(); H.hold("L2"); H.play(0.6); love.draw(); H.release("L2"); H.tap("L2"); H.play(0.2)
+        H.hold("SELECT"); H.play(0.3); love.draw(); H.hold("R2"); H.play(0.2); love.draw(); H.release("SELECT", "R2"); H.play(0.1)
+        H.hold("START"); H.play(0.3); love.draw(); H.release("START"); H.play(0.1)
+        H.hold("R2", "UP"); H.play(0.3); love.draw(); H.release("R2", "UP"); H.play(0.1)
+        H.hold("L2", "R2"); H.play(0.3); love.draw(); H.release("L2", "R2"); H.play(0.1)
+        Song:setOn(true); Song:goToPage(); H.play(0.2); love.draw(); H.hold("UP"); H.play(0.3); love.draw(); H.release("UP")
+        Song:setOn(false); H.play(0.5)
+        -- idle reveal: the second row after a few quiet seconds, then the rows take turns
+        H.play(0.1)
+        H.eq(C2:unifiedRestingKey("NORMAL"), "NORMAL", "busy: the main row")
+        H.play(C2.HINT_IDLE_AFTER + 0.5)
+        H.eq(C2:unifiedRestingKey("NORMAL"), "NORMAL_IDLE", "idle: the second row")
+        H.eq(C2:unifiedRestingKey("TRANSPORT"), "TRANSPORT", "only the resting row turns")
+        H.play(C2.HINT_IDLE_SWAP)
+        H.eq(C2:unifiedRestingKey("NORMAL"), "NORMAL", "then back to the main row")
+        love.draw()
+        H.hold("B"); H.play(0.05)
+        H.eq(C2:unifiedRestingKey("NORMAL"), "NORMAL", "a press brings the main row back")
+        H.release("B"); H.play(0.05)
+        -- a held key lights its glyph and its word goes bold (drawn twice)
+        local prints = {}
+        local orig = love.graphics.print
+        love.graphics.print = function(t, ...) prints[#prints + 1] = tostring(t); return orig(t, ...) end
+        local grid = C2.FOOTER_HINTS3.TRANSPORT[4]
+        C2:drawUnifiedHint(0, grid, { 1, 1, 1, 1 })
+        local function count() local c = 0; for _, t in ipairs(prints) do if t == "GRID" then c = c + 1 end end; return c end
+        H.eq(count(), 1, "GRID plain while A is up")
+        H.hold("A"); H.play(0.05)
+        prints = {}
+        C2:drawUnifiedHint(0, grid, { 1, 1, 1, 1 })
+        love.graphics.print = orig
+        H.release("A"); H.play(0.05)
+        H.eq(count(), 2, "GRID bold while A is held")
+        C2:setMockOpt("HINTS", "CLASSIC")
+    end },
+
+    { "CALM hints: taps and holds in two zones, every row fits, resting row points at the menu", function()
+        local M = H.loadMain()
+        local C2 = require("src.ui.chrome")
+        local Song = require("src.song")
+        C2:setMockOpt("HINTS", "CALM")
+        local white = { 1, 1, 1, 1 }
+        local x0 = 18 + C2.fontTiny:getWidth("LIVE FX") + 26
+        for _, set in ipairs({ C2.FOOTER_HINTS_CALM, C2.FOOTER_HINTS3 }) do
+            for key, hints in pairs(set) do
+                local _, n = C2:fitCalmRow(x0, 622, hints, white)
+                H.eq(n, #hints, key .. ": every hint fits")
+            end
+        end
+        -- zones: TAP is named only beside a HOLD zone; held hints lose their own tag
+        local z = C2:calmZones(C2.FOOTER_HINTS_CALM.NORMAL)
+        H.eq(#z, 2, "resting row: two zones")
+        H.eq(z[1].word, "TAP", "tap zone named")
+        H.eq(z[2].word, "HOLD", "hold zone named")
+        H.eq(z[2].list[#z[2].list].w, "MENU", "the menu is on the resting row")
+        H.eq(z[2].list[1].how, nil, "no HOLD tag inside the hold zone")
+        local t = C2:calmZones(C2.FOOTER_HINTS3.TRANSPORT)
+        H.eq(#t, 1, "a taps-only page has one zone")
+        H.eq(t[1].word, nil, "and doesn't say TAP")
+        -- no idle second row in this look
+        love.draw(); H.play(C2.HINT_IDLE_AFTER + 1); love.draw()
+        -- draw every page and state
+        H.tap("L2"); H.play(0.2); love.draw(); H.hold("L2"); H.play(0.6); love.draw(); H.release("L2"); H.tap("L2"); H.play(0.2)
+        H.hold("SELECT"); H.play(0.3); love.draw(); H.hold("R2"); H.play(0.2); love.draw(); H.release("SELECT", "R2"); H.play(0.1)
+        H.hold("START"); H.play(0.3); love.draw(); H.release("START"); H.play(0.1)
+        H.hold("R2", "UP"); H.play(0.3); love.draw(); H.release("R2", "UP"); H.play(0.1)
+        H.hold("L2", "R2"); H.play(0.3); love.draw(); H.release("L2", "R2"); H.play(0.1)
+        Song:setOn(true); H.play(0.2); love.draw(); Song:goToPage(); H.play(0.2); love.draw()
+        H.hold("UP"); H.play(0.3); love.draw(); H.release("UP")
+        Song:setOn(false); H.play(0.5)
+        C2:setMockOpt("HINTS", "CLASSIC")
+    end },
+
+    { "CORNERS layout: shoulders up top, tracks and hints on the floor, every page draws and fits", function()
+        local M = H.loadMain()
+        local C2 = require("src.ui.chrome")
+        local Song = require("src.song")
+        local L = require("src.looper")
+        local Inst = require("src.instruments")
+        local Modes = require("src.modes")
+        H.eq(C2:geom().floor, nil, "CLASSIC: no floor")
+        local classicDeck = C2:deckGeom().top
+        C2:setMockOpt("LAYOUT", "CORNERS")
+        local G = C2:geom()
+        H.truthy(G.floor, "CORNERS: a floor")
+        -- the bands stack top to bottom without overlapping, inside the screen
+        H.truthy(50 + G.stageH < G.laneY, "stage above the chord strip")
+        local dg = C2:deckGeom()
+        H.eq(dg.top, classicDeck + G.deckDy, "the deck moves up")
+        H.truthy(G.laneY + G.laneH < dg.top - 4, "chord strip above the deck")
+        H.truthy(dg.bot + 5 < G.floor.y, "deck above the floor")
+        H.truthy(G.floor.y + G.floor.h <= 480, "floor on screen")
+        local _, sy, _, sh = C2:shelfBox()
+        H.truthy(sy > 50 + G.stageH and sy + sh < G.floor.y, "a shelf leaves the stage and the floor showing")
+
+        -- the corners: L2 and L1 on the left, R1 and R2 on the right
+        local left, right = C2:cornerItems("NORMAL")
+        H.eq(left[1].w, "RECORD", "left: L2 RECORD")
+        H.eq(left[1].g[1][2][1], "L2", "left: the L2 cap")
+        H.eq(left[2].g[1][2][1], "L1", "left: then L1")
+        H.eq(right[1].g[1][2][1], "R1", "right: R1")
+        H.eq(right[#right].w, "LIVE FX", "right: then HOLD R2 LIVE FX")
+        local rl, _, _, rec = C2:cornerItems("REC_LATCH")
+        H.truthy(rec, "recording turns the left cell red")
+        H.eq(rl[1].tag, "REC", "REC tag first")
+        H.eq(rl[2].w, "STOP", "then L2 STOP")
+        local ml, mr = C2:cornerItems("MENU")
+        H.eq(#ml + #mr, 0, "the menu leaves the corners empty")
+        local el, er = C2:cornerItems("ERASE")
+        H.eq(#el, 1, "a settings page: its L1")
+        H.eq(#er, 0, "a shoulder that does nothing is left out")
+
+        -- every instrument's corners and the middle fit the top bar together
+        local white = { 1, 1, 1, 1 }
+        local orig = L.tracks[1].instrumentId
+        for _, inst in ipairs(Inst.catalog) do
+            Inst:swapTrackInstrument(1, inst.id)
+            L.activeTrack = 1
+            for _, mode in ipairs({ "NORMAL", "REC_LATCH", "REC_HOLD", "FX" }) do
+                local l, r, tint, rc = C2:cornerItems(mode)
+                local lw = C2:drawCornerCell(0, l, tint, rc, true)
+                local rw = C2:drawCornerCell(0, r, tint, false, true)
+                -- the tempo always fits; the chord pill too, resting or recording
+                -- (holding L2 on the widest labels it steps aside)
+                local tempo = C2:drawTopMiddle(0, false, true)
+                local full = C2:drawTopMiddle(0, true, true)
+                H.truthy(13 + lw + 16 + tempo + 16 + rw <= 627, inst.id .. " " .. mode .. ": corners and tempo fit")
+                if mode == "NORMAL" or mode == "REC_LATCH" then
+                    H.truthy(13 + lw + 16 + full + 16 + rw <= 627, inst.id .. " " .. mode .. ": and the chord")
+                end
+            end
+        end
+        Inst:swapTrackInstrument(1, orig)
+
+        -- the floor's rows fit beside the tracks, with the menu on the right
+        local x0 = C2:drawFloorTracks(12, 463, true) + 21
+        local menuW = C2:drawUnifiedHint(0, C2.FLOOR_MENU, white, true)
+        for key, hints in pairs(C2.FLOOR_HINTS) do
+            local _, n = C2:fitUnifiedRow(x0, 625 - menuW - 14, hints, white)
+            H.eq(n, #hints, key .. ": every floor hint fits")
+        end
+        -- the floor doesn't repeat the corners: no L1/R1 hint, no SELECT tap beside the tracks
+        for _, key in ipairs({ "MIX", "TRANSPORT", "SONG" }) do
+            for _, h in ipairs(C2:floorHints(key, key == "SONG" and "NORMAL" or key)) do
+                local g = h.g[1]
+                H.truthy(not (type(g) == "table" and g[2][1] == "L1" and h.g[2] == "/"), key .. ": no L1/R1 hint")
+            end
+        end
+        for _, h in ipairs(C2:floorHints("SONG", "NORMAL")) do
+            H.truthy(h.w ~= "CHORDS", "S page: SELECT is in the track list")
+        end
+        -- the stops SELECT steps through
+        local stops = C2:floorStops()
+        H.eq(#stops, 5, "1 2 3 4 C")
+        Song:setOn(true)
+        stops = C2:floorStops()
+        H.eq(stops[2], "S", "song mode: the track, then S")
+        Song:setOn(false)
+        -- a track-switch toast only repeats the floor: the hints stay
+        L:showToast("TRACK 2: HARP")
+        H.truthy(C2:floorSkipsToast(), "track toast skipped")
+        L:showToast("UNDONE: THE LAST TAKE")
+        H.truthy(not C2:floorSkipsToast(), "other toasts show")
+
+        -- draw every page and state in the new layout
+        love.draw()
+        H.tap("L2"); H.play(0.2); love.draw(); H.hold("L2"); H.play(0.6); love.draw(); H.release("L2"); H.tap("L2"); H.play(0.2)
+        H.hold("SELECT"); H.play(0.6); love.draw()
+        for _ = 1, 4 do H.tap("DOWN") end; H.play(0.1); love.draw()
+        H.tap("RIGHT"); H.play(0.1); love.draw()
+        H.hold("R2"); H.play(0.2); love.draw(); H.release("SELECT", "R2"); H.play(0.3)
+        H.hold("START"); H.play(0.6); love.draw(); H.tap("RIGHT"); love.draw(); H.release("START"); H.play(0.3)
+        H.hold("R2", "UP"); H.play(0.3); love.draw(); H.release("R2", "UP"); H.play(0.1)
+        H.hold("L2", "R2"); H.play(0.3); love.draw(); H.release("L2", "R2"); H.play(0.1)
+        H.hold("L1"); H.play(0.1); love.draw(); H.release("L1")
+        for _ = 1, 5 do H.tap("SELECT"); H.play(0.1); love.draw() end
+        L.countIn = true; H.tap("L2"); H.play(0.1); love.draw(); H.tap("L2"); L.countIn = false; H.play(0.1)
+        Song:setOn(true); H.play(0.2); love.draw(); Song:goToPage(); H.play(0.2); love.draw()
+        H.tap("L2"); H.play(0.2); love.draw(); H.tap("L2"); H.play(0.2)
+        Song:setOn(false); H.play(0.5)
+        H.hold("SELECT", "START"); H.play(1.1); H.release("SELECT", "START"); H.play(0.2); love.draw()
+        H.tap("A"); H.play(0.3)
+        H.truthy(not Modes.arm, "count-in cancelled")
+        C2:setMockOpt("LAYOUT", "CLASSIC")
+        H.eq(C2:geom().floor, nil, "back to CLASSIC")
+    end },
 }

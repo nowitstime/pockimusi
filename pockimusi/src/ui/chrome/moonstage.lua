@@ -26,7 +26,7 @@ local math_min, math_max = math.min, math.max
 
 return function(Chrome)
 
-local SX, SY, SW, SH = 9, 51, 622, 304      -- the stage, inside its frame
+local SX, SY, SW = 9, 51, 622              -- the stage, inside its frame (height: Chrome:geom)
 
 local WHITE = { 1, 1, 1, 1 }
 
@@ -336,7 +336,7 @@ function Chrome:drawMoonStage(def, instCol, lx, ly, rx, ry)
     -- MOON: a ground with a trace of the instrument's colour, then line art
     local ground = Config.shade(moonColor(instCol, 0.4), Chrome.STAGE_SHADE * 0.8)
     self:setColor(ground)
-    love.graphics.rectangle("fill", SX, SY, SW, SH, 6, 6)
+    love.graphics.rectangle("fill", SX, SY, SW, self:geom().stageH - 2, 6, 6)
     local line = moonColor(instCol, 0.18)
     local s = Config.COLORS.SILVER
     line = { (line[1] + s[1]) * 0.5, (line[2] + s[2]) * 0.5, (line[3] + s[3]) * 0.5 }

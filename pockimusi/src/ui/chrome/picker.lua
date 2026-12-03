@@ -78,11 +78,11 @@ function Chrome:drawPickerShelf()
     local items, idx = row.items, clamp(row.index or 1, 1, #row.items)
     local cur = items[idx]
     local a = clamp(picker.timer / 0.25, 0.0, 1.0)             -- fades out at the end
-    local X, Y, W, H = 8, 362, 624, 112
+    local X, Y, W, H = self:shelfBox()
 
     -- cover the deck, with the playhead's star that pokes out above it
     self:setColor(C.BG, a)
-    love.graphics.rectangle("fill", X - 1, Y - 5, W + 2, H + 7)
+    self:coverDeck()
     self:setColor(C.PANEL, a)
     love.graphics.rectangle("fill", X, Y, W, H, 6, 6)
     self:setColor(col, a)

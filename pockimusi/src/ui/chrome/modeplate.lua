@@ -39,21 +39,22 @@ Chrome.MOCK_OPTS = {
     BEND     = { "TICKS", "CARET", "DOT", "LINE" },
     LIFE     = { "OFF", "ON", "RING", "GLOW" },
     -- Testing submenu -> ONBOARDING
-    HINTS    = { "CLASSIC", "CAPSULE", "TAGGED", "SPLIT" },
+    HINTS    = { "CLASSIC", "CAPSULE", "TAGGED", "SPLIT", "UNIFIED", "CALM" },
+    LAYOUT   = { "CLASSIC", "CORNERS" },
 }
 
 Chrome.MOCK_OPT_ORDER = {
     "MOTION", "BOOT", "STATS",
     "ORNAMENT", "PAGES", "DRUMS",
     "LANES", "ROWS", "INK", "BEND", "LIFE",
-    "HINTS",
+    "HINTS", "LAYOUT",
 }
 
 Chrome.mockOpt = {
     MOTION = "ON", BOOT = "ON", STATS = "OFF",
     ORNAMENT = "FULL", PAGES = "MOON", DRUMS = "CORAL",
     LANES = "EVEN", ROWS = "BUTTON", INK = "STAR-RIBBON", BEND = "LINE", LIFE = "ON",
-    HINTS = "CLASSIC",
+    HINTS = "CLASSIC", LAYOUT = "CLASSIC",
 }
 
 Chrome.MOCK_WING_QUIET = { 0.54, 0.58, 0.66, 1.0 }
@@ -353,12 +354,12 @@ end
 
 function Chrome:mockModeBackdrop(def, instCol, mode)
     local C = Config.COLORS
-    local X, Y, W, Hh, CH = 8, 50, 624, 306, 12
+    local X, Y, W, Hh, CH = 8, 50, 624, self:geom().stageH, 12
     local edge = self:mockEdge(mode)
     self.haloDrawn = self:drawModeStage(def, instCol, 102, 188, 538, 188)
     if (self.mockOpt.PAGES or "MOON") ~= "MOON" then
         self:setColor(C.BG, 0.36)
-        love.graphics.rectangle("fill", 9, 51, 622, 304)
+        love.graphics.rectangle("fill", 9, 51, 622, Hh - 2)
     end
     local plate = chamferPts(184, 86, 272, 230, 10)
     self:setColor(C.BG, 0.72)

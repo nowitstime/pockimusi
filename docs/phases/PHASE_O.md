@@ -44,7 +44,7 @@ Part of [ROADMAP.md](../ROADMAP.md). Builds [FUTURE_PLANS.md](../FUTURE_PLANS.md
 
 ### O1 · Footer redesign 🔧 (test switch built)
 
-`MENU → FOOTER: HINTS` cycles four looks (src/ui/chrome/footer.lua):
+`MENU → FOOTER: HINTS` cycles six looks (src/ui/chrome/footer.lua):
 
 | Look | What it does |
 | :-- | :-- |
@@ -52,6 +52,8 @@ Part of [ROADMAP.md](../ROADMAP.md). Builds [FUTURE_PLANS.md](../FUTURE_PLANS.md
 | `CAPSULE` | A combo is one cap (`SELECT+START`), alternatives are one cap (`L1/R1`), a hold has a bar under its cap, plain gaps between hints |
 | `TAGGED` | Like `CAPSULE`, but a hold says `HOLD` in small letters before its cap |
 | `SPLIT` | The strip in two zones, `TAP` and `HOLD`, each named once |
+| `UNIFIED` | One grammar for every button (2026-12-02 mockup, "Pockimusi Button Hints"): keycap · face diamond by position (never by letter) · D-pad with lit arms and dim rest. Tap = the bare glyph; `HOLD` / `LET GO` / `2×` before it; together = one cap with `+` inside; either = `/` between two glyphs; add = `+` before a glyph. Space between hints, no separators. Hints for every page, and on the resting row an idle reveal (§O2 c): after 4 s without input it takes turns with a second row (`HOLD R2 LIVE FX` · `HOLD SELECT+R2 MIX` · `HOLD L2+R2 ERASE` · `START PAUSE` · `2× START TO BAR 1`). A row too wide for the device font drops trailing hints rather than overlapping |
+| `CALM` | `SPLIT`'s two zones drawn with the `UNIFIED` glyphs, with less in the row (2026-12-02). Taps on the left, holds on the right, one thin line between. The zone names are dim and said once; `TAP` appears only when a `HOLD` zone sits beside it. Resting row: `TAP` `L2` RECORD · `SELECT` NEXT TRACK ┃ `HOLD` `SELECT` SOUND · `SELECT+START` MENU. The menu is the door to the rest, so there's no idle second row. Other pages use the `UNIFIED` rows, split the same way |
 
 The new looks also change the content:
 
@@ -62,6 +64,18 @@ The new looks also change the content:
 - **To check on the device:** widths. The preview renderer uses DejaVu, and the device fonts may run wider, so `TAGGED` is the tightest fit.
 
 Next, once a look is picked: modifier-held hints everywhere (ROADMAP "Hints only for the held modifier"), and the same caps in toasts and the coach.
+
+**Layout test (2026-12-03).** `MENU → SCREEN: LAYOUT` switches between `CLASSIC` (today) and `CORNERS` (src/ui/chrome/corners.lua). `CORNERS` is "D with the gaps closed" from the layout mockups (the "Layout Ideas" canvas, round 5):
+
+| Band | What it shows |
+| :-- | :-- |
+| Top bar | The four shoulder buttons in its corners, the way they sit on the device: `L2` · `L1` on the left, `R1` · `R2` on the right, in cells tinted with the page's colour. While recording, the left cell turns red: `● REC` `L2` STOP. Count-in and song recording show there too. The middle has tempo and key over the beat dots and the loop length (`2 BARS`), plus the chord in a pill. The pill steps aside when the corners are too wide, which happens only on Slide while `L2` is held |
+| Stage | 35 px shorter: no hint strip inside it, and no shoulder chips on it |
+| Chord strip | Track C, taller, on its own under the stage. Empty: `NO CHORDS YET · PLAYING IN C MAJ` |
+| Deck | As before, 25 px higher |
+| Floor | `SELECT` ▸ the track you're on as a chip, then the other stops as numbers (`2 · 3 · 4 · C`; in song mode the track and `S`), then the page's hints, with `HOLD SELECT+START MENU` on the right. Resting: `HOLD SELECT SOUND` · `START PAUSE`. Recording: `HOLD L2 PUNCH-IN` · `HOLD L2+R2 ERASE`. Settings pages show their tag and hints, minus the `L1`/`R1` hint the corners already show. A toast takes the hints' place beside the tracks, except a track-switch toast, which only repeats the chip |
+
+Settings-page shelves (Track page sounds, pickers) cover the chord strip and the deck, so the floor stays visible. The corners are empty on the Track page, whose pill has `L1`/`R1`, and in the menu.
 
 ### O2 · Help that suits a device passed around ❓ (to workshop)
 

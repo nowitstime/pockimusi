@@ -484,11 +484,11 @@ function Chrome:drawStarRackShelf()
     local Catalog = Synth.Catalog
     local col = self:trackColor(track.slot) or Config.MODE_COLORS.TRACK
     local t = love.timer and love.timer.getTime and love.timer.getTime() or 0
-    local X, Y, W, H = 8, 362, 624, 112
+    local X, Y, W, H = self:shelfBox()
 
     -- Clear tape deck & playhead star behind shelf
     self:setColor(C.BG, 1.0)
-    love.graphics.rectangle("fill", X - 1, Y - 5, W + 2, H + 7)
+    self:coverDeck()
 
     -- Collect symmetrical 2-dial + plain-English header state
     local dials = {}

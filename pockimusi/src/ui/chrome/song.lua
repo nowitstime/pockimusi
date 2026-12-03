@@ -184,7 +184,8 @@ end
 function Chrome:drawSongStrip(lx, lw)
     local C = Config.COLORS
     local col, col2 = C.SONG, C.SONG_2
-    local y, h = 359, 14
+    local G = self:geom()
+    local y, h = G.laneY, G.laneH
     local cy = y + h * 0.5
     local rec = Song.recording
 

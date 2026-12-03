@@ -63,6 +63,7 @@ local Menu = {
         { id = "OPT", key = "BEND",     label = "DECK: BENDS",    hint = "HOW BENDS DRAW ON HELD NOTES" },
         { id = "OPT", key = "LIFE",     label = "DECK: LIFE",     hint = "NOTES FLARE, RING OR GLOW AS THEY PLAY" },
         { id = "OPT", key = "HINTS",    label = "FOOTER: HINTS",  hint = "FOOTER HINT STRIP STYLE" },
+        { id = "OPT", key = "LAYOUT",   label = "SCREEN: LAYOUT", hint = "SHOULDERS IN THE TOP CORNERS, HINTS ON THE FLOOR" },
         { id = "AUDIO_BENCH",           label = "AUDIO BENCH",    hint = "V2 C99 DSP BENCHMARK & DIAGNOSTICS" },
         { id = "SOUND_CHECK",           label = "SOUND CHECK",    hint = "A/B EVERY SOUND, V1 VS V2" },
         { id = "AUDIO_ENGINE",          label = "AUDIO ENGINE",   hint = "V2 (DEFAULT) OR V1 ON NEXT BOOT" },

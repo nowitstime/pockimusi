@@ -44,7 +44,8 @@ end
 -- Geometry for the consolidated DIVIDER deck (active lane opens on SOFT/FOCUS)
 function Chrome:deckGeom()
     local o = self.mockOpt or {}
-    local g = { div = 124, lx = 134, lw = 486, top = 381, bot = 469 }
+    local dy = self:geom().deckDy        -- CORNERS: the deck sits higher, the floor under it
+    local g = { div = 124, lx = 134, lw = 486, top = 381 + dy, bot = 469 + dy, dy = dy }
     local a = Looper.activeTrack
     local mode = (o.LANES == "FOCUS" or o.LANES == "SOFT") and a >= 1 and a <= 4 and o.LANES or nil
     local focus = mode and a or nil
@@ -315,9 +316,9 @@ function Chrome:drawTapeDeck()
     -- Chord Strip above the deck + CHAMFER frame
     self:drawLaneStrip(lx, lw, { hdr = g.div })
     self:setColor(C.PANEL)
-    love.graphics.polygon("fill", self.mockChamfer(8, 376, 624, 98, 7))
+    love.graphics.polygon("fill", self.mockChamfer(8, 376 + g.dy, 624, 98, 7))
     self:setColor(C.GRID)
-    love.graphics.polygon("line", self.mockChamfer(8.5, 376.5, 623, 97, 7))
+    love.graphics.polygon("line", self.mockChamfer(8.5, 376.5 + g.dy, 623, 97, 7))
     love.graphics.line(g.div, g.top, g.div, g.bot)
 
     -- Bar shading and beat/bar grid
@@ -463,7 +464,7 @@ function Chrome:drawTapeDeck()
 
     -- BAR playhead
     local px = lx + Looper.phase * lw
-    local y0 = 380
+    local y0 = 380 + g.dy
     local wakeW = math_min(14, px - lx)
     if wakeW > 1 then
         self:setColor(playCol, 0.08)
@@ -473,17 +474,18 @@ function Chrome:drawTapeDeck()
     end
     self:setColor(playCol)
     love.graphics.setLineWidth(1.5)
-    love.graphics.line(px, y0, px, 471)
+    love.graphics.line(px, y0, px, 471 + g.dy)
     love.graphics.setLineWidth(1)
     self:drawStarGlint(px, y0, 6.0, playCol, 1.0)
-    self:drawStarGlint(px, 471, 5.0, playCol, 0.9)
+    self:drawStarGlint(px, 471 + g.dy, 5.0, playCol, 0.9)
     self:drawDiamond(px, y0, 2.5, C.TEXT)
 
     -- Dim the deck while a settings page has focus
     local mode = Modes.current or "NORMAL"
     if mode == "TRACK" or mode == "TRANSPORT" or mode == "MIX" then
+        local ly = self:geom().laneY
         self:setColor(C.BG, 0.55)
-        love.graphics.rectangle("fill", 7, 358, 626, 117)
+        love.graphics.rectangle("fill", 7, ly - 1, 626, 476 + g.dy - ly)
     end
 end
 
@@ -500,8 +502,10 @@ function Chrome:drawLaneStrip(lx, lw, opt)
     local def = Instruments:getDefinition("lane")
     local col = self:trackColor(Looper.LANE)
     local isSel = (Looper.activeTrack == Looper.LANE)
-    local y, h = 359, 14
+    local G = self:geom()
+    local y, h = G.laneY, G.laneH
     local cy = y + h * 0.5
+    local tall = h >= 20                  -- CORNERS: a taller strip, bigger words
 
     self:setColor(C.BG)
     love.graphics.rectangle("fill", 8, y, 624, h, 4, 4)
@@ -511,17 +515,32 @@ function Chrome:drawLaneStrip(lx, lw, opt)
     if isSel then
         self:setColor(Config.shade(col, 0.24))
         love.graphics.rectangle("fill", 11, y + 2, hdr - 14, h - 4, 3, 3)
-        self:drawStarGlint(19, cy, 4.0, col, 1.0)
+        if tall then
+            self:setColor(col)
+            love.graphics.rectangle("fill", 12, y + 4, 2, h - 8, 1, 1)
+        end
+        self:drawStarGlint(tall and 20 or 19, cy, tall and 4.5 or 4.0, col, 1.0)
     else
-        self:drawDiamond(19, cy, 2.0, col)
+        self:drawDiamond(tall and 20 or 19, cy, 2.0, col)
     end
-    love.graphics.setFont(self.fontTiny)
     local fh = self:lineHeight(self.fontTiny)
     local ty = math_floor(cy - fh * 0.5)
-    self:setColor(isSel and C.TEXT or Config.shade(col, 0.8))
-    love.graphics.print("C CHORDS", 28, ty)
-    self:setColor(col)
-    love.graphics.print(Looper:getLaneBars() .. "B", 81, ty)
+    if tall then
+        local f = self.fontSmall
+        local nty = math_floor(cy - self:lineHeight(f) * 0.5)
+        love.graphics.setFont(f)
+        self:setColor(isSel and C.TEXT or Config.shade(col, 0.8))
+        love.graphics.print("C CHORDS", 29, nty)
+        self:setColor(col)
+        self:printBold(Looper:getLaneBars() .. "B", 29 + f:getWidth("C CHORDS") + 6, nty)
+    else
+        love.graphics.setFont(self.fontTiny)
+        self:setColor(isSel and C.TEXT or Config.shade(col, 0.8))
+        love.graphics.print("C CHORDS", 28, ty)
+        self:setColor(col)
+        love.graphics.print(Looper:getLaneBars() .. "B", 81, ty)
+    end
+    love.graphics.setFont(self.fontTiny)
     local laneT, loopT = Looper:getLaneTicks(), Looper:getLoopTicks()
     local passes = math.max(1, math_floor(laneT / loopT))
     local pass = (Looper.pass % passes) + 1
@@ -541,7 +560,18 @@ function Chrome:drawLaneStrip(lx, lw, opt)
 
     local spans = def:spans(lane.state, lane)
     local nowPos = Looper:lanePos() / laneT
-    if #spans == 0 then
+    if #spans == 0 and tall then
+        -- CORNERS: plain words, from the left
+        local f = self.fontTiny
+        local a, b = "NO CHORDS YET", "PLAYING IN " .. Theory:getKeyLabel()
+        local x = lx + 2
+        self:setColor(C.MUTED)
+        love.graphics.print(a, x, ty)
+        x = x + f:getWidth(a) + 8
+        self:drawDiamond(x, cy, 1.4, C.DIM)
+        self:setColor(C.MUTED, 0.75)
+        love.graphics.print(b, x + 8, ty)
+    elseif #spans == 0 then
         local msg = "EMPTY  -  PLAYS IN " .. Theory:getKeyLabel() .. "  (SELECT TO ADD)"
         self:setColor(C.MUTED, 0.65)
         love.graphics.print(msg, math_floor(lx + (lw - self.fontTiny:getWidth(msg)) * 0.5), ty)
@@ -558,10 +588,14 @@ function Chrome:drawLaneStrip(lx, lw, opt)
             love.graphics.rectangle("line", x0 + 0.5, y + 2, math_max(1, w - 1), h - 4, 2, 2)
             local name = Theory:chordName(sp.chord)
             local label = namesOnly and name or (name .. " " .. def:numeral(sp.chord))
-            if self.fontTiny:getWidth(label) > w - 4 then label = name end
-            if self.fontTiny:getWidth(label) <= w - 4 then
+            -- a tall strip has room for the bigger words where they fit
+            local f = (tall and self.fontSmall:getWidth(label) <= w - 6) and self.fontSmall or self.fontTiny
+            if f:getWidth(label) > w - 4 then label = name end
+            if f:getWidth(label) <= w - 4 then
+                love.graphics.setFont(f)
                 self:setColor(now and C.TEXT or col)
-                love.graphics.print(label, math_floor(x0 + 3), ty)
+                love.graphics.print(label, math_floor(x0 + (tall and 4 or 3)), math_floor(cy - self:lineHeight(f) * 0.5))
+                love.graphics.setFont(self.fontTiny)
             end
         end
     end

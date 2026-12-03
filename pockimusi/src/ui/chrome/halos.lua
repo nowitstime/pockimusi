@@ -394,7 +394,7 @@ function Chrome:drawStageMood(def, col, lx, ly, rx, ry)
     local shade = Config.shade
     local stage = shade(col, self.STAGE_SHADE)
     self:setColor(stage)
-    love.graphics.rectangle("fill", 9, 51, 622, 304, 6, 6)
+    love.graphics.rectangle("fill", 9, 51, 622, self:geom().stageH - 2, 6, 6)
     local halo = self:haloFor(def)
     if not halo then return false end
     local clip = Display:pushClip(9, 51, 622, 271)
