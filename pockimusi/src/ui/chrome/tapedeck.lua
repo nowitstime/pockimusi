@@ -505,7 +505,6 @@ function Chrome:drawLaneStrip(lx, lw, opt)
     local G = self:geom()
     local y, h = G.laneY, G.laneH
     local cy = y + h * 0.5
-    local tall = h >= 20                  -- CORNERS: a taller strip, bigger words
 
     self:setColor(C.BG)
     love.graphics.rectangle("fill", 8, y, 624, h, 4, 4)
@@ -515,31 +514,17 @@ function Chrome:drawLaneStrip(lx, lw, opt)
     if isSel then
         self:setColor(Config.shade(col, 0.24))
         love.graphics.rectangle("fill", 11, y + 2, hdr - 14, h - 4, 3, 3)
-        if tall then
-            self:setColor(col)
-            love.graphics.rectangle("fill", 12, y + 4, 2, h - 8, 1, 1)
-        end
-        self:drawStarGlint(tall and 20 or 19, cy, tall and 4.5 or 4.0, col, 1.0)
+        self:drawStarGlint(19, cy, 4.0, col, 1.0)
     else
-        self:drawDiamond(tall and 20 or 19, cy, 2.0, col)
+        self:drawDiamond(19, cy, 2.0, col)
     end
     local fh = self:lineHeight(self.fontTiny)
     local ty = math_floor(cy - fh * 0.5)
-    if tall then
-        local f = self.fontSmall
-        local nty = math_floor(cy - self:lineHeight(f) * 0.5)
-        love.graphics.setFont(f)
-        self:setColor(isSel and C.TEXT or Config.shade(col, 0.8))
-        love.graphics.print("C CHORDS", 29, nty)
-        self:setColor(col)
-        self:printBold(Looper:getLaneBars() .. "B", 29 + f:getWidth("C CHORDS") + 6, nty)
-    else
-        love.graphics.setFont(self.fontTiny)
-        self:setColor(isSel and C.TEXT or Config.shade(col, 0.8))
-        love.graphics.print("C CHORDS", 28, ty)
-        self:setColor(col)
-        love.graphics.print(Looper:getLaneBars() .. "B", 81, ty)
-    end
+    love.graphics.setFont(self.fontTiny)
+    self:setColor(isSel and C.TEXT or Config.shade(col, 0.8))
+    love.graphics.print("C CHORDS", 28, ty)
+    self:setColor(col)
+    love.graphics.print(Looper:getLaneBars() .. "B", 81, ty)
     love.graphics.setFont(self.fontTiny)
     local laneT, loopT = Looper:getLaneTicks(), Looper:getLoopTicks()
     local passes = math.max(1, math_floor(laneT / loopT))
@@ -560,18 +545,7 @@ function Chrome:drawLaneStrip(lx, lw, opt)
 
     local spans = def:spans(lane.state, lane)
     local nowPos = Looper:lanePos() / laneT
-    if #spans == 0 and tall then
-        -- CORNERS: plain words, from the left
-        local f = self.fontTiny
-        local a, b = "NO CHORDS YET", "PLAYING IN " .. Theory:getKeyLabel()
-        local x = lx + 2
-        self:setColor(C.MUTED)
-        love.graphics.print(a, x, ty)
-        x = x + f:getWidth(a) + 8
-        self:drawDiamond(x, cy, 1.4, C.DIM)
-        self:setColor(C.MUTED, 0.75)
-        love.graphics.print(b, x + 8, ty)
-    elseif #spans == 0 then
+    if #spans == 0 then
         local msg = "EMPTY  -  PLAYS IN " .. Theory:getKeyLabel() .. "  (SELECT TO ADD)"
         self:setColor(C.MUTED, 0.65)
         love.graphics.print(msg, math_floor(lx + (lw - self.fontTiny:getWidth(msg)) * 0.5), ty)
@@ -588,14 +562,10 @@ function Chrome:drawLaneStrip(lx, lw, opt)
             love.graphics.rectangle("line", x0 + 0.5, y + 2, math_max(1, w - 1), h - 4, 2, 2)
             local name = Theory:chordName(sp.chord)
             local label = namesOnly and name or (name .. " " .. def:numeral(sp.chord))
-            -- a tall strip has room for the bigger words where they fit
-            local f = (tall and self.fontSmall:getWidth(label) <= w - 6) and self.fontSmall or self.fontTiny
-            if f:getWidth(label) > w - 4 then label = name end
-            if f:getWidth(label) <= w - 4 then
-                love.graphics.setFont(f)
+            if self.fontTiny:getWidth(label) > w - 4 then label = name end
+            if self.fontTiny:getWidth(label) <= w - 4 then
                 self:setColor(now and C.TEXT or col)
-                love.graphics.print(label, math_floor(x0 + (tall and 4 or 3)), math_floor(cy - self:lineHeight(f) * 0.5))
-                love.graphics.setFont(self.fontTiny)
+                love.graphics.print(label, math_floor(x0 + 3), ty)
             end
         end
     end

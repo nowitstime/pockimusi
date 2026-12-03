@@ -8,7 +8,7 @@
 --            page's colour; tempo, key, beat dots, loop length and the chord
 --            in the middle
 --   stage    shorter: no hint strip inside it, no shoulder chips on it
---   chords   track C's strip, taller, on its own under the stage
+--   chords   track C's strip, as thin as CLASSIC's, on its own under the stage
 --   deck     the four lanes, as before
 --   floor    the hands' bar at the bottom: SELECT stepping through the
 --            tracks, then the page's hints, the menu on the right; a toast
@@ -32,7 +32,8 @@ return function(Chrome)
 -- Where things sit in each layout (CLASSIC is today's screen)
 Chrome.LAYOUTS = {
     CLASSIC = { stageH = 306, laneY = 359, laneH = 14, deckDy = 0, shelfY = 362 },
-    CORNERS = { stageH = 272, laneY = 325, laneH = 23, deckDy = -25, shelfY = 331,
+    -- the chord strip as thin as CLASSIC's (2026-12-03); the stage keeps the room
+    CORNERS = { stageH = 281, laneY = 334, laneH = 14, deckDy = -25, shelfY = 335,
                 floor = { y = 452, h = 23 } },
 }
 

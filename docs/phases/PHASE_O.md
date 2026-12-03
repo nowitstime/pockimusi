@@ -70,8 +70,8 @@ Next, once a look is picked: modifier-held hints everywhere (ROADMAP "Hints only
 | Band | What it shows |
 | :-- | :-- |
 | Top bar | The four shoulder buttons in its corners, the way they sit on the device: `L2` · `L1` on the left, `R1` · `R2` on the right, in cells tinted with the page's colour. While recording, the left cell turns red: `● REC` `L2` STOP. Count-in and song recording show there too. The middle has tempo and key over the beat dots and the loop length (`2 BARS`), plus the chord in a pill. The pill steps aside when the corners are too wide, which happens only on Slide while `L2` is held |
-| Stage | 35 px shorter: no hint strip inside it, and no shoulder chips on it |
-| Chord strip | Track C, taller, on its own under the stage. Empty: `NO CHORDS YET · PLAYING IN C MAJ` |
+| Stage | 26 px shorter: no hint strip inside it, and no shoulder chips on it |
+| Chord strip | Track C, on its own under the stage, as thin as CLASSIC's and drawn the same way (2026-12-03: the taller strip, with bigger type, clipped its labels and felt heavy) |
 | Deck | As before, 25 px higher |
 | Floor | `SELECT` ▸ the track you're on as a chip, then the other stops as numbers (`2 · 3 · 4 · C`; in song mode the track and `S`), then the page's hints, with `HOLD SELECT+START MENU` on the right. Resting: `HOLD SELECT SOUND` · `START PAUSE`. Recording: `HOLD L2 PUNCH-IN` · `HOLD L2+R2 ERASE`. Settings pages show their tag and hints, minus the `L1`/`R1` hint the corners already show. A toast takes the hints' place beside the tracks, except a track-switch toast, which only repeats the chip |
 
