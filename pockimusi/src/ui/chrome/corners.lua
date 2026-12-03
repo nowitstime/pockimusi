@@ -245,9 +245,68 @@ function Chrome:drawCornerCell(x, items, tint, rec, dry)
     return w
 end
 
+-- TEST: TOP BAR MIDDLE (2026-12-03). FULL is the middle below. NO-CHORD drops
+-- the chord pill (the chord strip shows the chord). PULSE is one line, tempo
+-- and key, with one star that pulses on the beat in place of the beat dots
+-- and loop length (the deck's playhead shows where you are). BARE: tempo and
+-- key alone.
+function Chrome:topMiddleStyle()
+    return (self.mockOpt and self.mockOpt.TOPBAR) or "FULL"
+end
+
+-- PULSE's star: bigger on the bar's first beat, red while recording
+function Chrome:drawBeatPulse(cx, cy, instCol, rec)
+    local C = Config.COLORS
+    if not Looper.playing then
+        self:drawDiamond(cx, cy, 2.2, C.DIM)
+        return
+    end
+    local env = 1 - (Looper.tick % Looper.PPQN) / Looper.PPQN
+    env = env * env
+    local isBar = ((Looper.currentBeat - 1) % 4 == 0)
+    local col = rec and C.RED or (isBar and instCol or C.TEXT)
+    local r = isBar and (4 + 4 * env) or (3 + 2.5 * env)
+    self:drawStarGlint(cx, cy, r, col, 0.55 + 0.45 * env)
+end
+
+-- PULSE and BARE: tempo and key on one line (the song's pattern after them)
+function Chrome:drawTopLine(x, pulse, dry)
+    local C = Config.COLORS
+    local Song = package.loaded["src.song"]
+    local fs = self.fontSmall
+    local bpm, key = string.format("%d BPM", Looper.bpm), Theory:getKeyLabel()
+    local slot
+    if Song and Song:isOn() then slot = require("src.session").patternSlot or "-" end
+    local lead = pulse and 17 or 0
+    local w = lead + fs:getWidth(bpm) + 9 + fs:getWidth(key) + (slot and (9 + fs:getWidth(slot)) or 0)
+    if dry then return w end
+    local mid = self.CORNER_MID
+    local mode = Modes.current or "NORMAL"
+    if pulse then
+        self:drawBeatPulse(x + 7, mid, self:trackColor(Looper.activeTrack), mode == "REC_LATCH" or mode == "REC_HOLD")
+    end
+    love.graphics.setFont(fs)
+    local ty = math_floor(mid - self:lineHeight(fs) * 0.5)
+    local tx = x + lead
+    self:setColor(C.TEXT)
+    love.graphics.print(bpm, tx, ty)
+    tx = tx + fs:getWidth(bpm) + 9
+    self:setColor(C.CYAN)
+    love.graphics.print(key, tx, ty)
+    if slot then
+        tx = tx + fs:getWidth(key) + 9
+        self:setColor(C.SONG)
+        self:printBold(slot, tx, ty)
+    end
+    return w
+end
+
 -- The middle: tempo and key over the beat dots and loop length; the chord
 -- in a pill beside them. Returns the width (dry = measure only)
 function Chrome:drawTopMiddle(x, withChord, dry)
+    local style = self:topMiddleStyle()
+    if style == "PULSE" or style == "BARE" then return self:drawTopLine(x, style == "PULSE", dry) end
+    if style ~= "FULL" then withChord = false end
     local C = Config.COLORS
     local Song = package.loaded["src.song"]
     local fs, ft = self.fontSmall, self.fontTiny
@@ -314,7 +373,8 @@ end
 
 -- TEST: TEMPO DOOR. The tempo block is what the Clock page edits, so it shows
 -- the way in: while START is held it's outlined and a line fills under it
--- (full once the page is open). ON also keeps a START cap beside it.
+-- (full once the page is open). CELL keeps it in a quiet cell like the
+-- corners', which lights the same way; ON also keeps a START cap beside it.
 -- x = the tempo block's left, capW = the room left of it for the cap
 function Chrome:drawTempoDoor(x, capW, door, mode)
     local C = Config.COLORS
@@ -326,6 +386,18 @@ function Chrome:drawTempoDoor(x, capW, door, mode)
         frac = clamp(Input.startHoldTime / Modes.TRANSPORT_HOLD, 0, 1)
     end
     local tempoW = self:drawTopMiddle(0, false, true)
+    if door == "CELL" then
+        local x0, x1 = x - self.CORNER_PAD - 1, x + tempoW + self.CORNER_PAD + 1
+        self:setColor(Config.shade(col, frac and 0.16 or 0.07))
+        love.graphics.rectangle("fill", x0, CELL_Y, x1 - x0, CELL_H, 4, 4)
+        self:setColor(Config.shade(col, frac and 0.85 or 0.3))
+        love.graphics.rectangle("line", x0 + 0.5, CELL_Y + 0.5, x1 - x0 - 1, CELL_H - 1, 4, 4)
+        if frac then
+            self:setColor(col)
+            love.graphics.rectangle("fill", x0 + 4, CELL_Y + CELL_H - 2.5, (x1 - x0 - 8) * frac, 1.5)
+        end
+        return
+    end
     local x0, x1 = x - capW - 5, x + tempoW + 6
     if frac then
         self:setColor(col, 0.08)
@@ -377,7 +449,7 @@ function Chrome:drawCornersTopBar()
     -- first when it doesn't fit), with room for the door's START cap
     local door = self.mockOpt and self.mockOpt.DOOR or "OFF"
     local capW = (door == "ON") and (self:drawUnifiedCap(0, { "START" }, C.MUTED, true) + 9) or 0
-    local room = rx - lx - 16 - capW
+    local room = rx - lx - 16 - capW - ((door == "CELL") and 18 or 0)
     local withChord = self:drawTopMiddle(0, true, true) <= room
     local w = self:drawTopMiddle(0, withChord, true) + capW
     local x = math_floor(lx + (rx - lx - w) * 0.5) + capW

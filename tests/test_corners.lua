@@ -147,4 +147,32 @@ return {
         Chrome.mockOpt.LAYOUT = "CLASSIC"
         H.truthy(frame()["C CHORDS"], "CLASSIC keeps its letter")
     end },
+
+    { "the top bar's middle: less of it for each step of TOP BAR", function()
+        local _, frame, Chrome = bootCapturing()
+        local L = require("src.looper")
+        local bpm = string.format("%d BPM", L.bpm)
+        local loop = (L.bars == 1) and "1 BAR" or (L.bars .. " BARS")
+        H.eq(Chrome.mockOpt.TOPBAR, "FULL", "FULL by default")
+        local seen = frame()
+        H.truthy(seen["CHORD"] and seen[loop] and seen[bpm], "FULL: the chord pill, the loop length, the tempo")
+        Chrome.mockOpt.TOPBAR = "NO-CHORD"
+        seen = frame()
+        H.falsy(seen["CHORD"], "NO-CHORD: no pill")
+        H.truthy(seen[loop], "the beat dots and loop length stay")
+        for _, style in ipairs({ "PULSE", "BARE" }) do
+            Chrome.mockOpt.TOPBAR = style
+            seen = frame()
+            H.falsy(seen["CHORD"] or seen[loop], style .. ": no pill, no loop length")
+            H.truthy(seen[bpm], style .. ": the tempo")
+        end
+        -- PULSE's star while stopped and recording, and the door's cell
+        Chrome.mockOpt.TOPBAR = "PULSE"
+        L:setPlaying(false); frame()
+        L:setPlaying(true); H.tap("L2"); frame()
+        Chrome.mockOpt.DOOR = "CELL"
+        frame()
+        H.hold("START"); frame()
+        H.release("START"); H.play(0.1)
+    end },
 }
