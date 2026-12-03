@@ -77,6 +77,15 @@ Next, once a look is picked: modifier-held hints everywhere (ROADMAP "Hints only
 
 Settings-page shelves (Track page sounds, pickers) cover the chord strip and the deck, so the floor stays visible. The corners are empty on the Track page, whose pill has `L1`/`R1`, and in the menu.
 
+**CORNERS tests (2026-12-03, round 2 of the "Pockimusi Corners Ideas" canvas).** Four switches in `MENU → TEST`, under ONBOARDING:
+
+| Switch | Values (default first in bold) | What it does |
+| :-- | :-- | :-- |
+| `HOLDS: FILL` | **ON** / OFF | A hold hint's cap fills from the left while its key is held, as far as the hold has gone: `SELECT` to the Sound page (0.18 s), `START` to the Clock (0.22 s), `SELECT+START` to the menu (0.3 s). While both are held only the menu's cap fills. `START PAUSE` reads `START CLOCK` while `START` is held, so the hold that opens the Clock shows. The holds are short, so the fill is a quick sweep |
+| `TEMPO: DOOR` | **OFF** / HOLD / ON | The tempo block is what the Clock page edits, so it shows the way in. HOLD: nothing at rest; while `START` is held the block is outlined and a line fills under it, full once the page is open. ON: also a `START` cap beside the block all the time. Kept off by default: the top bar is busy enough already |
+| `TOASTS` | **QUIET** / ALL | QUIET: toasts that only repeat the corners or the floor stay off the floor, so the hints stay up: `RECORD LATCHED` (the L2 cell flashes red for 0.5 s instead), `COUNT-IN` (the corner counts already), `RECORD STOPPED` (the L2 cell says what the take kept, `+12 NOTES` in the track's colour or a dim `NO NOTES`, for 1.5 s), and the boot's `READY - TAP [SELECT]…` (SELECT and the stops pulse instead). `RECORD STOPPED - 12 NOTES` is the toast's text either way: the notes still on the tracks from every take since `L2` started the recording |
+| `TRACK C: MARK` | **LETTER** / TRIAD | TRIAD: track C's letter becomes three small diamonds, the chord's three notes, in a digit's room on the floor; its chip reads `CHORDS` and its strip `CHORDS 4B`. CORNERS only. A different default key was also mocked (the C clashes only when the key or a chord is C; D major's chords have no C) |
+
 ### O2 · Help that suits a device passed around ❓ (to workshop)
 
 Hints that retire per learner are out (§1). Options that behave the same for everyone:

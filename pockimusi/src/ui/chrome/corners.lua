@@ -75,6 +75,38 @@ local function shoulderHint(label, col)
     return { g = { capOf(key) }, w = text, c = col }
 end
 
+-- TEST: TOASTS = QUIET. Toasts that only say what the corners or the floor
+-- show already stay off the floor; the corners answer in their place (the L2
+-- cell flashes on a latch and shows what a take kept; SELECT pulses at boot)
+Chrome.QUIET_TOASTS = { "^%[REC%] RECORD LATCHED", "^COUNT%-IN:", "^RECORD STOPPED", "^READY %- TAP %[SELECT%]" }
+Chrome.QUIET_FLASH = 0.5        -- seconds the L2 cell flashes after a latch
+Chrome.QUIET_RESULT = 1.5       -- seconds it shows what the take kept
+function Chrome:quietToasts()
+    return self.mockOpt and self.mockOpt.TOASTS == "QUIET"
+end
+
+-- The showing toast's age in seconds if its text matches pattern (nil if not)
+function Chrome:toastAge(pattern)
+    if (Looper.toastTimer or 0) <= 0 then return nil end
+    local text = Looper.toastText or ""
+    if pattern and not text:find(pattern) then return nil end
+    return math_max(0, self.TOAST_TIME - Looper.toastTimer), text
+end
+
+-- TEST: TRACK C MARK = TRIAD. Three small diamonds, the chord's three notes,
+-- in the room of a digit, where the letter C would be
+Chrome.TRIAD_W = 9
+function Chrome:triadMark()
+    return self.mockOpt and self.mockOpt.TRACKC == "TRIAD" and self.mockOpt.LAYOUT == "CORNERS"
+end
+function Chrome:drawTriadMark(cx, cy, col, s)
+    s = s or 1
+    local r = 1.9 * s
+    self:drawDiamond(cx, cy - 2.4 * s, r, col)
+    self:drawDiamond(cx - 2.7 * s, cy + 2.2 * s, r, col)
+    self:drawDiamond(cx + 2.7 * s, cy + 2.2 * s, r, col)
+end
+
 -- ============================================================================
 -- TOP BAR (y 6..44): shoulder corners, the music in the middle
 -- ============================================================================
@@ -131,6 +163,16 @@ function Chrome:cornerItems(mode)
             l2("RECORD")
         end
         if rec then left[#left].cap = C.RED end
+        -- quiet toasts: just after RECORD STOPPED, the cell says what the take kept
+        local age, text = self:toastAge("^RECORD STOPPED")
+        if age and age < self.QUIET_RESULT and self:quietToasts() and #left == 1 then
+            local n = tonumber(text:match("(%d+) NOTE"))
+            if n then
+                left[1] = { g = { K("L2") }, w = "+" .. n .. (n == 1 and " NOTE" or " NOTES"), c = instCol }
+            elseif text:find("NO NOTES") then
+                left[1] = { g = { K("L2") }, w = "NO NOTES", c = C.MUTED }
+            end
+        end
         left[#left + 1] = L1
         right[#right + 1] = R1
         if mode == "REC_HOLD" then
@@ -270,24 +312,77 @@ function Chrome:drawTopMiddle(x, withChord, dry)
     return w
 end
 
+-- TEST: TEMPO DOOR. The tempo block is what the Clock page edits, so it shows
+-- the way in: while START is held it's outlined and a line fills under it
+-- (full once the page is open). ON also keeps a START cap beside it.
+-- x = the tempo block's left, capW = the room left of it for the cap
+function Chrome:drawTempoDoor(x, capW, door, mode)
+    local C = Config.COLORS
+    local col = Config.MODE_COLORS.TRANSPORT or C.SILVER
+    local frac
+    if mode == "TRANSPORT" then
+        frac = 1
+    elseif Input.down.START and not Input.down.SELECT then
+        frac = clamp(Input.startHoldTime / Modes.TRANSPORT_HOLD, 0, 1)
+    end
+    local tempoW = self:drawTopMiddle(0, false, true)
+    local x0, x1 = x - capW - 5, x + tempoW + 6
+    if frac then
+        self:setColor(col, 0.08)
+        love.graphics.rectangle("fill", x0, 9, x1 - x0, 32, 6, 6)
+        self:setColor(col, 0.85)
+        love.graphics.rectangle("line", x0 + 0.5, 9.5, x1 - x0 - 1, 31, 6, 6)
+        self:setColor(col)
+        love.graphics.rectangle("fill", x0 + 4, 38, (x1 - x0 - 8) * frac, 1.5)
+    end
+    if door == "ON" then
+        self:atHintLine(self.CORNER_MID, function()
+            self:drawUnifiedCap(x - capW, { "START" }, frac and col or Config.shade(col, 0.6), false, frac)
+        end)
+    end
+end
+
+-- The L2 cell flashes red just after record latches (quiet toasts)
+function Chrome:drawLatchFlash(w)
+    local C = Config.COLORS
+    local age = self:quietToasts() and self:toastAge("^%[REC%] RECORD LATCHED")
+    if not age or age >= self.QUIET_FLASH then return end
+    local a = 1 - age / self.QUIET_FLASH
+    self:setColor(C.RED, 0.9 * a)
+    love.graphics.setLineWidth(2)
+    love.graphics.rectangle("line", 11, 9, w + 4, 32, 6, 6)
+    self:setColor(C.RED, 0.3 * a)
+    love.graphics.setLineWidth(4)
+    love.graphics.rectangle("line", 8.5, 6.5, w + 9, 37, 8, 8)
+    love.graphics.setLineWidth(1)
+end
+
 function Chrome:drawCornersTopBar()
     local C = Config.COLORS
     local mode = Modes.current or "NORMAL"
     self:drawFrame(8, 6, 624, 38, C.GRID, 1)
     local left, right, tint, rec = self:cornerItems(mode)
     local lx, rx = 14, 626
-    if #left > 0 then lx = 13 + self:drawCornerCell(13, left, tint, rec) end
+    if #left > 0 then
+        local w = self:drawCornerCell(13, left, tint, rec)
+        self:drawLatchFlash(w)
+        lx = 13 + w
+    end
     if #right > 0 then
         local w = self:drawCornerCell(0, right, tint, false, true)
         rx = 627 - w
         self:drawCornerCell(rx, right, tint, false)
     end
     -- the middle, centred in the room between the cells (the chord pill goes
-    -- first when it doesn't fit)
-    local room = rx - lx - 16
+    -- first when it doesn't fit), with room for the door's START cap
+    local door = self.mockOpt and self.mockOpt.DOOR or "OFF"
+    local capW = (door == "ON") and (self:drawUnifiedCap(0, { "START" }, C.MUTED, true) + 9) or 0
+    local room = rx - lx - 16 - capW
     local withChord = self:drawTopMiddle(0, true, true) <= room
-    local w = self:drawTopMiddle(0, withChord, true)
-    self:drawTopMiddle(math_floor(lx + (rx - lx - w) * 0.5), withChord)
+    local w = self:drawTopMiddle(0, withChord, true) + capW
+    local x = math_floor(lx + (rx - lx - w) * 0.5) + capW
+    if door ~= "OFF" then self:drawTempoDoor(x, capW, door, mode) end
+    self:drawTopMiddle(x, withChord)
 end
 
 -- ============================================================================
@@ -295,9 +390,9 @@ end
 -- tracks
 -- ============================================================================
 Chrome.FLOOR_HINTS = {
-    NORMAL      = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE" } },
-    NORMAL_SONG = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE" } },
-    MENU_HOLD   = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE" } },
+    NORMAL      = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE", held = "CLOCK" } },
+    NORMAL_SONG = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE", held = "CLOCK" } },
+    MENU_HOLD   = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE", held = "CLOCK" } },
     REC_LATCH   = { { g = { K("L2") }, w = "PUNCH-IN", how = "hold", cap = "rec", c = Config.COLORS.TEXT },
                     { g = { K("L2", "R2") }, w = "ERASE", how = "hold", cap = "rec", c = Config.COLORS.TEXT } },
     REC_HOLD    = {},           -- +R2 ERASE is in the right corner, with R2
@@ -355,11 +450,16 @@ end
 function Chrome:drawFloorTracks(x, mid, dry)
     local C = Config.COLORS
     local fs = self.fontSmall
+    local x0 = x
+    -- quiet toasts: at boot SELECT and the stops pulse in place of READY - TAP [SELECT]
+    local bootAge = not dry and self:quietToasts() and self:toastAge("^READY %- TAP %[SELECT%]")
+    local pulse = bootAge and (0.5 - 0.5 * math.cos(bootAge * 2 * math.pi / 1.2)) * clamp(Looper.toastTimer / 0.3, 0, 1)
     if dry then
         x = x + self:drawUnifiedCap(x, { "SELECT" }, C.MUTED, true) + 7
     else
-        x = x + self:drawUnifiedCap(x, { "SELECT" }, C.MUTED) + 7
+        x = x + self:drawUnifiedCap(x, { "SELECT" }, (pulse and pulse > 0.5) and C.TEXT or C.MUTED) + 7
     end
+    local triad = self:triadMark()
     local stops, active = self:floorStops()
     for i, s in ipairs(stops) do
         if i > 1 then x = x + 7 end
@@ -372,8 +472,9 @@ function Chrome:drawFloorTracks(x, mid, dry)
             -- track C as its strip names it
             name = (t and t.isLane) and "CHORDS" or (t and (t.shortName or t.name) or "TRK")
         end
+        local mark = triad and s == Looper.LANE
         if s == active then
-            local text = num .. " " .. name
+            local text = mark and name or (num .. " " .. name)
             local w = 6 + 8 + 5 + fs:getWidth(text) + 6
             if not dry then
                 local h = 17
@@ -382,12 +483,20 @@ function Chrome:drawFloorTracks(x, mid, dry)
                 love.graphics.rectangle("fill", x, y, w, h, 3, 3)
                 self:setColor(col)
                 love.graphics.rectangle("fill", x, y + 2, 2, h - 4, 1, 1)
-                self:drawStarGlint(x + 10, mid, 4.5, col, 1.0)
+                if mark then
+                    self:drawTriadMark(x + 10, mid, col)
+                else
+                    self:drawStarGlint(x + 10, mid, 4.5, col, 1.0)
+                end
                 love.graphics.setFont(fs)
                 self:setColor(C.TEXT)
                 love.graphics.print(text, x + 19, math_floor(mid - self:lineHeight(fs) * 0.5))
             end
             x = x + w
+        elseif mark then
+            -- the mark alone, as wide as a diamond and a digit
+            if not dry then self:drawTriadMark(x + 5, mid, col) end
+            x = x + self.TRIAD_W + 2
         else
             if not dry then
                 self:drawDiamond(x + 2.5, mid, 2.2, col)
@@ -397,6 +506,15 @@ function Chrome:drawFloorTracks(x, mid, dry)
             end
             x = x + 8 + fs:getWidth(num) + 1
         end
+    end
+    if pulse and pulse > 0 then
+        self:setColor(C.TEXT, 0.5 * pulse)
+        love.graphics.setLineWidth(1.5)
+        love.graphics.rectangle("line", x0 - 3, mid - 10, x - x0 + 6, 20, 5, 5)
+        self:setColor(C.TEXT, 0.15 * pulse)
+        love.graphics.setLineWidth(4)
+        love.graphics.rectangle("line", x0 - 4, mid - 11, x - x0 + 8, 22, 6, 6)
+        love.graphics.setLineWidth(1)
     end
     return x
 end
@@ -429,10 +547,16 @@ function Chrome:drawFloorToast(x, right, mid, y, h, instCol)
 end
 
 -- Does this toast only repeat what the floor shows (the track you just
--- stepped to)? Then the hints stay.
+-- stepped to), or with quiet toasts what the corners do? Then the hints stay.
 function Chrome:floorSkipsToast()
-    local kind = self:readToast(Looper.toastText or "", Config.COLORS.TEXT)
-    return kind == "track"
+    local text = Looper.toastText or ""
+    if self:readToast(text, Config.COLORS.TEXT) == "track" then return true end
+    if self:quietToasts() then
+        for _, p in ipairs(self.QUIET_TOASTS) do
+            if text:find(p) then return true end
+        end
+    end
+    return false
 end
 
 function Chrome:drawFloor()

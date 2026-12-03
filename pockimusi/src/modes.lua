@@ -121,6 +121,7 @@ local function updateCountIn()
         cancelCountIn()
         Input.recLatched = true
         Looper:beginRecordingTake()
+        Modes.takeFrom = Looper.currentTakeId
         Looper:showToast("[REC] RECORD LATCHED (TAP L2 TO STOP)")
     else
         arm.dist = dist
@@ -161,12 +162,23 @@ function Modes:followWarning()
     return "FOLLOW OFF - THESE NOTES STAY PUT WHEN THE CHORDS CHANGE"
 end
 
+-- "RECORD STOPPED - 12 NOTES": what the recording kept, every take since L2
+-- started it
+function Modes:stoppedToast()
+    if not self.takeFrom then return "RECORD STOPPED" end
+    local n = Looper:countTakeNotes(self.takeFrom)
+    if n == 0 then return "RECORD STOPPED - NO NOTES" end
+    return string.format("RECORD STOPPED - %d NOTE%s", n, n == 1 and "" or "S")
+end
+
 local function updateRecord()
     updateCountIn()
     updateRecPass()
     if Menu:isActive() then return end             -- L2 does nothing in the menu
     if Input.pressed.L2 then
         Looper:beginRecordingTake()
+        -- the first take of this recording (RECORD STOPPED counts from it)
+        if not Input.recLatched and not Modes.arm then Modes.takeFrom = Looper.currentTakeId end
         Modes.warned = Modes:followWarning()
         if Modes.warned then Looper:showToast(Modes.warned) end
     end
@@ -189,7 +201,7 @@ local function updateRecord()
             startCountIn()
         else
             Input.recLatched = not Input.recLatched
-            Looper:showToast(Input.recLatched and (Modes.warned or "[REC] RECORD LATCHED (TAP L2 TO STOP)") or "RECORD STOPPED")
+            Looper:showToast(Input.recLatched and (Modes.warned or "[REC] RECORD LATCHED (TAP L2 TO STOP)") or Modes:stoppedToast())
         end
     elseif not used and Input.recLatched and Input.l2HoldTime >= Modes.TAP_MAX then
         -- Releasing a held punch-in also clears the latch

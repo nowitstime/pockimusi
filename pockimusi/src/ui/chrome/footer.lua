@@ -397,9 +397,29 @@ Chrome.HINT_IDLE_AFTER = 4.0     -- seconds without input before the second row
 Chrome.HINT_IDLE_SWAP = 4.0      -- then the rows take turns this long each
 Chrome.HINT_GAP_MAX, Chrome.HINT_GAP_MIN = 14, 7
 
+-- How far a held key has gone towards what holding it opens (TEST: HOLDS
+-- FILL, 2026-12-03): SELECT the Sound page, START the Clock, both the menu.
+-- nil when they aren't held (or the test is off); 0, false for SELECT or
+-- START alone while both are held (the menu's hold, not theirs)
+function Chrome:holdFill(keys)
+    if not (self.mockOpt and self.mockOpt.FILL == "ON") then return nil end
+    local d = Input.down
+    if #keys == 1 and (keys[1] == "SELECT" or keys[1] == "START") and d[keys[1]] then
+        if d.SELECT and d.START then return 0, false end
+        if keys[1] == "SELECT" then return Input.selectHoldTime / Modes.TRACK_HOLD, true end
+        return Input.startHoldTime / Modes.TRANSPORT_HOLD, true
+    elseif #keys == 2 and d.SELECT and d.START and (keys[1] == "SELECT" or keys[1] == "START")
+        and (keys[2] == "SELECT" or keys[2] == "START") and keys[1] ~= keys[2] then
+        local Menu = package.loaded["src.menu"]
+        return math_min(Input.selectHoldTime, Input.startHoldTime) / (Menu and Menu.HOLD or 0.3), true
+    end
+    return nil
+end
+
 -- Keycap: one key, or keys pressed together with a small + inside. Lit when
--- every key is down. Returns its width
-function Chrome:drawUnifiedCap(x, keys, col, dry)
+-- every key is down; with fill (0..1) only that much of it, from the left.
+-- Returns its width
+function Chrome:drawUnifiedCap(x, keys, col, dry, fill)
     local C = Config.COLORS
     local f = self.fontTiny
     local plusW, padX = f:getWidth("+") + 2, 5
@@ -409,23 +429,33 @@ function Chrome:drawUnifiedCap(x, keys, col, dry)
     end
     local w = math_max(16, inner + padX * 2)
     if dry then return w end
-    local lit = allDown(keys)
-    self:setColor(lit and col or C.BG)
-    love.graphics.rectangle("fill", x, MID - 8, w, 16, 8, 8)
-    self:setColor(col)
-    love.graphics.rectangle("line", x, MID - 8, w, 16, 8, 8)
-    love.graphics.setFont(f)
-    local ty = math_floor(MID - self:lineHeight(f) * 0.5)
-    local tx = x + math_floor((w - inner) * 0.5)
-    for i, k in ipairs(keys) do
-        if i > 1 then
-            self:setColor(lit and C.BG or Config.shade(col, 0.7))
-            love.graphics.print("+", math_floor(tx + 1), ty)
-            tx = tx + plusW
+    local function paint(lit)
+        self:setColor(lit and col or C.BG)
+        love.graphics.rectangle("fill", x, MID - 8, w, 16, 8, 8)
+        self:setColor(col)
+        love.graphics.rectangle("line", x, MID - 8, w, 16, 8, 8)
+        love.graphics.setFont(f)
+        local ty = math_floor(MID - self:lineHeight(f) * 0.5)
+        local tx = x + math_floor((w - inner) * 0.5)
+        for i, k in ipairs(keys) do
+            if i > 1 then
+                self:setColor(lit and C.BG or Config.shade(col, 0.7))
+                love.graphics.print("+", math_floor(tx + 1), ty)
+                tx = tx + plusW
+            end
+            self:setColor(lit and C.BG or col)
+            love.graphics.print(k, math_floor(tx), ty)
+            tx = tx + f:getWidth(k)
         end
-        self:setColor(lit and C.BG or col)
-        love.graphics.print(k, math_floor(tx), ty)
-        tx = tx + f:getWidth(k)
+    end
+    local lit = allDown(keys)
+    if lit and fill and fill < 1 then
+        paint(false)
+        local prev = Display:pushClip(x, MID - 9, w * math_max(0, fill), 18)
+        paint(true)
+        Display:popClip(prev)
+    else
+        paint(lit)
     end
     return w
 end
@@ -478,10 +508,13 @@ local function glyphDown(g)
     return false
 end
 
--- One hint; returns where it ended. dry = measure only
+-- One hint; returns where it ended. dry = measure only. A hold hint's cap
+-- fills while it's held (holdFill); h.held is the word while it is (START's
+-- PAUSE turns into CLOCK)
 function Chrome:drawUnifiedHint(x, h, col, dry)
     local C = Config.COLORS
     local held = false
+    local word = h.w
     local tagWord = self.HINT_HOW_TAGS[h.how]
     if tagWord then
         local f = self.fontTiny
@@ -503,7 +536,11 @@ function Chrome:drawUnifiedHint(x, h, col, dry)
             x = x + f:getWidth(g) + 2
         else
             local w
-            if g[1] == "cap" then w = self:drawUnifiedCap(x, g[2], col, dry)
+            if g[1] == "cap" then
+                local fill, own
+                if not dry and (h.how == "hold" or h.held) then fill, own = self:holdFill(g[2]) end
+                if own and h.held then word = h.held end
+                w = self:drawUnifiedCap(x, g[2], col, dry, fill)
             elseif g[1] == "dpad" then w = self:drawUnifiedDpad(x, g[2], col, dry)
             else w = self:drawUnifiedFace(x, g[2], col, dry) end
             held = held or (not dry and glyphDown(g))
@@ -516,13 +553,14 @@ function Chrome:drawUnifiedHint(x, h, col, dry)
         local ty = math_floor(MID - self:lineHeight(f) * 0.5)
         if held then
             self:setColor(C.TEXT)
-            self:printBold(h.w, x + 2, ty)
+            self:printBold(word, x + 2, ty)
         else
             self:setColor(h.c or (col == C.MUTED and C.TEXT or C.MUTED))
-            love.graphics.print(h.w, x + 2, ty)
+            love.graphics.print(word, x + 2, ty)
         end
     end
-    return x + 2 + f:getWidth(h.w)
+    -- the wider of the two words, so nothing moves when it swaps
+    return x + 2 + math_max(f:getWidth(h.w), h.held and f:getWidth(h.held) or 0)
 end
 
 -- How a row fits between x and right: the gap between hints, and how many

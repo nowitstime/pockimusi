@@ -511,9 +511,15 @@ function Chrome:drawLaneStrip(lx, lw, opt)
     self:setColor(isSel and Config.shade(col, 0.85) or C.GRID)
     love.graphics.rectangle("line", 8, y, 624, h, 4, 4)
 
+    -- TEST: TRACK C MARK = TRIAD: the mark in place of the star and the letter
+    local triad = self:triadMark()
     if isSel then
         self:setColor(Config.shade(col, 0.24))
         love.graphics.rectangle("fill", 11, y + 2, hdr - 14, h - 4, 3, 3)
+    end
+    if triad then
+        self:drawTriadMark(19, cy, col, 0.85)
+    elseif isSel then
         self:drawStarGlint(19, cy, 4.0, col, 1.0)
     else
         self:drawDiamond(19, cy, 2.0, col)
@@ -521,10 +527,11 @@ function Chrome:drawLaneStrip(lx, lw, opt)
     local fh = self:lineHeight(self.fontTiny)
     local ty = math_floor(cy - fh * 0.5)
     love.graphics.setFont(self.fontTiny)
+    local label = triad and "CHORDS" or "C CHORDS"
     self:setColor(isSel and C.TEXT or Config.shade(col, 0.8))
-    love.graphics.print("C CHORDS", 28, ty)
+    love.graphics.print(label, 28, ty)
     self:setColor(col)
-    love.graphics.print(Looper:getLaneBars() .. "B", 81, ty)
+    love.graphics.print(Looper:getLaneBars() .. "B", triad and (28 + self.fontTiny:getWidth(label) + 5) or 81, ty)
     love.graphics.setFont(self.fontTiny)
     local laneT, loopT = Looper:getLaneTicks(), Looper:getLoopTicks()
     local passes = math.max(1, math_floor(laneT / loopT))

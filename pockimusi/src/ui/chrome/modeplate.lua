@@ -41,13 +41,19 @@ Chrome.MOCK_OPTS = {
     -- Testing submenu -> ONBOARDING
     HINTS    = { "CLASSIC", "CAPSULE", "TAGGED", "SPLIT", "UNIFIED", "CALM" },
     LAYOUT   = { "CLASSIC", "CORNERS" },
+    -- CORNERS tests (2026-12-03): a held key's cap fills; the tempo block as
+    -- the Clock's door; the corners show what toasts repeated; track C's mark
+    FILL     = { "OFF", "ON" },
+    DOOR     = { "OFF", "HOLD", "ON" },
+    TOASTS   = { "ALL", "QUIET" },
+    TRACKC   = { "LETTER", "TRIAD" },
 }
 
 Chrome.MOCK_OPT_ORDER = {
     "MOTION", "BOOT", "STATS",
     "ORNAMENT", "PAGES", "DRUMS",
     "LANES", "ROWS", "INK", "BEND", "LIFE",
-    "HINTS", "LAYOUT",
+    "HINTS", "LAYOUT", "FILL", "DOOR", "TOASTS", "TRACKC",
 }
 
 Chrome.mockOpt = {
@@ -57,6 +63,7 @@ Chrome.mockOpt = {
     -- CORNERS since 2026-12-03 (a display.txt from before then keeps no
     -- layout: src/prefs.lua)
     HINTS = "CLASSIC", LAYOUT = "CORNERS",
+    FILL = "ON", DOOR = "OFF", TOASTS = "QUIET", TRACKC = "LETTER",
 }
 
 Chrome.MOCK_WING_QUIET = { 0.54, 0.58, 0.66, 1.0 }

@@ -355,6 +355,17 @@ function Looper:beginRecordingTake()
     self.currentTakeId = self.currentTakeId + 1
 end
 
+-- Notes still on the tracks from take `from` on (RECORD STOPPED's count)
+function Looper:countTakeNotes(from)
+    local n = 0
+    for _, track in ipairs(self.tracks) do
+        for _, ev in ipairs(track.events or {}) do
+            if (ev.takeId or 0) >= from then n = n + 1 end
+        end
+    end
+    return n
+end
+
 -- Record `ev` (event format v2, SPEC §8.2) on a track at the playhead.
 -- Sets ev.tick, ev.grid, ev.takeId and ev.len (0 unless the caller holds the
 -- note open with ev.open and sets len on release). Returns the event.
