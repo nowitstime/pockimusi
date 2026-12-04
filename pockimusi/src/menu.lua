@@ -47,9 +47,15 @@ local Menu = {
         { id = "OPT", key = "MOTION", label = "MOTION",      hint = "PAGE TRANSITIONS, RIPPLES AND BEAT PULSE" },
         { id = "OPT", key = "BOOT",   label = "BOOT SCREEN", hint = "SHOW CONSTELLATION INTRO ON LAUNCH" },
         { id = "OPT", key = "STATS",  label = "PERF METER",  hint = "FPS, CPU AND BATTERY IN THE CORNER" },
+        { id = "HELP",       label = "HELP",            hint = "EVERY CONTROL, AND WHAT THIS DEVICE HAS FOUND" },
         { id = "MY_STATS",   label = "MY STATS",        hint = "NOTES, JAMS AND FAVOURITES SO FAR" },
         { id = "TESTING",    label = "TESTING",         hint = "VISUAL & AUDIO TEST OPTIONS" },
         { id = "QUIT",       label = "QUIT",            hint = "SAVE AND EXIT POCKIMUSI" },
+    },
+
+    HELP_ITEMS = {
+        { id = "CONTROLS",   label = "CONTROLS",        hint = "EVERY CONTROL ON ONE PAGE" },
+        { id = "FOUND",      label = "FOUND",           hint = "A STAR MAP OF WHAT THIS DEVICE HAS DONE" },
     },
 
     TEST_ITEMS = {
@@ -82,9 +88,12 @@ local Menu = {
     open = false,
     closing = false,         -- closed; waiting for every button to be let go
     waitRelease = false,     -- just opened; waiting for every button to be let go
-    page = "ROOT",           -- ROOT, TESTING, GOTO, COPY, CLEAR, BENCH, EXPORT, SOUND_CHECK, MY_STATS
+    page = "ROOT",           -- ROOT, TESTING, GOTO, COPY, CLEAR, BENCH, EXPORT, SOUND_CHECK, MY_STATS,
+                             -- HELP, CONTROLS, FOUND
     row = 1,                 -- cursor on the top list
     testRow = 1,             -- cursor on the Testing submenu
+    helpRow = 1,             -- cursor on the Help list
+    foundRow = 1,            -- the star under the cursor on FOUND (Chrome.FOUND_STARS)
     statsView = "RACE",      -- MY STATS: RACE (instruments by notes) or TALLIES
     statsAge = 0.0,          -- seconds since the race (re)started
     slotRow = 1,             -- cursor on the slot list
@@ -185,6 +194,10 @@ function Menu:openTesting()
     self.page, self.confirm = "TESTING", nil
 end
 
+function Menu:openHelp()
+    self.page, self.confirm = "HELP", nil
+end
+
 function Menu:changeFonts(dir)
     local label = require("src.ui.chrome"):cycleFonts(dir)
     self:say(label)
@@ -273,6 +286,8 @@ local function updateRoot(menu)
         menu:openTesting()
     elseif item.id == "MY_STATS" then
         menu:openStats()
+    elseif item.id == "HELP" then
+        menu:openHelp()
     elseif item.id == "FONTS" then
         menu:changeFonts(1)
     elseif item.id == "OPT" then
@@ -330,6 +345,37 @@ local function updateTesting(menu)
         return menu:close()
     elseif item.id == "OPT" then
         menu:say(require("src.ui.chrome"):cycleMockOpt(item.key, 1))
+    end
+end
+
+local function updateHelp(menu)
+    local n = #menu.HELP_ITEMS
+    if Input.repeated.UP then menu.helpRow = wrap(menu.helpRow - 1, n) end
+    if Input.repeated.DOWN then menu.helpRow = wrap(menu.helpRow + 1, n) end
+    if Input.pressed.A then
+        menu.page = "ROOT"
+        return
+    end
+    if Input.pressed.B then
+        local item = menu.HELP_ITEMS[menu.helpRow]
+        menu.page = item.id
+        if item.id == "FOUND" then menu.foundRow = 1 end
+    end
+end
+
+-- CONTROLS and FOUND: A goes back to the Help list; on FOUND the D-pad moves
+-- between stars
+local function updateHelpPage(menu)
+    if Input.pressed.A then
+        menu.page = "HELP"
+        return
+    end
+    if menu.page == "FOUND" then
+        for _, dir in ipairs({ "UP", "DOWN", "LEFT", "RIGHT" }) do
+            if Input.repeated[dir] then
+                menu.foundRow = require("src.ui.chrome"):foundMove(menu.foundRow, dir)
+            end
+        end
     end
 end
 
@@ -496,6 +542,10 @@ function Menu:update(dt)
         updateTesting(self)
     elseif self.page == "MY_STATS" then
         updateStats(self, dt)
+    elseif self.page == "HELP" then
+        updateHelp(self)
+    elseif self.page == "CONTROLS" or self.page == "FOUND" then
+        updateHelpPage(self)
     elseif self.page == "BENCH" then
         updateBench(self)
     elseif self.page == "EXPORT" then

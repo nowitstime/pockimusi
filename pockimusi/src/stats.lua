@@ -53,6 +53,7 @@ local function fresh()
         days = 0,
         firstDay = nil,        -- "2026-12-02"
         lastDay = nil,
+        found = {},            -- FOUND star id -> 1 once this device has done it
     }
 end
 
@@ -149,9 +150,30 @@ local function soundOf(def, track, ev)
     return st.breakId
 end
 
+-- FOUND (MENU -> HELP -> FOUND, src/ui/chrome/menu_help.lua): the first time
+-- this device does each of these, its star lights. Nothing is locked by them.
+Stats.FOUND_IDS = { "PLAY", "RECORD", "TRACKS", "LAYER", "SOUND", "CHORDS", "FX",
+                    "CLOCK", "UNDO", "MIX", "BEND", "SONG" }
+local FOUND_PAGES = { TRACK = "SOUND", TRANSPORT = "CLOCK", FX = "FX", MIX = "MIX" }
+
+function Stats:find(id)
+    local d = ensure(self)
+    if d.found[id] then return false end
+    d.found[id] = 1
+    self.dirty = true
+    return true
+end
+
+function Stats:isFound(id)
+    return ensure(self).found[id] ~= nil
+end
+
 -- A note you played (from Instruments:playNote / holdNote)
 function Stats:note(track, ev, def)
     local d = ensure(self)
+    if not d.found.PLAY or not d.found.CHORDS then
+        self:find((track and track.isLane) and "CHORDS" or "PLAY")
+    end
     d.notes = d.notes + 1
     self.sessionNotes = self.sessionNotes + 1
     local id = track and track.instrumentId
@@ -169,6 +191,7 @@ end
 function Stats:bend()
     local d = ensure(self)
     d.bends = d.bends + 1
+    if not d.found.BEND then self:find("BEND") end
     self.dirty = true
 end
 
@@ -226,18 +249,37 @@ function Stats:update(dt)
         end
     end
 
-    -- A record take ends: count it if a note went in
+    -- A record take ends: count it if a note went in (FOUND: RECORD; LAYER
+    -- when the track already had notes before the take)
     local Input = package.loaded["src.input"]
     local rec = Input and Input.isRecording and Input:isRecording() or false
     if self.wasRecording and not rec then
-        if self.recordedNotes then d.loops = d.loops + 1; self.dirty = true end
+        if self.recordedNotes then
+            d.loops = d.loops + 1; self.dirty = true
+            if not d.found.RECORD then self:find("RECORD") end
+            if self.layering and not d.found.LAYER then self:find("LAYER") end
+        end
         self.recordedNotes = false
     elseif rec and not self.wasRecording then
         self.recordedNotes = false
+        local t = Looper and Looper.tracks and Looper.tracks[Looper.activeTrack]
+        self.layering = t and t.events and #t.events > 0 or false
     end
     self.wasRecording = rec
 
+    -- FOUND: the pages, a second track, song mode
+    local Modes = package.loaded["src.modes"]
+    local page = Modes and FOUND_PAGES[Modes.current]
+    if page and not d.found[page] then self:find(page) end
+    if Looper then
+        if self.lastTrack and Looper.activeTrack ~= self.lastTrack and not d.found.TRACKS then
+            self:find("TRACKS")
+        end
+        self.lastTrack = Looper.activeTrack
+    end
+
     local Song = package.loaded["src.song"]
+    if Song and Song.isOn and Song:isOn() and not d.found.SONG then self:find("SONG") end
     local songRec = Song and Song.recording and true or false
     if self.wasSongRecording and not songRec then d.songs = d.songs + 1; self.dirty = true end
     self.wasSongRecording = songRec

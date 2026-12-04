@@ -105,7 +105,7 @@ local ROOT_SECTIONS = {
     GOTO = "PATTERNS", COPY = "PATTERNS", CLEAR = "PATTERNS", EXPORT_WAV = "PATTERNS",
     SONG = "PERFORM",
     FONTS = "DISPLAY", MOTION = "DISPLAY", BOOT = "DISPLAY", STATS = "DISPLAY",
-    MY_STATS = "APP", TESTING = "APP", QUIT = "APP",
+    HELP = "APP", MY_STATS = "APP", TESTING = "APP", QUIT = "APP",
 }
 
 local TEST_SECTIONS = {
@@ -144,7 +144,7 @@ local function drawMenuList(self, title, right, items, activeRow, sections)
     local my, curY, lastS = 0, 0, nil
     for i, item in ipairs(items) do
         local sec = sections[item.key or ""] or sections[item.id] or ""
-        if sec ~= lastS then my = my + 15; lastS = sec end
+        if sec ~= lastS then my = my + (sec ~= "" and 15 or 0); lastS = sec end
         if i == activeRow then curY = my end
         my = my + rh + gap
     end
@@ -156,7 +156,7 @@ local function drawMenuList(self, title, right, items, activeRow, sections)
     local lastSec
     for i, item in ipairs(items) do
         local sec = sections[item.key or ""] or sections[item.id] or ""
-        if sec ~= lastSec then
+        if sec ~= lastSec and sec ~= "" then
             love.graphics.setFont(self.fontTiny)
             local sw = self.fontTiny:getWidth(sec)
             self:setColor(C.SILVER, 0.7)
@@ -164,8 +164,8 @@ local function drawMenuList(self, title, right, items, activeRow, sections)
             self:setColor(C.SILVER, 0.16)
             love.graphics.line(X + 36 + sw, y + 6, X + W - 30, y + 6)
             y = y + 15
-            lastSec = sec
         end
+        lastSec = sec
         local cur = (i == activeRow)
         local rx, rw = X + 22, W - 44
         local pts = self.mockChamfer(rx + 0.5, y + 0.5, rw, rh, 5)
@@ -204,6 +204,11 @@ local function drawMenuList(self, title, right, items, activeRow, sections)
     if scroll < my - viewH - 1 then self:mockChevron(X + W - 18, viewBot - 4, "DOWN", 3, C.SILVER, 0.7) end
     local item = items[activeRow]
     footer(self, (item and item.hint or "") .. "     -     UP / DOWN  MOVE   B  CHOOSE   A  BACK")
+end
+
+-- A list page of its own (MENU -> HELP)
+function Chrome:drawMenuListPage(title, right, items, activeRow, sections)
+    return drawMenuList(self, title, right, items, activeRow, sections or {})
 end
 
 function Chrome:drawMenuRoot()
@@ -369,6 +374,12 @@ function Chrome:drawMenu()
         self:drawSoundCheck()
     elseif Menu.page == "MY_STATS" then
         self:drawMenuStats()
+    elseif Menu.page == "HELP" then
+        self:drawMenuHelp()
+    elseif Menu.page == "CONTROLS" then
+        self:drawHelpControls()
+    elseif Menu.page == "FOUND" then
+        self:drawHelpFound()
     else
         self:drawMenuSlots()
     end

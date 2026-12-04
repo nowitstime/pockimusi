@@ -295,6 +295,8 @@ function handlers.ERASE(ctx)
     if Input.pressed.LEFT or Input.pressed.L1 then
         Instruments:releaseAll()      -- held notes end on the instrument that started them
         Looper:undo()
+        local Stats = package.loaded["src.stats"]
+        if Stats then Stats:find("UNDO") end
     end
     if Input.pressed.START then
         Looper:clearTrack(tIdx)
