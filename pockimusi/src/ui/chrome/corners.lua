@@ -535,11 +535,21 @@ function Chrome:idleClockTurn()
     return math_floor((idle - self.HINT_IDLE_AFTER) / self.HINT_IDLE_SWAP) % 2 == 0
 end
 
+-- TEST: UNDO HINT = TAKE. For a few seconds after a take that kept notes, the
+-- floor's hold hint says how to undo it (src/modes.lua: Modes.undoHint)
+local UNDO_TAKE = { g = { K("L2", "R2"), "+", { "dpad", "L" } }, w = "UNDO", how = "hold" }
+function Chrome:undoTakeHint()
+    return (self.mockOpt and self.mockOpt.UNDOHINT or "TAKE") == "TAKE" and (Modes.undoHint or 0) > 0
+end
+
 -- The hints for the floor on this page: the floor's own rows, or the footer's
 -- UNIFIED row without what the corners or the track list already say
 function Chrome:floorHints(key, mode, def)
     local own = self.FLOOR_HINTS[key]
     if own then
+        if (key == "NORMAL" or key == "NORMAL_SONG") and self:undoTakeHint() then
+            return { UNDO_TAKE, own[2] }
+        end
         if (key == "NORMAL" or key == "NORMAL_SONG") and self:idleClockTurn() then
             return { IDLE_CLOCK, own[2] }
         end

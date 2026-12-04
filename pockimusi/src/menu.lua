@@ -72,6 +72,7 @@ local Menu = {
         { id = "OPT", key = "STAR",     label = "TOP BAR: STAR",  hint = "PULSE: ONE SWELLS ON THE BAR'S FIRST BEAT; BEAT ON EVERY BEAT" },
         { id = "OPT", key = "LINE",     label = "TOP BAR: LINE",  hint = "PULSE AND BARE: A FAINT LINE UNDER THE TEMPO THAT START'S HOLD FILLS" },
         { id = "OPT", key = "CLOCKHINT", label = "CLOCK HINT",    hint = "CORNERS: WHEN NOTHING IS PRESSED, HOLD SELECT SOUND TAKES TURNS WITH HOLD START CLOCK" },
+        { id = "OPT", key = "UNDOHINT", label = "UNDO HINT",      hint = "CORNERS: FOR A FEW SECONDS AFTER A TAKE, THE FLOOR SAYS HOW TO UNDO IT" },
         { id = "AUDIO_BENCH",           label = "AUDIO BENCH",    hint = "V2 C99 DSP BENCHMARK & DIAGNOSTICS" },
         { id = "SOUND_CHECK",           label = "SOUND CHECK",    hint = "A/B EVERY SOUND, V1 VS V2" },
         { id = "AUDIO_ENGINE",          label = "AUDIO ENGINE",   hint = "V2 (DEFAULT) OR V1 ON NEXT BOOT" },

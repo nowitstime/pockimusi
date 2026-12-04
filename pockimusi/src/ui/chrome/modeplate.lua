@@ -53,6 +53,8 @@ Chrome.MOCK_OPTS = {
     STAR     = { "ONE", "BEAT" },
     LINE     = { "ON", "OFF" },
     CLOCKHINT = { "IDLE", "OFF" },
+    -- the floor says how to undo a take for a few seconds after it (2026-12-04)
+    UNDOHINT = { "TAKE", "OFF" },
 }
 
 Chrome.MOCK_OPT_ORDER = {
@@ -60,7 +62,7 @@ Chrome.MOCK_OPT_ORDER = {
     "ORNAMENT", "PAGES", "DRUMS",
     "LANES", "ROWS", "INK", "BEND", "LIFE",
     "HINTS", "LAYOUT", "FILL", "DOOR", "TOASTS", "TRACKC", "TOPBAR",
-    "STAR", "LINE", "CLOCKHINT",
+    "STAR", "LINE", "CLOCKHINT", "UNDOHINT",
 }
 
 Chrome.mockOpt = {
@@ -74,6 +76,7 @@ Chrome.mockOpt = {
     -- the one-line top bar since 2026-12-04 (src/prefs.lua drops an older
     -- file's topbar= and door= once)
     TOPBAR = "PULSE", STAR = "ONE", LINE = "ON", CLOCKHINT = "IDLE",
+    UNDOHINT = "TAKE",
 }
 
 Chrome.MOCK_WING_QUIET = { 0.54, 0.58, 0.66, 1.0 }

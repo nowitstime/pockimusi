@@ -171,11 +171,24 @@ function Modes:stoppedToast()
     return string.format("RECORD STOPPED - %d NOTE%s", n, n == 1 and "" or "S")
 end
 
+-- After a take that kept notes, the floor shows how to undo it for a while
+-- (src/ui/chrome/corners.lua). It goes at the next take, once undo is used,
+-- or when the time runs out.
+Modes.UNDO_HINT_TIME = 8
+Modes.undoHint = 0
+local function offerUndo()
+    if Modes.takeFrom and Looper:countTakeNotes(Modes.takeFrom) > 0 then
+        Modes.undoHint = Modes.UNDO_HINT_TIME
+        Modes.undoDepth = #Looper.undoStack
+    end
+end
+
 local function updateRecord()
     updateCountIn()
     updateRecPass()
     if Menu:isActive() then return end             -- L2 does nothing in the menu
     if Input.pressed.L2 then
+        Modes.undoHint = 0
         Looper:beginRecordingTake()
         -- the first take of this recording (RECORD STOPPED counts from it)
         if not Input.recLatched and not Modes.arm then Modes.takeFrom = Looper.currentTakeId end
@@ -202,11 +215,15 @@ local function updateRecord()
         else
             Input.recLatched = not Input.recLatched
             Looper:showToast(Input.recLatched and (Modes.warned or "[REC] RECORD LATCHED (TAP L2 TO STOP)") or Modes:stoppedToast())
+            if not Input.recLatched then offerUndo() end
         end
     elseif not used and Input.recLatched and Input.l2HoldTime >= Modes.TAP_MAX then
         -- Releasing a held punch-in also clears the latch
         Input.recLatched = false
         Looper:showToast("PUNCH-IN COMPLETE")
+        offerUndo()
+    elseif not used and Input.l2HoldTime >= Modes.TAP_MAX then
+        offerUndo()                                 -- the end of a held take
     end
 end
 
@@ -663,6 +680,10 @@ end
 
 function Modes:update(dt)
     updateRecord()
+    if self.undoHint > 0 then
+        self.undoHint = self.undoHint - dt
+        if #Looper.undoStack < (self.undoDepth or 0) then self.undoHint = 0 end
+    end
     applyPendingSwap()
 
     self.previous = self.current

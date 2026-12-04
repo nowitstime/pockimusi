@@ -244,4 +244,38 @@ return {
         seen = frame()
         H.truthy(seen["SOUND"] and not seen["CLOCK"], "OFF: SOUND stays")
     end },
+
+    { "after a take that kept notes, the floor says how to undo it for a while", function()
+        local M, frame, Chrome = bootCapturing()
+        local Modes = require("src.modes")
+        Chrome.mockOpt.CLOCKHINT = "OFF"
+        H.eq(Chrome.mockOpt.UNDOHINT, "TAKE", "TAKE by default")
+        H.falsy(frame()["UNDO"], "nothing to undo yet")
+        H.tap("L2"); H.play(0.1); H.tap("B"); H.play(0.2); H.tap("L2")
+        local seen = frame()
+        H.truthy(seen["UNDO"] and not seen["SOUND"], "after the take: UNDO in SOUND's place")
+        H.truthy(seen["PAUSE"], "START PAUSE stays")
+        H.play(Modes.UNDO_HINT_TIME + 0.1)
+        seen = frame()
+        H.truthy(seen["SOUND"] and not seen["UNDO"], "then SOUND comes back")
+
+        H.tap("L2"); H.play(0.3); H.tap("L2")
+        H.falsy(frame()["UNDO"], "a take with no notes offers nothing")
+
+        H.tap("L2"); H.play(0.1); H.tap("Y"); H.play(0.2); H.tap("L2")
+        H.truthy(frame()["UNDO"], "the next take with notes offers it again")
+        H.tap("L2")
+        H.falsy(frame()["UNDO"], "a new take starts: it goes")
+        H.tap("A"); H.play(0.2); H.tap("L2")
+        H.truthy(frame()["UNDO"], "back once that take ends")
+        H.hold("L2", "R2"); H.play(0.1); H.tap("LEFT"); H.release("L2", "R2"); H.play(0.1)
+        H.falsy(frame()["UNDO"], "used: it goes")
+
+        M.Looper.toastTimer = 0                     -- UNDO's toast has the floor for now
+        H.hold("L2"); H.play(0.1); H.tap("B"); H.play(0.6); H.release("L2"); H.play(0.05)
+        H.truthy(frame()["UNDO"], "a held take offers it too")
+        Chrome.mockOpt.UNDOHINT = "OFF"
+        H.falsy(frame()["UNDO"], "OFF: never")
+        Chrome.mockOpt.UNDOHINT = "TAKE"
+    end },
 }
