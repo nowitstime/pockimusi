@@ -88,7 +88,10 @@ Settings-page shelves (Track page sounds, pickers) cover the chord strip and the
 | `TOP BAR: STAR` | **ONE** / BEAT | PULSE's star: a dim diamond while stopped, red while recording. ONE: only the bar's first beat swells, in the track's colour; the other beats are a faint, steady glint, a heartbeat once a bar. BEAT: a swell on every beat, white, bigger and in the track's colour on the first |
 | `TOP BAR: LINE` | **ON** / OFF | PULSE and BARE: a faint line under the tempo with a diamond at each end. It anchors the middle without a box, and it's the Clock's door: `START`'s hold fills it |
 | `CLOCK HINT` | **IDLE** / OFF | With nothing pressed for 4 s, the floor's `HOLD SELECT SOUND` takes turns (4 s each) with `HOLD START CLOCK`, as the footer's idle row does, so the Clock shows on screen without a `START` cap in the top bar. The same for whoever holds the device. Both hints don't fit beside `START PAUSE` and `MENU`, so they share a slot |
+| `UNDO HINT` | **TAKE** / OFF | For 8 s after a recording stops with notes kept (a tap stop, a held take, a punch-in), the floor's `HOLD SELECT SOUND` becomes `HOLD L2+R2 + ← UNDO`; `START PAUSE` stays beside it. It goes at the next take or once undo is used. Added 2026-12-04 from the canvas's "Round 6" board (undo exists, but only showed while `L2+R2` was held) |
 | `TRACK C: MARK` | **LETTER** / TRIAD | TRIAD: track C's letter becomes three small diamonds, the chord's three notes, in a digit's room on the floor; its chip reads `CHORDS` and its strip `CHORDS 4B`. CORNERS only. A different default key was also mocked (the C clashes only when the key or a chord is C; D major's chords have no C) |
+
+**Round 6 (2026-12-04), from the canvas's two research boards and its "Round 6" board.** Built: the live FX and Mix pads name their tracks (`1 DRUMS` / `2 HARP` / `3 BASS` / `4 PAD`, each in its instrument's colour; a muted track's pad goes dark with a dashed ring, in place of the lit `M1`–`M4` and the red mute on Mix); `UNDO HINT` above; and `MENU → HELP` with **CONTROLS** (every control on one page, grouped as play, record, perform, erase and pages, drawn as floor hints: if a new combo doesn't fit there, the grammar is getting too big) and **FOUND** (a star map of twelve things the device has done: play, record, next track, layer, sound, chords, live FX, clock, undo, mix, bend, song; a star lights the first time and is kept in `stats.txt`; a dim star still says what it is and how to get there; nothing is locked; `src/ui/chrome/menu_help.lua`). Still open: **Keep**, grabbing what was just played without having pressed record (the user wants something like Ableton's Capture MIDI but not necessarily as mocked: ghost notes, a corner offer, a double tap of `L2`), and the pads playing a phrase by themselves as a demo (a maybe: it could leave people wondering why it happened).
 
 ### O2 · Help that suits a device passed around ❓ (to workshop)
 
@@ -126,7 +129,7 @@ Fixes for §2 items 6–10:
 
 ### O5 · Menu split
 
-- **Main menu:** Patterns (go / copy / clear) · Export WAV · Song mode · **Help ›** (Replay intro, Controls) · Quit.
+- **Main menu:** Patterns (go / copy / clear) · Export WAV · Song mode · **Help ›** (Replay intro, Controls) · Quit. `HELP` is in since 2026-12-04 with CONTROLS and FOUND (above); Replay intro joins it with the coach.
 - **Lab ›:** Fonts, Look, every TEST row, Audio bench, Sound check, Audio engine, Audio shim.
 - ❓ For the alpha: keep Lab reachable but tucked away, or hide it.
 
