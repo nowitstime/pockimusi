@@ -459,6 +459,9 @@ end
 -- title, wherever the corner cells end; nudged aside only when a cell would
 -- touch it (a long one, as while recording). lx, rx = the cells' inner edges
 function Chrome:topMiddleLeft(lx, rx, w)
+    if rx - lx - 16 < w then
+        return math_floor((lx + rx - w) * 0.5)
+    end
     local x = math_floor(320 - w * 0.5)
     return math_max(lx + 8, math.min(x, rx - 8 - w))
 end

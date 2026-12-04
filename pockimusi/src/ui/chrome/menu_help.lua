@@ -202,12 +202,14 @@ function Chrome:drawHelpFound()
     self:setColor(on and C.TEXT or C.MUTED)
     lg.print(cur.n, X + 26, by - 9)
     local nx = X + 26 + self.fontMed:getWidth(cur.n) + 14
-    lg.setFont(self.fontSmall)
-    self:setColor(C.MUTED)
-    lg.print(cur.what, nx, by - 6)
     local hh = { g = cur.how.g, w = cur.how.w, how = cur.how.how, c = C.TEXT }
     local hw = self:drawUnifiedHint(0, hh, C.MUTED, true)
-    self:atHintLine(by + 1, function() self:drawUnifiedHint(X + W - 26 - hw, hh, C.MUTED) end)
+    local hx = X + W - 26 - hw
+    local maxWhatW = math.max(0, hx - 12 - nx)
+    lg.setFont(self.fontSmall)
+    self:setColor(C.MUTED)
+    lg.print(self:fitText(cur.what, self.fontSmall, maxWhatW), nx, by - 6)
+    self:atHintLine(by + 1, function() self:drawUnifiedHint(hx, hh, C.MUTED) end)
     self:drawMenuFooter("NOT FOUND YET: DIM     -     D-PAD  MOVE   A  BACK")
 end
 

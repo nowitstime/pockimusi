@@ -103,7 +103,10 @@ local function drawRace(self)
         return
     end
 
-    local p = clamp((Menu.statsAge or 0) / RACE_SEC, 0.0, 1.0)
+    local anim = not (self.mockOpt and self.mockOpt.MOTION == "OFF")
+    local p = anim and clamp((Menu.statsAge or 0) / RACE_SEC, 0.0, 1.0) or 1.0
+    local dt = (love.timer and love.timer.getDelta and love.timer.getDelta()) or (1 / 60)
+    local lerpK = anim and (1 - 0.75 ^ (dt * 60)) or 1.0
     local maxNotes = list[1].notes
     local shown = math_min(#list, MAX_ROWS)
 
@@ -130,7 +133,7 @@ local function drawRace(self)
     for rank, e in ipairs(live) do
         local target = y0 + (rank - 1) * rowH
         local y = rowY[e.id] or target
-        y = y + (target - y) * 0.25
+        y = y + (target - y) * lerpK
         if math.abs(target - y) < 0.5 then y = target end
         rowY[e.id] = y
         local cy = y + rowH * 0.5
@@ -226,8 +229,9 @@ local function drawTallies(self)
         local r = math_floor((i - 1) / cols)
         local x = bx + c * (tw + gx)
         local y = top + r * (th + gy)
-        -- tiles appear one after another on open
-        local a = clamp(((Menu.statsAge or 0) - (i - 1) * 0.03) / 0.25, 0.0, 1.0)
+        -- tiles appear one after another on open (unless MOTION is OFF)
+        local anim = not (self.mockOpt and self.mockOpt.MOTION == "OFF")
+        local a = anim and clamp(((Menu.statsAge or 0) - (i - 1) * 0.03) / 0.25, 0.0, 1.0) or 1.0
         self:setColor(C.PANEL, 0.85 * a)
         love.graphics.rectangle("fill", x, y, tw, th, 5, 5)
         self:setColor(t.col or C.GRID, (t.col and 0.55 or 1.0) * a)

@@ -2,7 +2,7 @@
 local H = require("helpers")
 
 local function boot()
-    H.files["stats.txt"] = nil
+    if H.files then H.files["stats.txt"] = nil end
     local M = H.loadMain()
     return M, require("src.stats")
 end
@@ -60,6 +60,28 @@ return {
         local St3 = require("src.stats")
         St3:load()
         H.eq(St3.data.notes, 0, "damaged file: counters start from zero")
+
+        -- Non-finite (inf) values are rejected by sanitize
+        H.files["stats.txt"] = "return { notes = 1/0, jamSec = 1/0, notesBy = { drums = 1/0 } }"
+        package.loaded["src.stats"] = nil
+        local St4 = require("src.stats")
+        St4:load()
+        H.eq(St4.data.notes, 0, "inf notes rejected")
+        H.eq(St4.data.jamSec, 0, "inf jamSec rejected")
+        H.eq(St4.data.notesBy.drums, nil, "inf notesBy rejected")
+    end },
+
+    { "same-frame L2 + note press counts RECORD without falsely lighting LAYER", function()
+        local _, St = boot()
+        -- Hold L2 and B on the very same frame (punch-in on an empty track)
+        H.hold("L2", "B"); H.play(0.1); H.release("B"); H.play(0.25); H.release("L2"); H.play(0.1)
+        H.eq(St.data.loops, 1, "same-frame punch-in still counts as a loop")
+        H.truthy(St:isFound("RECORD"), "RECORD lit on same-frame punch-in")
+        H.falsy(St:isFound("LAYER"), "empty track does not falsely light LAYER")
+        -- Second same-frame punch-in on the now-populated track SHOULD light LAYER
+        H.hold("L2", "A"); H.play(0.1); H.release("A"); H.play(0.25); H.release("L2"); H.play(0.1)
+        H.eq(St.data.loops, 2, "second punch-in counts")
+        H.truthy(St:isFound("LAYER"), "second take lights LAYER")
     end },
 
     { "the page opens, races, switches to tallies and goes back", function()

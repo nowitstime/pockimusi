@@ -68,11 +68,11 @@ local function sanitize(raw)
     if type(raw) ~= "table" then return d end
     for k, v in pairs(d) do
         local r = raw[k]
-        if type(v) == "number" and type(r) == "number" and r == r and r >= 0 then
+        if type(v) == "number" and type(r) == "number" and r == r and r >= 0 and r < math.huge then
             d[k] = r
         elseif type(v) == "table" and type(r) == "table" then
             for kk, vv in pairs(r) do
-                if type(vv) == "number" and vv == vv and vv >= 0 then
+                if type(vv) == "number" and vv == vv and vv >= 0 and vv < math.huge then
                     if type(v[1]) == "number" then
                         if type(kk) == "number" and kk >= 1 and kk <= #v then v[kk] = vv end
                     elseif type(kk) == "string" then
@@ -103,6 +103,7 @@ function Stats:load()
     self.sessionNotes = 0
     self.jamRun, self.keyAcc, self.sinceSave = 0.0, 0.0, 0.0
     self.wasRecording, self.recordedNotes, self.wasSongRecording = false, false, false
+    self.layering, self.lastTrack = false, nil
     self.lastExportJob = nil
 
     local d = self.data
@@ -183,7 +184,14 @@ function Stats:note(track, ev, def)
     local snd = soundOf(def, track, ev)
     if snd then d.soundBy[snd] = (d.soundBy[snd] or 0) + 1 end
     local Input = package.loaded["src.input"]
-    if Input and Input.isRecording and Input:isRecording() then self.recordedNotes = true end
+    if Input and Input.isRecording and Input:isRecording() then
+        -- First note on the same frame recording started (before Stats:update
+        -- sees the transition and before Looper:recordEvent appends this note)
+        if not self.wasRecording and not self.recordedNotes then
+            self.layering = track and track.events and #track.events > 0 or false
+        end
+        self.recordedNotes = true
+    end
     self.dirty = true
 end
 
@@ -261,9 +269,12 @@ function Stats:update(dt)
         end
         self.recordedNotes = false
     elseif rec and not self.wasRecording then
-        self.recordedNotes = false
-        local t = Looper and Looper.tracks and Looper.tracks[Looper.activeTrack]
-        self.layering = t and t.events and #t.events > 0 or false
+        -- If a note already arrived on this same frame, Stats:note() captured
+        -- layering before the event was appended and marked recordedNotes.
+        if not self.recordedNotes then
+            local t = Looper and Looper.tracks and Looper.tracks[Looper.activeTrack]
+            self.layering = t and t.events and #t.events > 0 or false
+        end
     end
     self.wasRecording = rec
 

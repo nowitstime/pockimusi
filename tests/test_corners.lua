@@ -192,6 +192,7 @@ return {
         H.eq(Chrome:topMiddleLeft(160, 520, 100), 270, "nor a shorter right one")
         H.eq(Chrome:topMiddleLeft(270, 480, 100), 278, "a long left cell nudges it right, clear of the cell")
         H.eq(Chrome:topMiddleLeft(160, 360, 100), 252, "a long right cell nudges it left")
+        H.eq(Chrome:topMiddleLeft(260, 360, 120), 250, "tight room centres symmetrically between corners")
     end },
 
     { "the top bar's star: ONE swells on the bar's first beat, BEAT on every beat", function()

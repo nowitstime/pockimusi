@@ -22,7 +22,7 @@
 local Config  = require("src.config")
 local Display = require("src.ui.display")
 
-local math_min, math_max = math.min, math.max
+local math_min, math_max, math_floor = math.min, math.max, math.floor
 
 return function(Chrome)
 
@@ -52,47 +52,69 @@ end
 
 -- The outline of polygons that tile one shape: every edge two pieces share
 -- (in either direction) is inside it and drops out; what is left is chained
--- into runs of points, closed where they come back round.
+-- into runs of points, closed where they come back round. Uses exact integer
+-- point keys (0.01 px grid) and nested edge tables to avoid per-frame string
+-- formatting/concatenation.
+local function ptKey(x, y)
+    return math_floor(x * 100 + 0.5) * 1048576 + (math_floor(y * 100 + 0.5) + 524288)
+end
+
 local function outlineOf(polys)
-    local function key(x, y) return string.format("%.2f,%.2f", x, y) end
     local pos, count, edges = {}, {}, {}
     for _, pts in ipairs(polys) do
         local n = #pts / 2
         for i = 1, n do
             local j = i % n + 1
             local x1, y1, x2, y2 = pts[2 * i - 1], pts[2 * i], pts[2 * j - 1], pts[2 * j]
-            local a, b = key(x1, y1), key(x2, y2)
+            local a, b = ptKey(x1, y1), ptKey(x2, y2)
             if a ~= b then
                 pos[a], pos[b] = { x1, y1 }, { x2, y2 }
-                local ek = (a < b) and (a .. "|" .. b) or (b .. "|" .. a)
-                if not count[ek] then edges[#edges + 1] = { ek, a, b } end
-                count[ek] = (count[ek] or 0) + 1
+                local lo, hi = a < b and a or b, a < b and b or a
+                local row = count[lo]
+                if not row then row = {}; count[lo] = row end
+                local c = row[hi]
+                if not c then
+                    edges[#edges + 1] = { lo, hi }
+                    row[hi] = 1
+                else
+                    row[hi] = c + 1
+                end
             end
         end
     end
     local nbr = {}                                -- the outline's edges, by point
     for _, e in ipairs(edges) do
-        if count[e[1]] == 1 then
-            nbr[e[2]] = nbr[e[2]] or {}
-            nbr[e[3]] = nbr[e[3]] or {}
-            table.insert(nbr[e[2]], e[3])
-            table.insert(nbr[e[3]], e[2])
+        if count[e[1]][e[2]] == 1 then
+            local n1 = nbr[e[1]]; if not n1 then n1 = {}; nbr[e[1]] = n1 end
+            local n2 = nbr[e[2]]; if not n2 then n2 = {}; nbr[e[2]] = n2 end
+            n1[#n1 + 1] = e[2]
+            n2[#n2 + 1] = e[1]
         end
     end
     local used, runs = {}, {}
-    local function ek(a, b) return (a < b) and (a .. "|" .. b) or (b .. "|" .. a) end
+    local function isUsed(a, b)
+        local lo, hi = a < b and a or b, a < b and b or a
+        local r = used[lo]
+        return r and r[hi]
+    end
+    local function markUsed(a, b)
+        local lo, hi = a < b and a or b, a < b and b or a
+        local r = used[lo]
+        if not r then r = {}; used[lo] = r end
+        r[hi] = true
+    end
     for _, e in ipairs(edges) do
-        if count[e[1]] == 1 and not used[e[1]] then
-            local run, start, prev, cur = {}, e[2], nil, e[2]
+        if count[e[1]][e[2]] == 1 and not isUsed(e[1], e[2]) then
+            local run, start, cur = {}, e[1], e[1]
             run[1], run[2] = pos[cur][1], pos[cur][2]
             repeat
                 local nxt
                 for _, c in ipairs(nbr[cur]) do
-                    if not used[ek(cur, c)] then nxt = c; break end
+                    if not isUsed(cur, c) then nxt = c; break end
                 end
                 if not nxt then break end
-                used[ek(cur, nxt)] = true
-                prev, cur = cur, nxt
+                markUsed(cur, nxt)
+                cur = nxt
                 if cur ~= start then
                     run[#run + 1] = pos[cur][1]
                     run[#run + 1] = pos[cur][2]
@@ -115,146 +137,156 @@ end
 -- and outlining each piece forks every point into prongs. So a group's
 -- polygons are joined into one outline (the edges two pieces share drop
 -- out) and drawn as a 1 px line after the fills, with sharp, single points.
-local function asLineArt(fn, ground, line)
-    local g = love.graphics
-    local o = {
-        setColor = g.setColor, setLineWidth = g.setLineWidth,
-        polygon = g.polygon, circle = g.circle, ellipse = g.ellipse,
-        arc = g.arc, rectangle = g.rectangle, line = g.line,
-        setScissor = g.setScissor, intersectScissor = g.intersectScissor,
-    }
+--
+-- Pen state and love.graphics wrappers are hoisted to module scope so we
+-- don't allocate ~15 closures every frame on settings pages.
+local laOrig = {}
+local laGround, laLine
+local laCr, laCg, laCb, laCa = 1, 1, 1, 1
+local laBatch, laBn = {}, 0
+local laBr, laBg, laBb, laBa
+
+local function laPenAlpha(r, gg, b, a)
     local floor = Chrome.STAGE_SHADE + 0.05     -- the stage and its cuts
-    local cr, cg, cb, ca = 1, 1, 1, 1
-    local batch, bn = {}, 0
-    local br, bg, bb, ba                         -- the batch's colour
+    local l = 0.299 * r + 0.587 * gg + 0.114 * b
+    if l <= floor then return 0 end
+    local k = math_min(1, (l - floor) / (0.55 - floor))
+    return (0.22 + 0.48 * k) * math_min(1, a * 1.6)
+end
 
-    local function penAlpha(r, gg, b, a)
-        local l = 0.299 * r + 0.587 * gg + 0.114 * b
-        if l <= floor then return 0 end
-        local k = math_min(1, (l - floor) / (0.55 - floor))
-        return (0.22 + 0.48 * k) * math_min(1, a * 1.6)
+local function laDrawShape(e, mode)
+    if e[1] == "arc" then
+        if mode == "fill" then laOrig.arc("fill", e[2], unpack(e, 3))
+        else laOrig.arc("line", "open", unpack(e, 3)) end
+    else
+        laOrig[e[1]](mode, unpack(e, 2))
     end
+end
 
-    local function drawShape(e, mode)
-        if e[1] == "arc" then
-            if mode == "fill" then o.arc("fill", e[2], unpack(e, 3))
-            else o.arc("line", "open", unpack(e, 3)) end
-        else
-            o[e[1]](mode, unpack(e, 2))
-        end
+local function laFlush()
+    if laBn == 0 then return end
+    local pa = laPenAlpha(laBr, laBg, laBb, laBa)
+    local polys = {}
+    for i = 1, laBn do
+        if laBatch[i][1] == "polygon" then polys[#polys + 1] = polyPoints(laBatch[i]) end
     end
-
-    local function flush()
-        if bn == 0 then return end
-        local pa = penAlpha(br, bg, bb, ba)
-        local polys = {}
-        for i = 1, bn do
-            if batch[i][1] == "polygon" then polys[#polys + 1] = polyPoints(batch[i]) end
+    if pa > 0 then
+        laOrig.setColor(laLine[1], laLine[2], laLine[3], pa)
+        laOrig.setLineWidth(2)
+        for i = 1, laBn do
+            if laBatch[i][1] ~= "polygon" then laDrawShape(laBatch[i], "line") end
         end
-        if pa > 0 then
-            o.setColor(line[1], line[2], line[3], pa)
-            o.setLineWidth(2)
-            for i = 1, bn do
-                if batch[i][1] ~= "polygon" then drawShape(batch[i], "line") end
-            end
-            o.setLineWidth(1)
-        end
-        if ba >= 0.35 then
-            o.setColor(ground[1], ground[2], ground[3], 1)
-            for i = 1, bn do drawShape(batch[i], "fill") end
-        elseif pa > 0 then
-            -- a faint glow layer: no cutout, a thin line only
-            o.setColor(line[1], line[2], line[3], pa * 0.6)
-            for i = 1, bn do
-                if batch[i][1] ~= "polygon" then drawShape(batch[i], "line") end
-            end
-        end
-        if pa > 0 and #polys > 0 then
-            o.setColor(line[1], line[2], line[3], pa)
-            for _, run in ipairs(outlineOf(polys)) do
-                if run.closed and #run >= 6 then o.polygon("line", run)
-                elseif #run >= 4 then o.line(run) end
-            end
-        end
-        for i = 1, bn do batch[i] = nil end
-        bn = 0
+        laOrig.setLineWidth(1)
     end
-
-    local function add(e)
-        if bn > 0 and (br ~= cr or bg ~= cg or bb ~= cb or ba ~= ca) then flush() end
-        br, bg, bb, ba = cr, cg, cb, ca
-        bn = bn + 1
-        batch[bn] = e
-    end
-
-    local function lineNow(fn2, ...)
-        flush()
-        local pa = penAlpha(cr, cg, cb, ca)
-        if pa > 0 then
-            o.setColor(line[1], line[2], line[3], pa)
-            fn2(...)
+    if laBa >= 0.35 then
+        laOrig.setColor(laGround[1], laGround[2], laGround[3], 1)
+        for i = 1, laBn do laDrawShape(laBatch[i], "fill") end
+    elseif pa > 0 then
+        -- a faint glow layer: no cutout, a thin line only
+        laOrig.setColor(laLine[1], laLine[2], laLine[3], pa * 0.6)
+        for i = 1, laBn do
+            if laBatch[i][1] ~= "polygon" then laDrawShape(laBatch[i], "line") end
         end
     end
+    if pa > 0 and #polys > 0 then
+        laOrig.setColor(laLine[1], laLine[2], laLine[3], pa)
+        for _, run in ipairs(outlineOf(polys)) do
+            if run.closed and #run >= 6 then laOrig.polygon("line", run)
+            elseif #run >= 4 then laOrig.line(run) end
+        end
+    end
+    for i = 1, laBn do laBatch[i] = nil end
+    laBn = 0
+end
 
-    g.setColor = function(r, gg, b, a)
+local function laAdd(e)
+    if laBn > 0 and (laBr ~= laCr or laBg ~= laCg or laBb ~= laCb or laBa ~= laCa) then laFlush() end
+    laBr, laBg, laBb, laBa = laCr, laCg, laCb, laCa
+    laBn = laBn + 1
+    laBatch[laBn] = e
+end
+
+local function laLineNow(fn2, ...)
+    laFlush()
+    local pa = laPenAlpha(laCr, laCg, laCb, laCa)
+    if pa > 0 then
+        laOrig.setColor(laLine[1], laLine[2], laLine[3], pa)
+        fn2(...)
+    end
+end
+
+local laWrappers = {
+    setColor = function(r, gg, b, a)
         if type(r) == "table" then r, gg, b, a = r[1], r[2], r[3], r[4] end
-        cr, cg, cb, ca = r or 1, gg or 1, b or 1, a or 1
-    end
-    g.setLineWidth = function() end            -- one weight, like the star
-    for _, name in ipairs({ "polygon", "circle", "ellipse", "rectangle" }) do
-        g[name] = function(mode, ...)
-            if mode == "fill" then return add({ name, ... }) end
-            lineNow(o[name], "line", ...)
-        end
-    end
-    g.arc = function(mode, a2, ...)
+        laCr, laCg, laCb, laCa = r or 1, gg or 1, b or 1, a or 1
+    end,
+    setLineWidth = function() end,             -- one weight, like the star
+    arc = function(mode, a2, ...)
         local kind, rest = "open", { a2, ... }
         if type(a2) == "string" then kind, rest = a2, { ... } end
-        if mode == "fill" then return add({ "arc", kind, unpack(rest) }) end
-        lineNow(o.arc, "line", kind == "pie" and "open" or kind, unpack(rest))
-    end
-    g.line = function(...) lineNow(o.line, ...) end
+        if mode == "fill" then return laAdd({ "arc", kind, unpack(rest) }) end
+        laLineNow(laOrig.arc, "line", kind == "pie" and "open" or kind, unpack(rest))
+    end,
+    line = function(...) laLineNow(laOrig.line, ...) end,
     -- a clip change must not catch shapes queued before it
-    g.setScissor = function(...) flush(); return o.setScissor(...) end
-    g.intersectScissor = function(...) flush(); return o.intersectScissor(...) end
+    setScissor = function(...) laFlush(); return laOrig.setScissor(...) end,
+    intersectScissor = function(...) laFlush(); return laOrig.intersectScissor(...) end,
+}
+for _, name in ipairs({ "polygon", "circle", "ellipse", "rectangle" }) do
+    laWrappers[name] = function(mode, ...)
+        if mode == "fill" then return laAdd({ name, ... }) end
+        laLineNow(laOrig[name], "line", ...)
+    end
+end
 
-    -- A moon phase is lit in thin strips; outlined strip by strip its horns
-    -- grow whiskers. In line art it is a cutout disc, its rim, and the one
-    -- curve where light meets dark.
-    local drawMoonPhase = Chrome.drawMoonPhase
-    Chrome.drawMoonPhase = function(self, x, y, r, f, col, base)
-        flush()
-        if base then
-            self:setColor(base)
-            if ca >= 0.35 then
-                o.setColor(ground[1], ground[2], ground[3], 1)
-                o.circle("fill", x, y, r)
-            end
-        end
-        self:setColor(col)
-        local pa = penAlpha(cr, cg, cb, ca)
-        if pa <= 0 then return end
-        o.setColor(line[1], line[2], line[3], pa)
-        o.circle("line", x, y, r)
-        if f > 0.02 and f < 0.98 then
-            local k, pts = 1 - 2 * f, {}
-            for i = 0, 12 do
-                local a = -math.pi * 0.5 + math.pi * i / 12
-                pts[#pts + 1] = x + math.cos(a) * r * k
-                pts[#pts + 1] = y + math.sin(a) * r
-            end
-            o.line(pts)
+-- A moon phase is lit in thin strips; outlined strip by strip its horns
+-- grow whiskers. In line art it is a cutout disc, its rim, and the one
+-- curve where light meets dark.
+local function laDrawMoonPhase(self, x, y, r, f, col, base)
+    laFlush()
+    if base then
+        self:setColor(base)
+        if laCa >= 0.35 then
+            laOrig.setColor(laGround[1], laGround[2], laGround[3], 1)
+            laOrig.circle("fill", x, y, r)
         end
     end
+    self:setColor(col)
+    local pa = laPenAlpha(laCr, laCg, laCb, laCa)
+    if pa <= 0 then return end
+    laOrig.setColor(laLine[1], laLine[2], laLine[3], pa)
+    laOrig.circle("line", x, y, r)
+    if f > 0.02 and f < 0.98 then
+        local k, pts = 1 - 2 * f, {}
+        for i = 0, 12 do
+            local a = -math.pi * 0.5 + math.pi * i / 12
+            pts[#pts + 1] = x + math.cos(a) * r * k
+            pts[#pts + 1] = y + math.sin(a) * r
+        end
+        laOrig.line(pts)
+    end
+end
 
-    o.setLineWidth(1)
+local function asLineArt(fn, ground, line)
+    local g = love.graphics
+    for k in pairs(laWrappers) do
+        laOrig[k] = g[k]
+        g[k] = laWrappers[k]
+    end
+    laGround, laLine = ground, line
+    laCr, laCg, laCb, laCa = 1, 1, 1, 1
+    laBn = 0
+    local drawMoonPhase = Chrome.drawMoonPhase
+    Chrome.drawMoonPhase = laDrawMoonPhase
+
+    laOrig.setLineWidth(1)
     local join = g.getLineJoin()
     g.setLineJoin("miter")
-    local ok, err = pcall(function() fn(); flush() end)
+    local ok, err = pcall(function() fn(); laFlush() end)
     g.setLineJoin(join)
-    for k, v in pairs(o) do g[k] = v end
+    for k in pairs(laWrappers) do g[k] = laOrig[k] end
     Chrome.drawMoonPhase = drawMoonPhase
-    o.setLineWidth(1)
+    laOrig.setLineWidth(1)
     if not ok then error(err, 0) end
 end
 
