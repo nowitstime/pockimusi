@@ -185,6 +185,15 @@ return {
         H.tap("L2"); H.play(0.1)
     end },
 
+    { "the top bar's middle sits in the middle of the screen, whatever the corners hold", function()
+        local _, _, Chrome = bootCapturing()
+        H.eq(Chrome:topMiddleLeft(160, 480, 100), 270, "centred on the screen")
+        H.eq(Chrome:topMiddleLeft(120, 480, 100), 270, "a shorter left cell doesn't pull it")
+        H.eq(Chrome:topMiddleLeft(160, 520, 100), 270, "nor a shorter right one")
+        H.eq(Chrome:topMiddleLeft(270, 480, 100), 278, "a long left cell nudges it right, clear of the cell")
+        H.eq(Chrome:topMiddleLeft(160, 360, 100), 252, "a long right cell nudges it left")
+    end },
+
     { "the top bar's star: ONE swells on the bar's first beat, BEAT on every beat", function()
         local _, _, Chrome = bootCapturing()
         local L = require("src.looper")

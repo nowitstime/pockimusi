@@ -455,6 +455,14 @@ function Chrome:drawLatchFlash(w)
     love.graphics.setLineWidth(1)
 end
 
+-- Where the top bar's middle starts: centred on the screen, under the stage's
+-- title, wherever the corner cells end; nudged aside only when a cell would
+-- touch it (a long one, as while recording). lx, rx = the cells' inner edges
+function Chrome:topMiddleLeft(lx, rx, w)
+    local x = math_floor(320 - w * 0.5)
+    return math_max(lx + 8, math.min(x, rx - 8 - w))
+end
+
 function Chrome:drawCornersTopBar()
     local C = Config.COLORS
     local mode = Modes.current or "NORMAL"
@@ -471,14 +479,14 @@ function Chrome:drawCornersTopBar()
         rx = 627 - w
         self:drawCornerCell(rx, right, tint, false)
     end
-    -- the middle, centred in the room between the cells (the chord pill goes
-    -- first when it doesn't fit), with room for the door's START cap
+    -- the middle, centred on the screen (the chord pill goes first when it
+    -- doesn't fit), with room for the door's START cap
     local door = self.mockOpt and self.mockOpt.DOOR or "OFF"
     local capW = (door == "ON") and (self:drawUnifiedCap(0, { "START" }, C.MUTED, true) + 9) or 0
     local room = rx - lx - 16 - capW
     local withChord = self:drawTopMiddle(0, true, true) <= room
     local w = self:drawTopMiddle(0, withChord, true) + capW
-    local x = math_floor(lx + (rx - lx - w) * 0.5) + capW
+    local x = self:topMiddleLeft(lx, rx, w) + capW
     self:drawTempoDoor(x, capW, door, mode)
     self:drawTopMiddle(x, withChord)
 end

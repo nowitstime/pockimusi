@@ -69,7 +69,7 @@ Next, once a look is picked: modifier-held hints everywhere (ROADMAP "Hints only
 
 | Band | What it shows |
 | :-- | :-- |
-| Top bar | The four shoulder buttons in its corners, the way they sit on the device: `L2` · `L1` on the left, `R1` · `R2` on the right, in cells tinted with the page's colour. While recording, the left cell turns red: `● REC` `L2` STOP. Count-in and song recording show there too. The middle has tempo and key over the beat dots and the loop length (`2 BARS`), plus the chord in a pill. The pill steps aside when the corners are too wide, which happens only on Slide while `L2` is held |
+| Top bar | The four shoulder buttons in its corners, the way they sit on the device: `L2` · `L1` on the left, `R1` · `R2` on the right, in cells tinted with the page's colour. While recording, the left cell turns red: `● REC` `L2` STOP. Count-in and song recording show there too. The middle has tempo and key over the beat dots and the loop length (`2 BARS`), plus the chord in a pill. It's centred on the screen, under the stage's title, and moves aside only when a corner cell would touch it (2026-12-04). The pill steps aside when the corners are too wide, which happens only on Slide while `L2` is held |
 | Stage | 26 px shorter: no hint strip inside it, and no shoulder chips on it |
 | Chord strip | Track C, on its own under the stage, as thin as CLASSIC's and drawn the same way (2026-12-03: the taller strip, with bigger type, clipped its labels and felt heavy) |
 | Deck | As before, 25 px higher |
