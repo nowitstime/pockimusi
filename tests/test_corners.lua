@@ -1,5 +1,6 @@
 -- CORNERS tests from 2026-12-03 (TEST settings HOLDS: FILL, TEMPO: DOOR,
--- TOASTS, TRACK C: MARK) and RECORD STOPPED's note count.
+-- TOASTS, TRACK C: MARK, TOP BAR) and RECORD STOPPED's note count; the top
+-- bar's star and line and the floor's CLOCK HINT from 2026-12-04.
 local H = require("helpers")
 
 local function boot()
@@ -118,7 +119,8 @@ return {
 
     { "the tempo door: a START cap by the tempo when ON, an outline while held", function()
         local _, frame, Chrome = bootCapturing()
-        H.eq(Chrome.mockOpt.DOOR, "OFF", "OFF by default")
+        H.eq(Chrome.mockOpt.DOOR, "HOLD", "HOLD by default")
+        Chrome.mockOpt.DOOR = "OFF"
         local off = frame()["START"] or 0
         Chrome.mockOpt.DOOR = "ON"
         H.eq(frame()["START"] or 0, off + 1, "ON: one more START, in the top bar")
@@ -151,11 +153,12 @@ return {
     { "the top bar's middle: less of it for each step of TOP BAR", function()
         local _, frame, Chrome = bootCapturing()
         local L = require("src.looper")
-        local bpm = string.format("%d BPM", L.bpm)
+        local num = tostring(L.bpm)
         local loop = (L.bars == 1) and "1 BAR" or (L.bars .. " BARS")
-        H.eq(Chrome.mockOpt.TOPBAR, "FULL", "FULL by default")
+        H.eq(Chrome.mockOpt.TOPBAR, "PULSE", "PULSE by default")
+        Chrome.mockOpt.TOPBAR = "FULL"
         local seen = frame()
-        H.truthy(seen["CHORD"] and seen[loop] and seen[bpm], "FULL: the chord pill, the loop length, the tempo")
+        H.truthy(seen["CHORD"] and seen[loop] and seen[num .. " BPM"], "FULL: the chord pill, the loop length, the tempo")
         Chrome.mockOpt.TOPBAR = "NO-CHORD"
         seen = frame()
         H.falsy(seen["CHORD"], "NO-CHORD: no pill")
@@ -164,15 +167,72 @@ return {
             Chrome.mockOpt.TOPBAR = style
             seen = frame()
             H.falsy(seen["CHORD"] or seen[loop], style .. ": no pill, no loop length")
-            H.truthy(seen[bpm], style .. ": the tempo")
+            H.truthy(seen[num] and seen["BPM"], style .. ": the tempo, its number on its own")
         end
-        -- PULSE's star while stopped and recording, and the door's cell
+        -- the line under it, and the door along it, stopped, playing and recording
         Chrome.mockOpt.TOPBAR = "PULSE"
-        L:setPlaying(false); frame()
-        L:setPlaying(true); H.tap("L2"); frame()
-        Chrome.mockOpt.DOOR = "CELL"
-        frame()
-        H.hold("START"); frame()
-        H.release("START"); H.play(0.1)
+        for _, line in ipairs({ "ON", "OFF" }) do
+            Chrome.mockOpt.LINE = line
+            for _, door in ipairs({ "OFF", "HOLD", "ON" }) do
+                Chrome.mockOpt.DOOR = door
+                L:setPlaying(false); frame()
+                L:setPlaying(true); frame()
+                H.hold("START"); frame()
+                H.release("START"); H.play(0.1)
+            end
+        end
+        H.tap("L2"); frame()
+        H.tap("L2"); H.play(0.1)
+    end },
+
+    { "the top bar's star: ONE swells on the bar's first beat, BEAT on every beat", function()
+        local _, _, Chrome = bootCapturing()
+        local L = require("src.looper")
+        local C = require("src.config").COLORS
+        local inst = { 0.5, 0.6, 0.7, 1 }
+        local real, got = Chrome.drawStarGlint, nil
+        Chrome.drawStarGlint = function(_, _, _, r, col) got = { r = r, col = col } end
+        local function at(beat, rec, stopped)
+            got = nil
+            L.playing, L.currentBeat, L.tick = not stopped, beat, (beat - 1) * L.PPQN
+            Chrome:drawBeatPulse(0, 0, inst, rec)
+            return got
+        end
+        H.eq(Chrome.mockOpt.STAR, "ONE", "ONE by default")
+        local one, two = at(1), at(2)
+        H.eq(one.col, inst, "ONE: the 1 in the track's colour")
+        H.eq(two.col, C.TEXT, "the other beats white")
+        H.truthy(one.r >= 7 and two.r < 4, "and only the 1 swells")
+        H.eq(at(1, true).col, C.RED, "red while recording")
+        Chrome.mockOpt.STAR = "BEAT"
+        two = at(2)
+        H.truthy(two.r >= 5, "BEAT: every beat swells")
+        H.eq(at(1).col, inst, "the 1 still in the track's colour")
+        H.falsy(at(1, false, true), "stopped: no star, a dim diamond")
+        Chrome.drawStarGlint = real
+    end },
+
+    { "the floor's hold hint takes turns between SOUND and CLOCK when nothing is pressed", function()
+        local _, frame, Chrome = bootCapturing()
+        H.eq(Chrome.mockOpt.CLOCKHINT, "IDLE", "IDLE by default")
+        H.tap("B")
+        local seen = frame()
+        local holds = seen["HOLD"] or 0
+        H.truthy(seen["SOUND"] and seen["PAUSE"] and not seen["CLOCK"], "just played: HOLD SELECT SOUND, START PAUSE")
+        H.play(Chrome.HINT_IDLE_AFTER + 0.1)
+        seen = frame()
+        H.truthy(seen["CLOCK"] and not seen["SOUND"], "idle: CLOCK in SOUND's place")
+        H.truthy(seen["PAUSE"], "START PAUSE stays")
+        H.eq(seen["HOLD"] or 0, holds, "as HOLD START CLOCK")
+        H.play(Chrome.HINT_IDLE_SWAP)
+        H.truthy(frame()["SOUND"], "then they take turns")
+        H.play(Chrome.HINT_IDLE_SWAP)
+        H.truthy(frame()["CLOCK"], "and again")
+        H.tap("B")
+        H.truthy(frame()["SOUND"], "a press brings SOUND back")
+        Chrome.mockOpt.CLOCKHINT = "OFF"
+        H.play(Chrome.HINT_IDLE_AFTER + 0.1)
+        seen = frame()
+        H.truthy(seen["SOUND"] and not seen["CLOCK"], "OFF: SOUND stays")
     end },
 }

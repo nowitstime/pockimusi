@@ -44,11 +44,15 @@ Chrome.MOCK_OPTS = {
     -- CORNERS tests (2026-12-03): a held key's cap fills; the tempo block as
     -- the Clock's door; the corners show what toasts repeated; track C's mark
     FILL     = { "OFF", "ON" },
-    DOOR     = { "OFF", "HOLD", "CELL", "ON" },
+    DOOR     = { "OFF", "HOLD", "ON" },
     TOASTS   = { "ALL", "QUIET" },
     TRACKC   = { "LETTER", "TRIAD" },
-    -- the top bar's middle, less and less of it (2026-12-03)
+    -- the top bar's middle, less and less of it (2026-12-03); PULSE's star,
+    -- the line under it, and the floor's idle Clock hint (2026-12-04)
     TOPBAR   = { "FULL", "NO-CHORD", "PULSE", "BARE" },
+    STAR     = { "ONE", "BEAT" },
+    LINE     = { "ON", "OFF" },
+    CLOCKHINT = { "IDLE", "OFF" },
 }
 
 Chrome.MOCK_OPT_ORDER = {
@@ -56,6 +60,7 @@ Chrome.MOCK_OPT_ORDER = {
     "ORNAMENT", "PAGES", "DRUMS",
     "LANES", "ROWS", "INK", "BEND", "LIFE",
     "HINTS", "LAYOUT", "FILL", "DOOR", "TOASTS", "TRACKC", "TOPBAR",
+    "STAR", "LINE", "CLOCKHINT",
 }
 
 Chrome.mockOpt = {
@@ -65,7 +70,10 @@ Chrome.mockOpt = {
     -- CORNERS since 2026-12-03 (a display.txt from before then keeps no
     -- layout: src/prefs.lua)
     HINTS = "CLASSIC", LAYOUT = "CORNERS",
-    FILL = "ON", DOOR = "OFF", TOASTS = "QUIET", TRACKC = "LETTER", TOPBAR = "FULL",
+    FILL = "ON", DOOR = "HOLD", TOASTS = "QUIET", TRACKC = "LETTER",
+    -- the one-line top bar since 2026-12-04 (src/prefs.lua drops an older
+    -- file's topbar= and door= once)
+    TOPBAR = "PULSE", STAR = "ONE", LINE = "ON", CLOCKHINT = "IDLE",
 }
 
 Chrome.MOCK_WING_QUIET = { 0.54, 0.58, 0.66, 1.0 }

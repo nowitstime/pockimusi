@@ -177,9 +177,26 @@ return {
         -- Saved since (versioned), a CLASSIC choice sticks
         C2:setMockOpt("LAYOUT", "CLASSIC")
         require("src.ui.display"):save()
-        H.truthy(H.files["display.txt"]:find("prefs=2\n", 1, true), "the file says which version wrote it")
+        H.truthy(H.files["display.txt"]:find("prefs=3\n", 1, true), "the file says which version wrote it")
         boot(640, 480)
         H.eq(require("src.ui.chrome").mockOpt.LAYOUT, "CLASSIC", "a choice made since is kept")
         H.keepFiles = false
+    end },
+
+    { "the one-line top bar is the default; an older display.txt's topbar and door give way to it once", function()
+        H.keepFiles = true
+        H.files["display.txt"] = "prefs=2\nstyle=CRISP\nfullscreen=0\nfont=NEON\naudio_v2=0\naudio_shim=MINIAUDIO\n"
+            .. "layout=CORNERS\nhints=TAGGED\ndoor=OFF\ntopbar=FULL\n"
+        boot(640, 480)
+        local C2 = require("src.ui.chrome")
+        H.eq(C2.mockOpt.TOPBAR, "PULSE", "an older file: the new top bar")
+        H.eq(C2.mockOpt.DOOR, "HOLD", "and the new door")
+        H.eq(C2.mockOpt.HINTS, "TAGGED", "its other settings stay")
+        C2:setMockOpt("TOPBAR", "FULL")
+        require("src.ui.display"):save()
+        boot(640, 480)
+        H.eq(require("src.ui.chrome").mockOpt.TOPBAR, "FULL", "a choice made since is kept")
+        H.keepFiles = false
+        require("src.ui.chrome"):setMockOpt("TOPBAR", "PULSE")
     end },
 }

@@ -247,14 +247,24 @@ end
 
 -- TEST: TOP BAR MIDDLE (2026-12-03). FULL is the middle below. NO-CHORD drops
 -- the chord pill (the chord strip shows the chord). PULSE is one line, tempo
--- and key, with one star that pulses on the beat in place of the beat dots
--- and loop length (the deck's playhead shows where you are). BARE: tempo and
--- key alone.
+-- and key, with one star that pulses in place of the beat dots and loop
+-- length (the deck's playhead shows where you are). BARE: tempo and key alone.
+-- PULSE is the default since 2026-12-04.
 function Chrome:topMiddleStyle()
-    return (self.mockOpt and self.mockOpt.TOPBAR) or "FULL"
+    return (self.mockOpt and self.mockOpt.TOPBAR) or "PULSE"
 end
 
--- PULSE's star: bigger on the bar's first beat, red while recording
+-- TEST: TOP BAR LINE. Under PULSE and BARE's one line, a faint line with a
+-- diamond at each end: the Clock's door, which START's hold fills
+function Chrome:topLineOn()
+    local style = self:topMiddleStyle()
+    return (style == "PULSE" or style == "BARE") and (self.mockOpt and self.mockOpt.LINE or "ON") == "ON"
+end
+
+-- PULSE's star, a dim diamond while stopped and red while recording.
+-- TEST: TOP BAR STAR. ONE: only the bar's first beat swells, in the track's
+-- colour; the other beats are a faint, steady glint. BEAT: a swell on every
+-- beat, bigger and in the track's colour on the first
 function Chrome:drawBeatPulse(cx, cy, instCol, rec)
     local C = Config.COLORS
     if not Looper.playing then
@@ -264,39 +274,54 @@ function Chrome:drawBeatPulse(cx, cy, instCol, rec)
     local env = 1 - (Looper.tick % Looper.PPQN) / Looper.PPQN
     env = env * env
     local isBar = ((Looper.currentBeat - 1) % 4 == 0)
+    if (self.mockOpt and self.mockOpt.STAR or "ONE") == "ONE" then
+        if isBar then
+            self:drawStarGlint(cx, cy, 3 + 5 * env, rec and C.RED or instCol, 0.6 + 0.4 * env)
+        else
+            self:drawStarGlint(cx, cy, 2.6 + 0.6 * env, rec and C.RED or C.TEXT, 0.35 + 0.15 * env)
+        end
+        return
+    end
     local col = rec and C.RED or (isBar and instCol or C.TEXT)
     local r = isBar and (4 + 4 * env) or (3 + 2.5 * env)
     self:drawStarGlint(cx, cy, r, col, 0.55 + 0.45 * env)
 end
 
--- PULSE and BARE: tempo and key on one line (the song's pattern after them)
+-- PULSE and BARE: one line. The tempo as the Clock page's dial shows it (the
+-- number large, BPM small), the key in silver (colour is the tracks'), the
+-- song's pattern, then PULSE's star at the right end
 function Chrome:drawTopLine(x, pulse, dry)
     local C = Config.COLORS
     local Song = package.loaded["src.song"]
-    local fs = self.fontSmall
-    local bpm, key = string.format("%d BPM", Looper.bpm), Theory:getKeyLabel()
+    local fs, ft, fm = self.fontSmall, self.fontTiny, self.fontMed
+    local num, key = tostring(Looper.bpm), Theory:getKeyLabel()
     local slot
     if Song and Song:isOn() then slot = require("src.session").patternSlot or "-" end
-    local lead = pulse and 17 or 0
-    local w = lead + fs:getWidth(bpm) + 9 + fs:getWidth(key) + (slot and (9 + fs:getWidth(slot)) or 0)
+    local numW, unitW = fm:getWidth(num), ft:getWidth("BPM")
+    local textW = numW + 4 + unitW + 12 + fs:getWidth(key) + (slot and (9 + fs:getWidth(slot)) or 0)
+    local w = textW + (pulse and 24 or 0)
     if dry then return w end
     local mid = self.CORNER_MID
-    local mode = Modes.current or "NORMAL"
-    if pulse then
-        self:drawBeatPulse(x + 7, mid, self:trackColor(Looper.activeTrack), mode == "REC_LATCH" or mode == "REC_HOLD")
-    end
+    love.graphics.setFont(fm)
+    self:setColor(C.TEXT)
+    love.graphics.print(num, x, math_floor(mid - self:lineHeight(fm) * 0.5))
+    local tx = x + numW + 4
+    love.graphics.setFont(ft)
+    self:setColor(C.MUTED)
+    love.graphics.print("BPM", tx, math_floor(mid - self:lineHeight(ft) * 0.5) + 1)
+    tx = tx + unitW + 12
     love.graphics.setFont(fs)
     local ty = math_floor(mid - self:lineHeight(fs) * 0.5)
-    local tx = x + lead
-    self:setColor(C.TEXT)
-    love.graphics.print(bpm, tx, ty)
-    tx = tx + fs:getWidth(bpm) + 9
-    self:setColor(C.CYAN)
+    self:setColor(Config.shade(C.SILVER, 0.72))
     love.graphics.print(key, tx, ty)
     if slot then
         tx = tx + fs:getWidth(key) + 9
         self:setColor(C.SONG)
         self:printBold(slot, tx, ty)
+    end
+    if pulse then
+        local mode = Modes.current or "NORMAL"
+        self:drawBeatPulse(x + textW + 16, mid, self:trackColor(Looper.activeTrack), mode == "REC_LATCH" or mode == "REC_HOLD")
     end
     return w
 end
@@ -373,39 +398,40 @@ end
 
 -- TEST: TEMPO DOOR. The tempo block is what the Clock page edits, so it shows
 -- the way in: while START is held it's outlined and a line fills under it
--- (full once the page is open). CELL keeps it in a quiet cell like the
--- corners', which lights the same way; ON also keeps a START cap beside it.
--- x = the tempo block's left, capW = the room left of it for the cap
+-- (full once the page is open), along TOP BAR LINE's line when that's on. ON
+-- also keeps a START cap beside it. x = the tempo block's left, capW = the
+-- room left of it for the cap
+local DOOR_LINE_Y = 37
 function Chrome:drawTempoDoor(x, capW, door, mode)
     local C = Config.COLORS
     local col = Config.MODE_COLORS.TRANSPORT or C.SILVER
     local frac
-    if mode == "TRANSPORT" then
+    if door == "OFF" then
+        frac = nil
+    elseif mode == "TRANSPORT" then
         frac = 1
     elseif Input.down.START and not Input.down.SELECT then
         frac = clamp(Input.startHoldTime / Modes.TRANSPORT_HOLD, 0, 1)
     end
     local tempoW = self:drawTopMiddle(0, false, true)
-    if door == "CELL" then
-        local x0, x1 = x - self.CORNER_PAD - 1, x + tempoW + self.CORNER_PAD + 1
-        self:setColor(Config.shade(col, frac and 0.16 or 0.07))
-        love.graphics.rectangle("fill", x0, CELL_Y, x1 - x0, CELL_H, 4, 4)
-        self:setColor(Config.shade(col, frac and 0.85 or 0.3))
-        love.graphics.rectangle("line", x0 + 0.5, CELL_Y + 0.5, x1 - x0 - 1, CELL_H - 1, 4, 4)
-        if frac then
-            self:setColor(col)
-            love.graphics.rectangle("fill", x0 + 4, CELL_Y + CELL_H - 2.5, (x1 - x0 - 8) * frac, 1.5)
-        end
-        return
-    end
     local x0, x1 = x - capW - 5, x + tempoW + 6
+    if self:topLineOn() then
+        self:setColor(C.SILVER, 0.16)
+        love.graphics.rectangle("fill", x0 + 4, DOOR_LINE_Y, x1 - x0 - 8, 1.5)
+        if not frac then
+            local dc = Config.shade(C.SILVER, 0.35)
+            self:drawDiamond(x0 + 1, DOOR_LINE_Y + 0.75, 1.6, dc)
+            self:drawDiamond(x1 - 1, DOOR_LINE_Y + 0.75, 1.6, dc)
+        end
+    end
+    if door == "OFF" then return end
     if frac then
         self:setColor(col, 0.08)
         love.graphics.rectangle("fill", x0, 9, x1 - x0, 32, 6, 6)
         self:setColor(col, 0.85)
         love.graphics.rectangle("line", x0 + 0.5, 9.5, x1 - x0 - 1, 31, 6, 6)
         self:setColor(col)
-        love.graphics.rectangle("fill", x0 + 4, 38, (x1 - x0 - 8) * frac, 1.5)
+        love.graphics.rectangle("fill", x0 + 4, DOOR_LINE_Y, (x1 - x0 - 8) * frac, 1.5)
     end
     if door == "ON" then
         self:atHintLine(self.CORNER_MID, function()
@@ -449,11 +475,11 @@ function Chrome:drawCornersTopBar()
     -- first when it doesn't fit), with room for the door's START cap
     local door = self.mockOpt and self.mockOpt.DOOR or "OFF"
     local capW = (door == "ON") and (self:drawUnifiedCap(0, { "START" }, C.MUTED, true) + 9) or 0
-    local room = rx - lx - 16 - capW - ((door == "CELL") and 18 or 0)
+    local room = rx - lx - 16 - capW
     local withChord = self:drawTopMiddle(0, true, true) <= room
     local w = self:drawTopMiddle(0, withChord, true) + capW
     local x = math_floor(lx + (rx - lx - w) * 0.5) + capW
-    if door ~= "OFF" then self:drawTempoDoor(x, capW, door, mode) end
+    self:drawTempoDoor(x, capW, door, mode)
     self:drawTopMiddle(x, withChord)
 end
 
@@ -489,10 +515,28 @@ local function isSelectTap(h)
         and h.how == nil
 end
 
+-- TEST: CLOCK HINT. With nothing pressed for a while, the floor's hold hint
+-- takes turns between HOLD SELECT SOUND and HOLD START CLOCK (as the footer's
+-- idle row does; both don't fit beside START PAUSE), so the Clock is on
+-- screen without a START cap in the top bar
+local IDLE_CLOCK = { g = { K("START") }, w = "CLOCK", how = "hold" }
+function Chrome:idleClockTurn()
+    if (self.mockOpt and self.mockOpt.CLOCKHINT or "IDLE") ~= "IDLE" then return false end
+    local idle = self:hintIdleTime()
+    if idle < self.HINT_IDLE_AFTER then return false end
+    return math_floor((idle - self.HINT_IDLE_AFTER) / self.HINT_IDLE_SWAP) % 2 == 0
+end
+
 -- The hints for the floor on this page: the floor's own rows, or the footer's
 -- UNIFIED row without what the corners or the track list already say
 function Chrome:floorHints(key, mode, def)
-    if self.FLOOR_HINTS[key] then return self.FLOOR_HINTS[key] end
+    local own = self.FLOOR_HINTS[key]
+    if own then
+        if (key == "NORMAL" or key == "NORMAL_SONG") and self:idleClockTurn() then
+            return { IDLE_CLOCK, own[2] }
+        end
+        return own
+    end
     local hintKey = key
     if mode == "TRACK" and key ~= "SONG_ROWS" and def and def.NO_FX then hintKey = "TRACK_LANE" end
     local src = self.FOOTER_HINTS3[hintKey] or self.FOOTER_HINTS3.NORMAL
@@ -634,6 +678,7 @@ end
 function Chrome:drawFloor()
     local G = self:geom().floor
     if not G then return end
+    self:hintIdleTime()             -- notes a press on any page, for CLOCK HINT
     local C = Config.COLORS
     local Song = package.loaded["src.song"]
     local mode = Modes.current or "NORMAL"

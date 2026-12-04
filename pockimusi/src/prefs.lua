@@ -11,7 +11,9 @@ local Prefs = {
     -- 2: CORNERS became the default layout (2026-12-03). A file from before
     -- then saved every option, so its layout= line is the old default, not a
     -- choice: it is dropped once and the new default shows
-    VERSION = 2,
+    -- 3: the one-line top bar became the default (2026-12-04): topbar= and
+    -- door= are dropped once the same way
+    VERSION = 3,
 }
 
 function Prefs.defaultAudioShim()
@@ -49,6 +51,7 @@ function Prefs.read(validStyles)
     end
     out.version = tonumber(text:match("prefs=(%d+)")) or 1
     if out.version < 2 then out.mockOpts.LAYOUT = nil end
+    if out.version < 3 then out.mockOpts.TOPBAR, out.mockOpts.DOOR = nil, nil end
 
     local rec = text:match("recent=([%u,%-]+)\n")
     if rec then
