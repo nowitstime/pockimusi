@@ -91,7 +91,7 @@ Settings-page shelves (Track page sounds, pickers) cover the chord strip and the
 | `UNDO HINT` | **TAKE** / OFF | For 8 s after a recording stops with notes kept (a tap stop, a held take, a punch-in), the floor's `HOLD SELECT SOUND` becomes `HOLD L2+R2 + ← UNDO`; `START PAUSE` stays beside it. It goes at the next take or once undo is used. Added 2026-12-04 from the canvas's "Round 6" board (undo exists, but only showed while `L2+R2` was held) |
 | `TRACK C: MARK` | **LETTER** / TRIAD | TRIAD: track C's letter becomes three small diamonds, the chord's three notes, in a digit's room on the floor; its chip reads `CHORDS` and its strip `CHORDS 4B`. CORNERS only. A different default key was also mocked (the C clashes only when the key or a chord is C; D major's chords have no C) |
 
-**Round 6 (2026-12-04), from the canvas's two research boards and its "Round 6" board.** Built: the live FX and Mix pads name their tracks (`1 DRUMS` / `2 HARP` / `3 BASS` / `4 PAD`, each in its instrument's colour; a muted track's pad goes dark with a dashed ring, in place of the lit `M1`–`M4` and the red mute on Mix); `UNDO HINT` above; and `MENU → HELP` with **CONTROLS** (every control on one page, grouped as play, record, perform, erase and pages, drawn as floor hints: if a new combo doesn't fit there, the grammar is getting too big) and **FOUND** (a star map of twelve things the device has done: play, record, next track, layer, sound, chords, live FX, clock, undo, mix, bend, song; a star lights the first time and is kept in `stats.txt`; a dim star still says what it is and how to get there; nothing is locked; `src/ui/chrome/menu_help.lua`). Still open: **Keep**, grabbing what was just played without having pressed record (the user wants something like Ableton's Capture MIDI but not necessarily as mocked: ghost notes, a corner offer, a double tap of `L2`), and the pads playing a phrase by themselves as a demo (a maybe: it could leave people wondering why it happened).
+**Round 6 (2026-12-04), from the canvas's two research boards and its "Round 6" board.** Built: the live FX and Mix pads name their tracks (`1 DRUMS` / `2 HARP` / `3 BASS` / `4 PAD`, each in its instrument's colour; a muted track's pad goes dark with a dashed ring, in place of the lit `M1`–`M4` and the red mute on Mix); `UNDO HINT` above; and `MENU → HELP` with **CONTROLS** (every control on one page, grouped as play, record, perform, erase and pages, drawn as floor hints: if a new combo doesn't fit there, the grammar is getting too big) and **FOUND** (a star map of twelve things the device has done: play, record, next track, layer, sound, chords, live FX, clock, undo, mix, bend, song; a star lights the first time and is kept in `stats.txt`; a dim star still says what it is and how to get there; nothing is locked; `src/ui/chrome/menu_help.lua`). Still open, in [FUTURE_PLANS.md](../FUTURE_PLANS.md) §11c: **Keep**, grabbing what was just played without having pressed record (the user wants something like Ableton's Capture MIDI but not necessarily as mocked: ghost notes, a corner offer, a double tap of `L2`; three ways it could work are written up there), and the pads playing a phrase by themselves as a demo (a maybe: it could leave people wondering why it happened).
 
 ### O2 · Help that suits a device passed around ❓ (to workshop)
 
@@ -103,6 +103,41 @@ Hints that retire per learner are out (§1). Options that behave the same for ev
 - **d. A `HINTS: FULL / CALM / OFF` setting** in the menu, for owners who know it all.
 
 Leaning: a + c, with d as the owner's escape hatch.
+
+### O2b · The UI as the guide 🧪 (mocked 2026-12-04, not built)
+
+From the canvas's "Round 5" board, after you said a very short tutorial is fine but as much as possible should be a journey where the UI itself shows you what everything is. Every cue comes from the **state of the loop**, not from who's holding the device, so it suits passing it around: someone handed a fresh loop walks the path from the start; someone handed a full loop sees the later steps. Nothing blocks the music, nothing says "press B to continue", nothing goes away for good. One thing already on screen glows in time with the music; when the loop moves on, the light moves on.
+
+The path:
+
+| Step | When | What lights | Stops when |
+| :-- | :-- | :-- | :-- |
+| 1 · Play | This track is empty and no pad has been hit for a few seconds | The four face pads breathe on the beat, in the track's colour (today at boot it's `SELECT` and the stops that pulse, which points at switching tracks before a note is played) | A pad is hit |
+| 2 · Record | You're playing, but this track has no notes | `L2 RECORD` in the top-left corner glows on the beat, white, never red (red means it's already recording) | A take lands |
+| 3 · More tracks | This track has notes and the others are empty | On each 1, `SELECT` and the empty stops twinkle in their own colours, with the top bar's star | Two tracks have notes |
+| 4 · Chords | On the harp, and track C has no chords | A light travels round the D-pad's compass, two directions a beat | You play with a direction held |
+| 5 · Going deeper | A few tracks have notes and nothing has been pressed for 4 s | The floor's hold slot takes turns: SOUND, CLOCK, MIX, 4 s each (`CLOCK HINT`, built, does the first two) | Any press |
+| Always · The menu | Every play screen | `HOLD SELECT+START MENU` on the right of the floor | — |
+
+**The short tutorial:** on first boot only, steps 1 to 3 also get words, one line at a time on the floor where the hints go, washed in the track's colour, with four diamonds for progress. Each goes once it's done: `1 · PLAY THE PADS`, `2 · L2 RECORDS WHAT YOU PLAY`, `3 · SELECT: THE NEXT TRACK`, `4 · HOLD SELECT+START: A DEMO LOOP, HELP AND MORE`. The fourth points at the menu, which opens on **START HERE** (the demo loop and Help): that's the "listen to a demo or keep exploring" choice (O6) without a card that interrupts the music, and it teaches where the menu is. `HELP → REPLAY INTRO` brings the lines back for someone new.
+
+Rules, from the tutorials research board:
+
+- Every cue moves with the loop's own tempo, never on a timer of its own.
+- Light one thing at a time; never red.
+- Any line of words stays under eight words, with its button drawn beside it.
+- No step of the path ever overwrites or clears a take.
+- A **`GUIDE` switch** (OFF / SOFT / ON, after Mirror's Edge's Runner Vision setting) turns all the cues on, down or off together.
+
+Open:
+
+- ❓ **How strong:** the mock breathes on every beat; once a bar, like the top bar's star, would be calmer.
+- ❓ **Patience:** if someone ignores a cue (say they're happy jamming without recording), does it fade after a few bars and come back only when they stop pressing? Keep (FUTURE_PLANS §11c) would make ignoring step 2 cost nothing.
+- ❓ **The demo choice:** through the menu (START HERE) or a card on the play screen, as first planned in O6.
+- The words the path leans on still need the first-minute fixes (O4): track C's empty strip text and the drums' `0 HITS`.
+- ❓ The pads playing a phrase by themselves (FUTURE_PLANS §11c) as a step 0: a maybe.
+
+Recommended: build steps 1 to 3 and the four lines first, behind `GUIDE`; they cover the first minute, which is what the alpha needs. Steps 4 and 5 next. O8's hand-off test is how to know it works.
 
 ### O3 · Toast audit
 
@@ -144,7 +179,7 @@ The coach runs on the **real screen**, not in a separate mode. A card replaces t
 5. **Hold `SELECT+START`** → the menu
 6. **Choice:** listen to a demo loop / keep exploring
 
-It runs on first boot only (a flag in the display settings save) and replays from `MENU → HELP → REPLAY INTRO`. ❓ Does the demo choice appear in the menu, or as a card on the play screen?
+It runs on first boot only (a flag in the display settings save) and replays from `MENU → HELP → REPLAY INTRO`. ❓ Does the demo choice appear in the menu, or as a card on the play screen? (O2b's four floor lines and the menu's START HERE are a candidate shape for this coach.)
 
 ### O7 · Defaults and demo
 

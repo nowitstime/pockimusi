@@ -221,10 +221,67 @@ From the real-render look review and your answers to it. Settings-page looks and
 
 ---
 
+## 11c. From the research rounds (2026-12-04)
+
+Two research boards on the "Pockimusi Corners Ideas" canvas: the most praised tutorials (games and products), and tools people call both intuitive and powerful (grooveboxes, handheld trackers, creative apps, keyboard-first software). The "Round 6" board mocked six ideas from them on the real app; four are built (PHASE_O.md, Round 6). The onboarding ideas (the guide path) are in PHASE_O.md §O2b.
+
+**The short version.** Tools that are easy and deep at once share a few habits: depth comes from combining a few parts that each mean one thing; the screen shows what each control does right now; every change is heard at once and can be taken back. Pockimusi already does most of this, and it's why the playing feels right. Protect it as features land:
+
+- **A small grammar.** Right thumb = what plays, D-pad = where, shoulders = lower / higher, `L2` records, `R2` performs, at most two buttons plus the D-pad (SPEC §3.1). Trackers proved a grammar works; it was their tables that felt hard, so keep the stage and leave the tables out.
+- **Modes you hold.** SOUND and the Clock are held pages: let go and you're home. Swaps preview while held. The modes that stay on (record latch, menu, song mode) are the loud ones.
+- **The screen labels the controls as they are now.** The pads on the right and the D-pad on the left, where the thumbs are; the corners and floor say what `L2`, `SELECT` and `START` do now; held keys relabel the pads. Colour for instruments, red only for record.
+- **Play first, depth one step away.** The play screen is the floor, SOUND and the Clock are one hold away, the menu is the third level.
+- **Hard to sound bad.** Scale degrees, chord-follow and the D-pad's chords (including the borrowed ♭VI, ♭VII, iv).
+- **Failure is cheap.** Undo is 64 steps deep; nothing a guide does may overwrite or clear a take.
+
+### Keep: grab what you just played 👍 ❓ how
+
+The best idea often comes before anyone presses record. You want something like this; Ableton's Capture MIDI is one of your favourite things in Ableton. Not decided: how it works. Takes are events, not audio, so holding the last few bars costs almost nothing.
+
+Seen elsewhere: **Ableton Live, Capture MIDI** (always listening; press Capture and what you just played becomes a clip). **Roland SP-404MKII, Skip Back Sampling** (saves up to the last 40 seconds you played). **Teenage Engineering EP-133, Commit** (copies the scene and moves you into the copy; worth a look for song mode, which is your pass).
+
+Three ways it could work:
+
+1. **A capture gesture** (closest to Ableton). Nothing on screen while you jam; one gesture turns the last loop's worth of what you played on the active track into a take. Needs a gesture: a double tap of `L2` is one candidate (a single tap still starts recording at once; a quick second tap with nothing played in between drops that empty take and keeps instead).
+2. **Record reaches back** (closest to SP-404). No new gesture: tapping `L2` starts recording and also keeps the loop you just played. The simplest, but it can keep a jam you didn't want (undo is right there).
+3. **Visible ghosts** (the Round 6 mock). What you play while not recording shows on the loop as hollow ghost notes, so you can see it's listening. When you stop, the record corner offers `2× L2 KEEP 4 BARS`, glowing on the beat; once kept it says `KEPT 4 BARS` in the track's colour, and the floor offers undo.
+
+Leaning: 1, maybe with 3's ghosts to show it's listening. Open questions:
+
+- ❓ The gesture (for 1), or whether reaching back (2) surprises people.
+- ❓ How much is kept: the last loop's length (notes land where they fell in the loop, the most recent pass on top), or everything since you started playing, up to the loop's length.
+- ❓ What shows while jamming: nothing, ghosts, or a small counter in the record corner.
+- It also answers the guide's patience question (PHASE_O §O2b): someone happily jamming without recording loses nothing.
+
+Next step: mock the picked way, or build it as a test switch to try by playing.
+
+### The pads play themselves ❓
+
+From the tutorials board ("show it before you ask": Portal shows the portal gun firing by itself on a pedestal before you hold it; Rhythm Heaven plays an example of the timing first). On a fresh, silent session the pads would play one short phrase by themselves, in time and in the track's sound, each lighting as it sounds with a faint arc from pad to pad, then fall back to breathing. It would never record or repeat, and would stop on any press. Mocked as an animation on the "Round 6" board.
+
+Your take: maybe. It could help a tutorial, but it may be unnecessary, strange, or leave someone wondering why it happened. If it comes back, it belongs in the guide (PHASE_O §O2b), behind the same switch as the other cues, and probably only in the coach or the demo, where the reason is clear.
+
+### Watch-outs from the same tools
+
+- **One combo, two unrelated jobs.** `SELECT + START`: hold 0.3 s for the menu, a quick tap for the song page (only while song mode is on). A button with more meanings misfires more often. Watch whether new people land on the song page when they meant the menu, once song mode is in use; any fix belongs to your song-mode pass.
+- **Every combo used up** (LSDJ's most common complaint). Keep the two-buttons-plus-D-pad rule. Help › Controls is the check: if a new combo doesn't fit on that one page, the grammar is getting too big.
+- **Labels for everything** (the Deluge printed every shortcut and still reads as a mess). Show what applies now, as the floor does.
+- **Depth with no door.** The way to the second level has to be obvious: `HOLD SELECT SOUND` and the idle Clock hint are the doors today.
+- **Friendly or fast, not both.** Blender kept both by letting experts switch; here that's CLASSIC and a `HINTS` setting (PHASE_O §O2d).
+
+### Smaller ideas
+
+- 💤 A printable one-page controls card, from the same list as Help › Controls.
+- 👍 Help › Controls has its own list today (`Chrome.HELP_CONTROLS` in `src/ui/chrome/menu_help.lua`). Keep it in step when a combo changes; building it from the floor's hint data, or a test that compares them, would stop it drifting.
+- 💤 MIDI export as the hand-off to the computer, where you tighten timing on a grid (Novation Circuit's split between the box and its browser editor). See §11 (MIDI out).
+
+---
+
 ## 12. Suggested order
 
 1. ~~Track page: control swap, effect rows, picker (§3)~~ ✅
 2. Harp colour on the shoulders (§6.2), as part of the Chord Harp revamp
 3. Clarity pass and first-run prompts (§4, §5)
+   - Keep (§11c), once the way it works is picked
 4. Song building, once designed (§8)
 5. Audio engine v2, then hardware (§9, §10)
