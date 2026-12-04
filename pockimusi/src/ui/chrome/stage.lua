@@ -339,19 +339,22 @@ function Chrome:getControlLabels(def, state, mode)
     local flashMap = {}
     local activeMap = {}
 
-    -- The face buttons mute tracks 1-4 (Mix page and live FX): a muted one is lit
-    -- (song mode: a mute waiting for the next bar shows as it will be, with a ">")
+    -- The face buttons mute tracks 1-4 (Mix page and live FX): each names its track
+    -- ("2 HARP"), and activeMap says which are muted. drawCircleFaceButtons colours
+    -- them by track. Song mode: a mute waiting for the next bar shows as it will be,
+    -- with a ">" after the number.
     local function muteLabels()
         local labels = {}
-        for btn, slot in pairs({ B = 1, A = 2, Y = 3, X = 4 }) do
-            local muted = Looper.tracks[slot].muted
+        for btn, slot in pairs(self.MUTE_SLOTS) do
+            local t = Looper.tracks[slot]
+            local name = t.shortName or t.name or "TRK"
             local pending = Song.pendingMutes[slot]
             if pending ~= nil then
-                labels[btn] = pending and ("M" .. slot .. " >M") or ("M" .. slot .. " >ON")
+                labels[btn] = slot .. "> " .. name
                 activeMap[btn] = pending
             else
-                labels[btn] = muted and ("M" .. slot .. " [M]") or ("M" .. slot)
-                activeMap[btn] = muted
+                labels[btn] = slot .. " " .. name
+                activeMap[btn] = t.muted
             end
         end
         return labels

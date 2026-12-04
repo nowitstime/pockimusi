@@ -383,8 +383,10 @@ return {
         H.hold("R2"); H.play(0.1)
         H.eq(H.mode(), "FX", "live FX")
         local dpad, face, _, active = Chrome:getControlLabels(M.Instruments:getDefinition("drums"), {}, "FX")
-        H.eq(face.B .. " " .. face.A .. " " .. face.Y .. " " .. face.X, "M1 M2 M3 [M] M4", "M1-M4, track 3 muted")
-        H.truthy(active.Y and not active.B, "the muted one is lit")
+        local name = function(s) return s .. " " .. L.tracks[s].shortName end
+        H.eq(face.B .. " / " .. face.A .. " / " .. face.Y .. " / " .. face.X,
+            name(1) .. " / " .. name(2) .. " / " .. name(3) .. " / " .. name(4), "each pad names its track")
+        H.truthy(active.Y and not active.B, "activeMap marks the muted one")
         H.eq(dpad.UP .. " " .. dpad.DOWN .. " " .. dpad.LEFT .. " " .. dpad.RIGHT, "STUTTER SLOW FILTER CRUSH", "D-pad: the effects")
         H.tap("A")
         H.truthy(L.tracks[2].muted, "A mutes track 2")
