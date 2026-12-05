@@ -8,6 +8,20 @@ Part of [ROADMAP.md](../ROADMAP.md). Builds [FUTURE_PLANS.md](../FUTURE_PLANS.md
 
 **Rule for every step:** one step = one or a few commits, app playable, all tests green. New looks go in as menu test switches first (`TEST: ONBOARDING`), the same way the plate and tape deck looks were picked.
 
+**Where it stands (2026-12-05):**
+
+| Step | State | What's left |
+| :-- | :-- | :-- |
+| O1 Footer | ✅ settled by `CORNERS` and the unified glyphs | Lock the CORNERS switches (pick on device, delete the losing looks), retire `CLASSIC` and `FOOTER: HINTS` |
+| O2 Pass-around help | ✅ answered by the guide (O2b/O6) | Where Live FX (hold `R2`) gets taught |
+| O2b / O6 Guide and coach | 🎯 decided (Round 7), not built | The end of the coach: a card or a last floor line |
+| O3 Toasts | ✅ | — |
+| O4 First-minute clarity | ✅ | — |
+| O4b Track C's page | ❓ new, needs a design round | Everything: it isn't intuitive like the other pages |
+| O5 Menu | 🧪 categories proposed | Tabs or one list; a few placements |
+| O7 Defaults and demo | 🎯 demo placement decided | The new lineup in code, protecting pattern A, the default key, the ear pass |
+| O8 Hand-off test | Waiting on the rest | — |
+
 ---
 
 ## 1. Decisions so far (2026-12-01)
@@ -21,6 +35,11 @@ Part of [ROADMAP.md](../ROADMAP.md). Builds [FUTURE_PLANS.md](../FUTURE_PLANS.md
 | `SELECT` | Its two jobs (tap = next track, hold = Track page) must be clear on screen. |
 | Pass-around | The device gets handed between people, so help must not depend on who held it before. This rules out hints that retire per learner (§O2). |
 | Toasts | Duration by kind: some stay longer, some much shorter (§O3). |
+| The coach (2026-12-05) | The Round 7 guide path is the O6 coach: pads → record → the empty stops → the chord step on track C. It follows the loop's state, not the learner (§O6). |
+| Guide strength (2026-12-05) | The light swells **once a bar**, not on every beat. |
+| Guide patience (2026-12-05) | The light goes at the first note and comes back after **one bar** of quiet. |
+| Coach words (2026-12-05) | **On the floor**, one line in the hint glyphs, with the lights doing the pointing. No callouts on the stage. |
+| Demo (2026-12-05) | A fresh device starts on **pattern B**; the demo loop lives on **pattern A** (§O7). |
 
 ---
 
@@ -104,6 +123,8 @@ Hints that retire per learner are out (§1). Options that behave the same for ev
 
 Leaning: a + c, with d as the owner's escape hatch.
 
+**Answered (2026-12-05) by the guide (O2b, O6):** a is partly built (held caps fill, `START PAUSE` reads `CLOCK` while held); c is `CLOCK HINT`'s idle turns; d becomes the `GUIDE` switch (OFF / SOFT / ON). b isn't needed: the idle turns do its job. Still open: Live FX (hold `R2`) isn't on the resting row. It's in Help › Controls and on FOUND; it could also join the idle turns (SOUND · CLOCK · MIX · LIVE FX).
+
 ### O2b · The UI as the guide 🧪 (mocked 2026-12-04, not built)
 
 From the canvas's "Round 5" board, after you said a very short tutorial is fine but as much as possible should be a journey where the UI itself shows you what everything is. Every cue comes from the **state of the loop**, not from who's holding the device, so it suits passing it around: someone handed a fresh loop walks the path from the start; someone handed a full loop sees the later steps. Nothing blocks the music, nothing says "press B to continue", nothing goes away for good. One thing already on screen glows in time with the music; when the loop moves on, the light moves on.
@@ -129,15 +150,16 @@ Rules, from the tutorials research board:
 - No step of the path ever overwrites or clears a take.
 - A **`GUIDE` switch** (OFF / SOFT / ON, after Mirror's Edge's Runner Vision setting) turns all the cues on, down or off together.
 
-Open:
+Open (answered 2026-12-05, from the canvas's "Round 7" board, which mocked them on today's build with the new lineup):
 
-- ❓ **How strong:** the mock breathes on every beat; once a bar, like the top bar's star, would be calmer.
-- ❓ **Patience:** if someone ignores a cue (say they're happy jamming without recording), does it fade after a few bars and come back only when they stop pressing? Keep (FUTURE_PLANS §11c) would make ignoring step 2 cost nothing.
-- ❓ **The demo choice:** through the menu (START HERE) or a card on the play screen, as first planned in O6.
-- The words the path leans on still need the first-minute fixes (O4): track C's empty strip text and the drums' `0 HITS`.
-- ❓ The pads playing a phrase by themselves (FUTURE_PLANS §11c) as a step 0: a maybe.
+- ✅ **How strong:** once a bar. One slow swell from the 1 that fades over the bar, at about three quarters of the brightness (every beat was busy).
+- ✅ **Patience:** one timer, the time since the last note. The light fades out in about a fifth of a second when you play and comes back over a second after one bar of quiet. The menu and the setting pages pause it.
+- ✅ **Words:** on the floor (compared with light only and with callouts pinned beside the lit element). Light only failed at the chord step, where nothing says the D-pad and `B` go together.
+- ✅ **The demo:** on pattern A (§O7). ❓ Whether the coach ends with a card (`THERE'S A DEMO ON PATTERN A · HELP IS IN THE MENU`) or a last floor line saying the same: the user doesn't love pop-ups, but one at the end of a tutorial seems unintrusive.
+- ✅ First-minute fixes (O4) are done.
+- 💤 The pads playing a phrase by themselves (FUTURE_PLANS §11c) as a step 0: a maybe, not planned.
 
-Recommended: build steps 1 to 3 and the four lines first, behind `GUIDE`; they cover the first minute, which is what the alpha needs. Steps 4 and 5 next. O8's hand-off test is how to know it works.
+With the harp gone from the default lineup, step 4 moved to **track C**: a light runs round the D-pad and the write pad (`B`) breathes; the floor says `D-PAD + B  WRITE A CHORD`. That makes O4b a prerequisite for the coach's step 4.
 
 ### O3 · Toast audit ✅ (2026-12-04)
 
@@ -162,28 +184,64 @@ Fixes for §2 items 6–10:
 - Drums: empty lanes hide `0 HITS`, and at-rest `NORMAL` / `REPEAT OFF` capsules are hidden (`src/ui/chrome/drums.lua`).
 - Harp: leaving default slots as `Drums · Bass · Lead/Arp · Pad` (decided 2026-12-04, pending quality pass / O7), so Chord Harp label changes wait for the Harp revamp.
 
-### O5 · Menu split
+### O4b · Track C's page ❓ (added 2026-12-05)
 
-- **Main menu:** Patterns (go / copy / clear) · Export WAV · Song mode · **Help ›** (Replay intro, Controls) · Quit. `HELP` is in since 2026-12-04 with CONTROLS and FOUND (above); Replay intro joins it with the coach.
-- **Lab ›:** Fonts, Look, every TEST row, Audio bench, Sound check, Audio engine, Audio shim.
+Playing it on the device, the user found the chord page isn't intuitive the way the other pages are. The coach's chord step (O6 step 4) sends people there, so it needs to be clear before that step ships. It needs a design round first (mockups on the canvas), then a build.
+
+What a review of 14 states on today's build turned up, as a starting point:
+
+1. **The chart is the smallest thing on the page:** four boxes of about 55×44 px with small text, and empty stage below them. The biggest thing is the chord name above.
+2. **A fresh lane shows a big `C` over empty boxes.** That's the key's home chord playing by default, but it reads as a chord already written.
+3. **Words only a manual explains:** `LIVE - 4 BARS - BOX 1 BAR`, `X: POP`, `B: NEXT BOX - L2 RECORDS`, `%` for "the chord carries on", `AT BAR 3 - LIVE, NOT RECORDED`. A waiting change is said twice, in the middle and in a floor toast.
+4. **`B` does two jobs.** With the clock running it changes the chord at the next box and writes it only while recording; stopped, it writes and steps on. Only a tiny line says which.
+5. **The progression wheel doesn't preview:** holding `X` names the progression and its numerals, but the boxes don't show what a stamp will put down.
+6. **Long lanes get noisy:** 8 bars at half-bar boxes is a 16-box grid that's mostly `%`.
+7. **Spelling bug:** flat chords come out as sharps (`Theory.NOTE_NAMES` is sharps only). In C major, bVI shows `G#` instead of `Ab` and bVII `A#` instead of `Bb`; in F major, IV shows `A#`. Small fix, independent of the redesign.
+8. ❓ The D-pad shows numerals (bVI, iii). Chord names with the numeral small under them might read better; for the user to decide.
+
+### O5 · Menu split 🧪 (categories proposed 2026-12-05)
+
+The user agreed the menu needs slimming like the Round 7 mock. Proposed categories:
+
+- **Music:** go to / copy / clear pattern, song mode, export WAV. (Quit sits at the end.)
+- **Help:** replay the intro, controls, found, my stats.
+- **Settings:** chosen once for the device: `GUIDE`, motion, boot screen, perf meter.
+- **Lab:** fonts, the style tests (shrinking as looks are locked), boot preview, audio bench, sound check, audio engine, audio shim.
+
+Ordering rules: what you open the menu for most goes first (`GO TO PATTERN`); things that change the music before things about the app; rows that do the same kind of job stay together; `QUIT` last; the menu always opens in the same place, for whoever is holding it.
+
+Two ways to move around: **A**, one short list (MUSIC rows, then HELP ›, SETTINGS ›, LAB ›, QUIT) or **B**, tabs switched with `L1` / `R1` (MUSIC · HELP · SETTINGS · LAB), recommended: everything one shoulder press away, `L1` / `R1` already turn the slot lists' pages, no tab scrolls, and hiding the Lab is dropping its tab. Later idea: fold go to / copy / clear into one PATTERNS page where the face buttons do the job (`B` go, `X` copy here, `Y` clear, as on track C); pattern A labelled `DEMO`.
+
+- ❓ Tabs or one list.
+- ❓ Fonts: a player setting, or Lab.
+- ❓ My stats under Help, beside Found.
 - ❓ For the alpha: keep Lab reachable but tucked away, or hide it.
 
-### O6 · First-run coach
+### O6 · First-run coach 🎯 (decided 2026-12-05, Round 7)
 
-The coach runs on the **real screen**, not in a separate mode. A card replaces the footer and one element pulses. Each step finishes when you actually do the thing; there's never a "press B to continue". Nothing blocks, so it needs no skip button.
+The coach is the O2b guide path with words, on the **real screen**. One thing lights, in time with the music; each step ends when you do the thing; there's never a "press B to continue", nothing blocks, so there's no skip button. Each step follows the state of the loop:
 
-1. **Hit the face buttons** → done after a few hits
-2. **Tap `L2`, play, tap `L2`** → done when a take with notes lands
-3. **Tap `SELECT`** → you're on the harp
-4. **Hold a direction and press `B`**, which plays chords → "the bass and pad follow these"
-5. **Hold `SELECT+START`** → the menu
-6. **Choice:** listen to a demo loop / keep exploring
+| Step | Lights when | What lights | Floor line |
+| :-- | :-- | :-- | :-- |
+| 1 · Pads | Nothing played yet | The four face pads breathe | `XYAB  PLAY THE PADS` |
+| 2 · Record | Played, nothing recorded | `L2 RECORD` glows in its corner, white | `L2  RECORDS WHAT YOU PLAY` |
+| 3 · Stops | A track has notes, others are empty | `SELECT` and the empty stops twinkle on the 1; stops with notes stop twinkling | `SELECT  THE NEXT TRACK` |
+| 4 · Chord | On track C with no chords | A light runs round the D-pad; the write pad breathes | `D-PAD + B  WRITE A CHORD` |
+| Then | The path is done | The floor goes back to normal; its hold slot takes turns (SOUND · CLOCK · MIX) | — |
 
-It runs on first boot only (a flag in the display settings save) and replays from `MENU → HELP → REPLAY INTRO`. ❓ Does the demo choice appear in the menu, or as a card on the play screen? (O2b's four floor lines and the menu's START HERE are a candidate shape for this coach.)
+- The pads don't breathe again on a new track: once you've played one track, you know the pads.
+- The floor line carries four diamonds for progress, washed in the track's colour, with `HOLD SELECT+START MENU` staying on the right.
+- Strength once a bar, patience one bar (§O2b). A `GUIDE` switch (OFF / SOFT / ON) sits in Settings.
+- Words on first boot only (a flag in the display settings save); the lights follow the loop for anyone, so a fresh session guides the next person. `MENU → HELP → REPLAY INTRO` runs the steps again from the first over the current loop, clearing nothing.
+- ❓ **The end:** a card once the chord is written (`THERE'S A DEMO ON PATTERN A · HELP IS IN THE MENU`, gone on any press, never back on its own), or the same words as a last floor line for a few bars. No card asks a question or borrows the face buttons.
+- Step 4 needs O4b first. Steps 1 to 3 can be built before it.
 
 ### O7 · Defaults and demo
 
-- **Demo loop:** the user builds it on the device. It ships in `assets/` and loads into its own pattern slot, so the player's loop stays where it is.
+- **Demo loop:** the user builds it on the device. It ships as **pattern A**; a fresh device starts on **pattern B**, empty, so the coach starts on an empty loop and the demo is one `GO TO PATTERN` away (decided 2026-12-05).
+- ❓ Can pattern A be overwritten or cleared? If so, a Help row (`HEAR THE DEMO`) could bring it back from `assets/`.
+- **Lineup:** `Drums · Bass · Lead/Arp · Pad` (decided 2026-12-04) isn't in the code yet: `src/looper.lua` still starts with drums · harp · bass · pad.
+- ❓ **Default key:** still C major. G major, A minor and D major came up in the canvas's "Round 2" (track C's letter clashes with a C chord). Fix the flat spelling (O4b item 7) before picking a flat key.
 - **Defaults:** an ear pass on the four default instruments, their patches, the tempo and the key, after Phase N's sound settles.
 
 ### O8 · Alpha hand-off test
