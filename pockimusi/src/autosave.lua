@@ -111,7 +111,7 @@ function Autosave:load()
         if not (called and okDefaults) then log("couldn't reset to the default session") end
     end
     if existed then
-        Looper:showToast("SAVE COULDN'T BE READ - FRESH SESSION")
+        Looper:showToast("SAVE COULDN'T BE READ - FRESH SESSION", "warn")
     end
     return false
 end
@@ -139,7 +139,7 @@ function Autosave:saveNow()
     if not written then
         log("couldn't write " .. name .. ": " .. tostring(err))
         if not self.failed then
-            Looper:showToast("AUTOSAVE FAILED - SEE LOG")
+            Looper:showToast("AUTOSAVE FAILED - SEE LOG", "warn")
             self.failed = true
         end
         return false

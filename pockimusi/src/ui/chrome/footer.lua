@@ -767,10 +767,12 @@ function Chrome:drawToast(text, timer, instCol)
         love.graphics.print(detail, 46 + f:getWidth(title) + 10, ty)
     end
     -- how long it stays
+    local Toast = require("src.toast")
+    local dur = (Toast.duration and Toast.duration > 0) and Toast.duration or TOAST_TIME
     self:setColor(C.GRID)
     love.graphics.rectangle("fill", 16, FOOT_Y + 29, 608, 2)
     self:setColor(col)
-    love.graphics.rectangle("fill", 16, FOOT_Y + 29, 608 * clamp(timer / TOAST_TIME, 0, 1), 2)
+    love.graphics.rectangle("fill", 16, FOOT_Y + 29, 608 * clamp(timer / dur, 0, 1), 2)
 end
 
 -- Which hint row a page shows (song mode has rows of its own), and whether

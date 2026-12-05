@@ -117,11 +117,9 @@ end
 function Roller:cycleSetting(state, key, delta)
     if key == "FOLLOW" then
         state.follow = not state.follow
-        Looper:showToast("ROLLER FOLLOWS CHORDS: " .. (state.follow and "ON" or "OFF"))
     elseif key == "LENGTH" then
         local n = #self.LENGTHS
         state.length = self.LENGTHS[((indexOf(self.LENGTHS, state.length) - 1 + delta) % n) + 1]
-        Looper:showToast("ROLLER LENGTH: " .. state.length)
     end
 end
 

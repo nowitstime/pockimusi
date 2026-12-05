@@ -90,7 +90,9 @@ function Chrome:toastAge(pattern)
     if (Looper.toastTimer or 0) <= 0 then return nil end
     local text = Looper.toastText or ""
     if pattern and not text:find(pattern) then return nil end
-    return math_max(0, self.TOAST_TIME - Looper.toastTimer), text
+    local Toast = require("src.toast")
+    local dur = (Toast.duration and Toast.duration > 0) and Toast.duration or self.TOAST_TIME
+    return math_max(0, dur - Looper.toastTimer), text
 end
 
 -- TEST: TRACK C MARK = TRIAD. Three small diamonds, the chord's three notes,
@@ -656,27 +658,40 @@ function Chrome:drawFloorTracks(x, mid, dry)
     return x
 end
 
--- A toast beside the tracks: its icon, bold title, detail, and a line under it
--- that drains while it stays
+-- A toast beside the tracks: its icon, bold title, optional detail and cap
+-- glyph hint, and a line under it that drains while it stays
 function Chrome:drawFloorToast(x, right, mid, y, h, instCol)
     local C = Config.COLORS
+    local Toast = require("src.toast")
     local kind, col, title, detail = self:readToast(Looper.toastText, instCol)
     self:drawToastIcon(kind, x + 7, mid, col)
     local fs = self.fontSmall
     local tx = x + 19
+    local textRight = right
+    local hint = Toast.hint
+    if hint then
+        local hw = 0
+        self:atHintLine(mid, function() hw = self:drawUnifiedHint(0, hint, C.MUTED, true) end)
+        if right - tx > hw + 72 then
+            local hx = math_floor(right - hw)
+            self:atHintLine(mid, function() self:drawUnifiedHint(hx, hint, C.MUTED) end)
+            textRight = hx - 10
+        end
+    end
     love.graphics.setFont(fs)
     local ty = math_floor(mid - self:lineHeight(fs) * 0.5)
-    title = self:fitText(title, fs, right - tx)
+    title = self:fitText(title, fs, textRight - tx)
     self:setColor(C.TEXT)
     self:printBold(title, tx, ty)
     tx = tx + fs:getWidth(title) + 1
-    if detail ~= "" and right - tx > 30 then
+    if detail ~= "" and textRight - tx > 30 then
         self:drawDiamond(tx + 7, mid, 1.4, C.DIM)
-        detail = self:fitText(detail, fs, right - tx - 14)
+        detail = self:fitText(detail, fs, textRight - tx - 14)
         self:setColor(C.MUTED)
         love.graphics.print(detail, tx + 14, ty)
     end
-    local frac = clamp(Looper.toastTimer / self.TOAST_TIME, 0, 1)
+    local dur = (Toast.duration and Toast.duration > 0) and Toast.duration or self.TOAST_TIME
+    local frac = clamp(Looper.toastTimer / dur, 0, 1)
     self:setColor(C.GRID)
     love.graphics.rectangle("fill", x, y + h - 4, right - x, 1.5)
     self:setColor(col)

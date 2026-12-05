@@ -228,7 +228,7 @@ function Song:nextStep(at)
         self.playing = false
         self.playFx = { s = false, h = false, d = false, c = false }
         Looper:setPlaying(false)
-        Looper:showToast("SONG END - START ON S PLAYS IT AGAIN")
+        Looper:showToast("SONG END", "state", require("src.toast").HINT_PLAY_S)
         return at
     end
     local data = self.nextData
@@ -264,14 +264,14 @@ function Song:userSwitched(slot, pos)
         self.playing = false
         self:takesOff()
         self.playFx = { s = false, h = false, d = false, c = false }
-        Looper:showToast("SONG STOPPED - YOU TOOK OVER")
+        Looper:showToast("SONG STOPPED - YOU TOOK OVER", "state")
     end
 end
 
 -- START on S: play the song from the top
 function Song:playFromTop()
     if not self:hasSong() then
-        Looper:showToast("NO SONG YET - L2 ON S RECORDS ONE")
+        Looper:showToast("NO SONG YET", "warn", require("src.toast").HINT_REC_S)
         return false
     end
     self:clearQueue()
@@ -295,7 +295,7 @@ function Song:playFromTop()
     self.stepIdx, self.stepPos, self.stepFresh, self.lastTick = 1, 0, true, Looper.tick
     self.playing = true
     self:readAhead()
-    Looper:showToast("PLAYING THE SONG")
+    Looper:showToast("PLAYING SONG", "state")
     return true
 end
 
@@ -305,7 +305,7 @@ function Song:stop()
     self:takesOff()
     self.playFx = { s = false, h = false, d = false, c = false }
     Looper:setPlaying(false)
-    Looper:showToast("SONG STOPPED")
+    Looper:showToast("SONG STOPPED", "state")
 end
 
 -- L2 on S
@@ -316,17 +316,17 @@ function Song:startRecording()
     if self.playing then
         self.lastRecFx, self.lastRecFade = liveFx(), Synth.fadeGain or 1
         self:rolling(true)
-        Looper:showToast("SONG REC - OVER THE SONG: WHAT YOU DON'T TOUCH STAYS")
+        Looper:showToast("SONG REC - OVERDUB", "state")
     elseif self:hasSong() then
         self:playFromTop()
         self.lastRecFx, self.lastRecFade = liveFx(), Synth.fadeGain or 1
         self:rolling(true)
-        Looper:showToast("SONG REC FROM THE TOP - WHAT YOU DON'T TOUCH STAYS")
+        Looper:showToast("SONG REC FROM TOP - OVERDUB", "state")
     else
         self.lastRecFx, self.lastRecFade = liveFx(), Synth.fadeGain or 1
         self.armed = true
         Looper.playing = true
-        Looper:showToast("SONG REC STARTS ON THE NEXT LOOP")
+        Looper:showToast("SONG REC ON NEXT LOOP", "state")
     end
 end
 
@@ -344,13 +344,13 @@ function Song:beginRecording()
     self.stepIdx, self.stepPos, self.stepFresh, self.lastTick = 1, 0, true, 0
     self.playing = true
     self:rolling(true)
-    Looper:showToast("SONG REC - EVERYTHING YOU DO GOES INTO THE SONG")
+    Looper:showToast("SONG REC", "state")
 end
 
 function Song:stopRecording()
     if self.armed then
         self.armed = false
-        Looper:showToast("SONG REC CANCELLED")
+        Looper:showToast("SONG REC CANCELLED", "blip")
         return
     end
     if not self.recording then return end
@@ -367,13 +367,13 @@ function Song:stopRecording()
         for _, m in ipairs(st.moves) do m.fresh = nil end
     end
     self:save()
-    Looper:showToast(string.format("SONG RECORDED - %d STEP%s", #self.data.steps, #self.data.steps == 1 and "" or "S"))
+    Looper:showToast(string.format("SONG RECORDED - %d STEP%s", #self.data.steps, #self.data.steps == 1 and "" or "S"), "state")
 end
 
 -- L2 + R2 + LEFT on S: the song before the last pass
 function Song:undo()
     if not self.undoData then
-        Looper:showToast("NOTHING TO UNDO IN THE SONG")
+        Looper:showToast("NOTHING TO UNDO IN SONG", "warn")
         return false
     end
     if self.recording then self:rolling(false) end
@@ -382,7 +382,7 @@ function Song:undo()
     self:takesOff()
     self.playFx = { s = false, h = false, d = false, c = false }
     self:save()
-    Looper:showToast("UNDO: THE SONG BEFORE THAT PASS")
+    Looper:showToast("UNDO: SONG PASS", "state")
     return true
 end
 

@@ -139,28 +139,28 @@ Open:
 
 Recommended: build steps 1 to 3 and the four lines first, behind `GUIDE`; they cover the first minute, which is what the alpha needs. Steps 4 and 5 next. O8's hand-off test is how to know it works.
 
-### O3 · Toast audit
+### O3 · Toast audit ✅ (2026-12-04)
 
-Sort all ~140 `showToast` calls into four kinds:
+Sorted all ~144 `showToast` calls into four kinds (`src/toast.lua` `Toast.KINDS`):
 
 | Kind | Example | Time |
 | :-- | :-- | :-- |
-| **Drop** | The screen already shows it: track switch, values changed on an open settings page | — |
-| **Blip** | Small confirmations: `TEMPO 120`, `PATCH: …` | ~1.2 s |
-| **State** | Things you can't see elsewhere: undo, pattern switch, saved, Song mode | ~2 s |
-| **Warn** | Destructive or blocked: erase, fresh session, `NOTHING TO UNDO`, save failed | ~3 s |
+| **Drop** | Already on screen: Sound/Clock/Mix row edits (except `PATCH` and `TEMPO`), track switches, clock play/pause, swap previews, wheel overlays, boot toast | — |
+| **Blip** | Small confirmations: `TEMPO: 120 BPM`, `PATCH: …`, mutes, pattern switches, Track C chord steps | `1.2 s` |
+| **State** | Things you can't see elsewhere: undo, loop length, swaps, session restore, song mode / tape | `2.0 s` |
+| **Warn** | Destructive or blocked: erase, fresh session, `NOTHING TO UNDO`, save errors, confirm prompts | `3.0 s` |
 
-Also: instruction-style toasts move to the hint layer; button names use cap glyphs, not text; any new press of the same kind replaces the toast immediately; and the boot toast goes (the coach takes over).
+Also done: floor toasts render unified cap-glyph hints (`Toast.hint`, e.g. `HOLD L2+R2 + ← UNDO` on `FRESH` / `LOOP LENGTH: 2 BARS` / `STEP DELETED` / `SONG CLEARED`), progress bars scale to the active toast's own duration, the initial boot toast is removed, and the total `showToast` call count dropped from 144 to 88.
 
-### O4 · First-minute clarity
+### O4 · First-minute clarity ✅ (2026-12-04)
 
 Fixes for §2 items 6–10:
 
-- The status pill shows state, not a prompt: a quiet idle state, then `RECORDING`.
-- Track C strip: plain wording while it's empty.
-- Pad: Follow chip text that doesn't read as an error.
-- Drums: hide `0 HITS` and the at-rest `NORMAL` / `REPEAT OFF`.
-- Harp: chord names by default, with roman numerals as an option (❓ confirm).
+- ~~Status pill (`PLAY` / `REC LATCH`):~~ skipped — the non-CORNERS layout is slated to be retired.
+- Track C empty strip: desaturated when empty and unselected, wording shortened to `<KEY> · SELECT TO ADD CHORDS` (`src/ui/chrome/tapedeck.lua`).
+- Pad: Follow chip simplified to `FOLLOW` (done 2026-12-02).
+- Drums: empty lanes hide `0 HITS`, and at-rest `NORMAL` / `REPEAT OFF` capsules are hidden (`src/ui/chrome/drums.lua`).
+- Harp: leaving default slots as `Drums · Bass · Lead/Arp · Pad` (decided 2026-12-04, pending quality pass / O7), so Chord Harp label changes wait for the Harp revamp.
 
 ### O5 · Menu split
 

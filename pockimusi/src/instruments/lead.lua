@@ -128,13 +128,10 @@ end
 function Lead:cycleSetting(state, key, delta)
     if key == "FOLLOW" then
         state.follow = not state.follow
-        Looper:showToast("LEAD FOLLOWS CHORDS: " .. (state.follow and "ON" or "OFF"))
     elseif key == "RATE" then
         state.rate = step(self.RATES, state.rate, delta)
-        Looper:showToast("ARP RATE: " .. state.rate)
     elseif key == "PATTERN" then
         state.pattern = step(self.PATTERNS, state.pattern, delta)
-        Looper:showToast("ARP PATTERN: " .. state.pattern)
     end
 end
 

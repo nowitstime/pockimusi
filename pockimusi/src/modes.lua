@@ -81,7 +81,7 @@ local function cancelCountIn(toast)
     if not Modes.arm then return end
     Modes.arm = nil
     Looper.counting = false
-    if toast then Looper:showToast(toast) end
+    if toast then Looper:showToast(toast, "blip") end
 end
 
 -- Arm recording: it starts at the next bar line (the one after, if that is
@@ -101,7 +101,7 @@ local function startCountIn()
     end
     Modes.arm = { target = target, dist = (target - Looper.tick) % loop }
     Looper.counting = true
-    Looper:showToast("COUNT-IN: RECORD STARTS ON THE BAR (TAP L2 TO CANCEL)")
+    Looper:showToast("COUNT-IN: RECORD STARTS ON THE BAR (TAP L2 TO CANCEL)", "state")
 end
 
 -- Beats left in the count-in (for the top bar), or nil
@@ -122,7 +122,7 @@ local function updateCountIn()
         Input.recLatched = true
         Looper:beginRecordingTake()
         Modes.takeFrom = Looper.currentTakeId
-        Looper:showToast("[REC] RECORD LATCHED (TAP L2 TO STOP)")
+        Looper:showToast("[REC] RECORD LATCHED (TAP L2 TO STOP)", "state")
     else
         arm.dist = dist
     end
@@ -193,7 +193,7 @@ local function updateRecord()
         -- the first take of this recording (RECORD STOPPED counts from it)
         if not Input.recLatched and not Modes.arm then Modes.takeFrom = Looper.currentTakeId end
         Modes.warned = Modes:followWarning()
-        if Modes.warned then Looper:showToast(Modes.warned) end
+        if Modes.warned then Looper:showToast(Modes.warned, "warn") end
     end
     if not Input.released.L2 then return end
 
@@ -214,13 +214,15 @@ local function updateRecord()
             startCountIn()
         else
             Input.recLatched = not Input.recLatched
-            Looper:showToast(Input.recLatched and (Modes.warned or "[REC] RECORD LATCHED (TAP L2 TO STOP)") or Modes:stoppedToast())
+            Looper:showToast(
+                Input.recLatched and (Modes.warned or "[REC] RECORD LATCHED (TAP L2 TO STOP)") or Modes:stoppedToast(),
+                Input.recLatched and Modes.warned and "warn" or "state")
             if not Input.recLatched then offerUndo() end
         end
     elseif not used and Input.recLatched and Input.l2HoldTime >= Modes.TAP_MAX then
         -- Releasing a held punch-in also clears the latch
         Input.recLatched = false
-        Looper:showToast("PUNCH-IN COMPLETE")
+        Looper:showToast(Modes:stoppedToast(), "state")
         offerUndo()
     elseif not used and Input.l2HoldTime >= Modes.TAP_MAX then
         offerUndo()                                 -- the end of a held take
@@ -278,10 +280,10 @@ function handlers.ERASE(ctx)
     if Song.page then
         if Input.pressed.B then
             local slot = Song:popQueue()
-            Looper:showToast(slot and (slot .. " TAKEN OUT OF THE QUEUE") or "THE QUEUE IS EMPTY")
+            Looper:showToast(slot and (slot .. " REMOVED FROM QUEUE") or "QUEUE IS EMPTY", slot and "blip" or "warn")
         elseif Input.pressed.X then
             Song:clearQueue()
-            Looper:showToast("QUEUE EMPTIED")
+            Looper:showToast("QUEUE CLEARED", "blip")
         end
         if Input.pressed.LEFT or Input.pressed.L1 then Song:undo() end
         return true
@@ -374,7 +376,6 @@ function handlers.MIX()
     local trim = (Input.pressed.L1 and -0.1) or (Input.pressed.R1 and 0.1) or nil
     if trim then
         setMaster(Synth.masterVolume + trim)
-        Looper:showToast(string.format("MASTER VOL: %d%%", math.floor(Synth.masterVolume * 100)))
     end
     return true
 end
@@ -415,18 +416,15 @@ function handlers.TRACK(ctx, dt)
     -- Instrument: L1 / R1 only preview; the swap happens on SELECT release.
     -- Track C is always the chord lane.
     if track.isLane and (Input.pressed.L1 or Input.pressed.R1) then
-        Looper:showToast("TRACK C IS ALWAYS THE CHORDS")
+        Looper:showToast("TRACK C IS ALWAYS CHORDS", "warn")
     elseif Input.pressed.L1 or Input.pressed.R1 then
         local from = page.pending or track.instrumentId
         local nextId = Instruments:stepInstrumentId(from, Input.pressed.L1 and -1 or 1)
         page.picker, page.previewIn, page.previewCustom = nil, nil, false
         if nextId == track.instrumentId then
             page.pending, page.pendingSlot = nil, nil
-            Looper:showToast("INSTRUMENT: NO CHANGE")
         else
             page.pending, page.pendingSlot = nextId, track.slot
-            local nextDef = Instruments:getDefinition(nextId)
-            Looper:showToast("RELEASE SELECT TO SWAP TO " .. nextDef.name)
         end
     end
     -- A previewed swap shows its card in place of the rows, so they wait
@@ -501,7 +499,7 @@ Modes.tempoHold = { dir = 0, held = 0.0, next = 0.0 }
 
 local function stepTempo(dir)
     Looper.bpm = clamp(Looper.bpm + dir * 5, Config.MIN_BPM, Config.MAX_BPM)
-    Looper:showToast("TEMPO: " .. Looper.bpm .. " BPM")
+    Looper:showToast("TEMPO: " .. Looper.bpm .. " BPM", "blip")
 end
 
 -- Tempo on the shoulders: R1 up, L1 down
@@ -538,7 +536,7 @@ function handlers.TRANSPORT(ctx, dt)
     -- D-pad = the music: LEFT / RIGHT key, UP / DOWN scale (with Y: swing)
     if Input.down.Y and lane then
         if Input.pressed.UP or Input.pressed.DOWN then
-            Looper:showToast("TRACK C HAS NO SWING")
+            Looper:showToast("TRACK C HAS NO SWING", "warn")
         end
     elseif Input.down.Y then
         if Input.pressed.UP then
@@ -549,13 +547,11 @@ function handlers.TRANSPORT(ctx, dt)
     elseif Input.pressed.UP or Input.pressed.DOWN then
         Theory:cycleScale(Input.pressed.UP and 1 or -1)
         Modes.transportPicker = { key = "SCALE", timer = Modes.PICKER_HOLD }
-        Looper:showToast("SCALE: " .. Theory.SCALES[Theory.scaleIndex].fullName)
     end
 
     if Input.pressed.LEFT or Input.pressed.RIGHT then
         Theory:cycleRoot(Input.pressed.RIGHT and 1 or -1)
         Modes.transportPicker = { key = "KEY", timer = Modes.PICKER_HOLD }
-        Looper:showToast("KEY: " .. Theory:getKeyLabel())
     end
 
     if Modes.transportPicker then
@@ -566,7 +562,7 @@ function handlers.TRANSPORT(ctx, dt)
     if Input.pressed.B then Looper:toggleBars() end
     if Input.pressed.A then
         if lane then
-            Looper:showToast("TRACK C: ITS GRID ROW IS ON THE SOUND PAGE (HOLD SELECT)")
+            Looper:showToast("TRACK C: GRID IS ON SOUND", "warn", require("src.toast").HINT_SOUND)
         else
             Looper:cycleGridMode(tIdx)
         end
@@ -606,12 +602,6 @@ function updateSelectTap()
             return
         end
         Looper.activeTrack = (Looper.activeTrack % #Looper.tracks) + 1
-        local nextTrack = Looper.tracks[Looper.activeTrack]
-        if nextTrack and nextTrack.isLane then
-            Looper:showToast("TRACK C: CHORDS - " .. (Looper.playing and "B CHANGES ON THE BAR LINE" or "B WRITES AND STEPS ON"))
-        else
-            Looper:showToast(string.format("TRACK %d: %s", Looper.activeTrack, nextTrack and nextTrack.name or ""))
-        end
     end
 end
 
@@ -632,7 +622,7 @@ local function updateStartTap()
         Song:playFromTop()
         if not resume then
             Looper:setPlaying(false)
-            Looper:showToast("AT THE TOP OF THE SONG - PAUSED")
+            Looper:showToast("AT THE TOP OF THE SONG - PAUSED", "blip")
         end
         Input.lastStartTapTime = now
         return
@@ -646,13 +636,12 @@ local function updateStartTap()
         Looper:resetPlayhead()
         Looper.playing = resume
         Looper:showToast(resume and "PLAYHEAD RESET TO BAR 1.1 - ALL SOUND CLEARED"
-            or "PLAYHEAD AT BAR 1.1 - PAUSED")
+            or "PLAYHEAD AT BAR 1.1 - PAUSED", "blip")
         Input.lastStartTapTime = now       -- (a third quick tap resets again)
         return
     end
     Input.startTapWasPlaying = Looper.playing
     Looper:setPlaying(not Looper.playing)
-    Looper:showToast(Looper.playing and "CLOCK: PLAYING" or "CLOCK: PAUSED (2x TAP = RESET)")
     Input.lastStartTapTime = now
 end
 

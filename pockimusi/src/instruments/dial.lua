@@ -126,13 +126,11 @@ end
 function Dial:cycleSetting(state, key, delta)
     if key == "FOLLOW" then
         state.follow = not state.follow
-        Looper:showToast("DIAL FOLLOWS CHORDS: " .. (state.follow and "ON" or "OFF"))
         return
     end
     if key ~= "GLIDE" then return end
     local n = #self.GLIDES
     state.glide = self.GLIDES[((indexOf(self.GLIDES, state.glide) - 1 + delta) % n) + 1]
-    Looper:showToast("DIAL GLIDE: " .. state.glide)
 end
 
 -- ---------------------------------------------------------------------------

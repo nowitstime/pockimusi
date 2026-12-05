@@ -492,6 +492,8 @@ end
 -- ============================================================================
 -- THE CHORD STRIP: track C's whole lane at once, above the tape deck
 -- ============================================================================
+local _laneMuted = { 0, 0, 0, 1 }
+
 function Chrome:drawLaneStrip(lx, lw, opt)
     local Song = package.loaded["src.song"]
     if Song and Song:isOn() then return self:drawSongStrip(lx, lw) end
@@ -502,6 +504,16 @@ function Chrome:drawLaneStrip(lx, lw, opt)
     local def = Instruments:getDefinition("lane")
     local col = self:trackColor(Looper.LANE)
     local isSel = (Looper.activeTrack == Looper.LANE)
+    local spans = def:spans(lane.state, lane)
+    local empty = (#spans == 0)
+    local hdrCol = col
+    if empty and not isSel then
+        _laneMuted[1] = C.MUTED[1] * 0.72 + col[1] * 0.28
+        _laneMuted[2] = C.MUTED[2] * 0.72 + col[2] * 0.28
+        _laneMuted[3] = C.MUTED[3] * 0.72 + col[3] * 0.28
+        _laneMuted[4] = 1.0
+        hdrCol = _laneMuted
+    end
     local G = self:geom()
     local y, h = G.laneY, G.laneH
     local cy = y + h * 0.5
@@ -518,19 +530,19 @@ function Chrome:drawLaneStrip(lx, lw, opt)
         love.graphics.rectangle("fill", 11, y + 2, hdr - 14, h - 4, 3, 3)
     end
     if triad then
-        self:drawTriadMark(19, cy, col, 0.85)
+        self:drawTriadMark(19, cy, hdrCol, 0.85)
     elseif isSel then
         self:drawStarGlint(19, cy, 4.0, col, 1.0)
     else
-        self:drawDiamond(19, cy, 2.0, col)
+        self:drawDiamond(19, cy, 2.0, hdrCol)
     end
     local fh = self:lineHeight(self.fontTiny)
     local ty = math_floor(cy - fh * 0.5)
     love.graphics.setFont(self.fontTiny)
     local label = triad and "CHORDS" or "C CHORDS"
-    self:setColor(isSel and C.TEXT or Config.shade(col, 0.8))
+    self:setColor(isSel and C.TEXT or (empty and hdrCol or Config.shade(col, 0.8)))
     love.graphics.print(label, 28, ty)
-    self:setColor(col)
+    self:setColor(hdrCol)
     love.graphics.print(Looper:getLaneBars() .. "B", triad and (28 + self.fontTiny:getWidth(label) + 5) or 81, ty)
     love.graphics.setFont(self.fontTiny)
     local laneT, loopT = Looper:getLaneTicks(), Looper:getLoopTicks()
@@ -538,23 +550,22 @@ function Chrome:drawLaneStrip(lx, lw, opt)
     local pass = (Looper.pass % passes) + 1
     if passes > 4 then
         local txt = pass .. "/" .. passes
-        self:setColor(col)
+        self:setColor(hdrCol)
         love.graphics.print(txt, hdr - 5 - self.fontTiny:getWidth(txt), ty)
     elseif passes > 1 then
         for i = 1, passes do
             local px = hdr - 5 - (passes - i) * 6 - 4
-            self:setColor(i == pass and col or C.DIM)
+            self:setColor(i == pass and hdrCol or C.DIM)
             love.graphics.rectangle("fill", px, cy - 2, 4, 4, 1, 1)
         end
     end
     self:setColor(C.GRID)
     love.graphics.line(hdr, y + 3, hdr, y + h - 3)
 
-    local spans = def:spans(lane.state, lane)
     local nowPos = Looper:lanePos() / laneT
-    if #spans == 0 then
-        local msg = "EMPTY  -  PLAYS IN " .. Theory:getKeyLabel() .. "  (SELECT TO ADD)"
-        self:setColor(C.MUTED, 0.65)
+    if empty then
+        local msg = Theory:getKeyLabel() .. "  ·  SELECT TO ADD CHORDS"
+        self:setColor(C.MUTED, 0.55)
         love.graphics.print(msg, math_floor(lx + (lw - self.fontTiny:getWidth(msg)) * 0.5), ty)
     else
         local carry = nowPos < spans[1].from

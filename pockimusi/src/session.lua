@@ -379,7 +379,7 @@ function Session.restore(data, opts)
     Looper.activeTrack = int(data.activeTrack, 1, #Looper.tracks, 1)
     Looper:seek(0.0)
     Looper.pass = 0
-    Looper:showToast("SESSION RESTORED")
+    Looper:showToast("SESSION RESTORED", "state")
     return true
 end
 

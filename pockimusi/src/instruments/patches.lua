@@ -83,7 +83,7 @@ function Patches.step(def, state, delta)
     state.patch = ids[((Patches.indexOf(def, state.patch) - 1 + delta) % #ids) + 1]
     local patch = Synth.patches[state.patch]
     Synth:preparePatch(state.patch, def.VOICES)       -- generated now, not on the first note
-    Looper:showToast(def.shortName .. " PATCH: " .. (patch.full or patch.label))
+    Looper:showToast(def.shortName .. " PATCH: " .. (patch.full or patch.label), "blip")
     return patch
 end
 

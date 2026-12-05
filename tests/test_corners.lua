@@ -279,4 +279,35 @@ return {
         H.falsy(frame()["UNDO"], "OFF: never")
         Chrome.mockOpt.UNDOHINT = "TAKE"
     end },
+
+    { "O3 toast audit: kinds, durations, drops, and cap-glyph hints", function()
+        local M, frame = bootCapturing()
+        local L = M.Looper
+        local Toast = require("src.toast")
+        H.eq(L.toastTimer, 0, "boot starts without a boot toast")
+
+        -- Dropped toasts stay silent: track switch, clock pause, Sound-page setting rows
+        H.tap("SELECT"); H.play(0.05)
+        H.eq(L.toastTimer, 0, "track switch drops its toast")
+        H.tap("START"); H.play(0.05)
+        H.eq(L.toastTimer, 0, "clock pause/play drops its toast")
+
+        -- Named durations: blip (1.2 s), state (2.0 s), warn (3.0 s)
+        L:showToast("PATTERN B", "blip")
+        H.eq(Toast.duration, 1.2, "blip lasts 1.2 s")
+        L:showToast("SESSION RESTORED", "state")
+        H.eq(Toast.duration, 2.0, "state lasts 2.0 s")
+        L:showToast("NOTHING TO UNDO", "warn")
+        H.eq(Toast.duration, 3.0, "warn lasts 3.0 s")
+
+        -- Cap-glyph hint renders alongside toast text (FRESH -> L2+R2 + <- UNDO)
+        L:freshSession()
+        H.eq(Toast.kind, "warn", "fresh session is a warn toast")
+        H.truthy(Toast.hint == Toast.HINT_UNDO, "attaches unified undo cap hint")
+        local seen = frame()
+        H.truthy(seen["FRESH"], "renders title")
+        H.truthy(seen["L2"] and seen["R2"] and seen["UNDO"], "renders keycap hint beside toast")
+        H.play(3.1)
+        H.eq(Toast.hint, nil, "hint clears when toast expires")
+    end },
 }

@@ -142,13 +142,11 @@ function Breaks:cycleSetting(state, key, delta)
         local i = indexWhere(Library.LIST, function(b) return b.id == state.breakId end)
         local brk = Library.LIST[((i - 1 + delta) % n) + 1]
         state.breakId = brk.id
-        Looper:showToast("BREAK: " .. brk.name)
     elseif key == "KIT" then
         local n = #Library.KITS
         local name = self:kitName(state)
         local i = indexWhere(Library.KITS, function(k) return k.name == name end)
         state.kit = Library.KITS[((i - 1 + delta) % n) + 1].name
-        Looper:showToast("BREAK KIT: " .. state.kit)
     end
 end
 

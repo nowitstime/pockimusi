@@ -257,13 +257,12 @@ function Instruments:cycleRow(def, state, rowIdx, delta, track, quiet)
     elseif row.key == "PUMP" and track then
         local n = #require("src.synth").PUMP_LEVELS
         track.pump = (((track.pump or 1) - 1 + delta) % n) + 1
-        Looper:showToast("PUMP: " .. require("src.synth").PUMP_LEVELS[track.pump].label)
     elseif row.kind == "setting" then
         if def.cycleSetting then def:cycleSetting(state, row.key, delta) end
     elseif def.cycleRowSound then
         def:cycleRowSound(state, rowIdx, delta, quiet)
     else
-        Looper:showToast(def.name .. ": ONE PATCH FOR NOW")
+        Looper:showToast(def.name .. ": ONE PATCH", "warn")
     end
 end
 
@@ -315,7 +314,7 @@ function Instruments:swapTrackInstrument(trackSlot, instrumentId)
         end
         track.gridIndex = oldGrid
         Looper:showToast(string.format("TRACK %d -> %s (%d NOTES KEPT)", trackSlot,
-            newDef.name, #track.events))
+            newDef.name, #track.events), "state")
     end
 end
 
