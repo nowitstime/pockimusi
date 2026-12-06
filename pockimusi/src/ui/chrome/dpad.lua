@@ -29,7 +29,11 @@ return function(Chrome)
 -- ============================================================================
 -- `guideDirKey` (optional): a direction to suggest (an instrument's
 -- def:getGuideDir); its label is lit in the accent with a dot under it
-function Chrome:drawStarDpad(cx, cy, labels, col, activeDirKey, guideDirKey)
+-- `deco` (optional, track C): { fit = { [dirKey] = "hi" | "mid" | "lo" },
+-- path = { dirs, cur, frac } }: chords that fit glow and the rest dim; the
+-- lane's chords drawn as a constellation over the compass
+function Chrome:drawStarDpad(cx, cy, labels, col, activeDirKey, guideDirKey, deco)
+    local fit = deco and deco.fit
     local C = Config.COLORS
     local cardR = 55
     local diagR = 39
@@ -102,11 +106,15 @@ function Chrome:drawStarDpad(cx, cy, labels, col, activeDirKey, guideDirKey)
     -- Optional label for the resting D-pad (e.g. the bass root), lit while neutral
     if labels and labels.NEUTRAL then
         love.graphics.setFont(self.fontTiny)
+        local t = labels.NEUTRAL
+        local f = fit and fit.NEUTRAL
+        if f == "hi" then self:drawFitGlow(cx, cy + 12 + self:lineHeight(self.fontTiny) * 0.5, col, 0.8) end
         self:setColor(anyActive and C.MUTED or col, anyActive and 0.6 or 1.0)
         if guideDirKey == "NEUTRAL" and anyActive then self:setColor(col) end
-        local t = labels.NEUTRAL
+        if f == "mid" and not anyActive then self:setColor(C.MUTED, 0.9) end
+        if f == "lo" and not anyActive then self:setColor(C.DIM, 0.75) end
         love.graphics.print(t, math_floor(cx - self.fontTiny:getWidth(t) * 0.5), cy + 12)
-        if guideDirKey == "NEUTRAL" then
+        if guideDirKey == "NEUTRAL" or f == "hi" then
             self:setColor(col)
             love.graphics.circle("fill", cx, cy + 12 + self:lineHeight(self.fontTiny) + 2, 1.8)
         end
@@ -171,19 +179,100 @@ function Chrome:drawStarDpad(cx, cy, labels, col, activeDirKey, guideDirKey)
 
             local tw = self.fontSmall:getWidth(text)
             local th = self:lineHeight(self.fontSmall)
-            local isGuide = (guideDirKey == d.k)
+            local f = fit and fit[d.k]
+            local isGuide = (guideDirKey == d.k) or f == "hi"
+            if f == "hi" and not isActive then self:drawFitGlow(lx, ly, col, 1) end
             if isActive then
                 -- the held label sits in a solid chip
                 self:setColor(col)
                 love.graphics.rectangle("fill", math_floor(lx - tw * 0.5) - 5, math_floor(ly - th * 0.5) - 1, tw + 10, th + 2, 3, 3)
             end
-            self:setColor(isActive and C.BG or (isGuide and col or C.TEXT))
+            self:setColor(isActive and C.BG or (isGuide and (f == "hi" and C.TEXT or col) or C.TEXT))
+            if not isActive and f == "mid" then self:setColor(C.MUTED, 0.9) end
+            if not isActive and f == "lo" then self:setColor(C.DIM, 0.75) end
             love.graphics.print(text, math_floor(lx - tw * 0.5), math_floor(ly - th * 0.5))
-            if isGuide then
+            if isGuide and not isActive then
                 self:setColor(col)
                 love.graphics.circle("fill", lx, math_floor(ly + th * 0.5) + 3, 1.8)
             end
         end
+    end
+
+    if deco and deco.path then
+        local p = deco.path
+        self:drawChordPath(cx, cy, 1, p.dirs, p.cur, p.frac)
+    end
+end
+
+-- A soft glow under a label (fit glow)
+function Chrome:drawFitGlow(x, y, col, s)
+    for k = 3, 1, -1 do
+        self:setColor(col, 0.07 * (4 - k))
+        love.graphics.circle("fill", x, y, (7 + k * 4) * (s or 1))
+    end
+end
+
+-- Where a direction's point is on the compass (scale `s`)
+local POINT_ANG = { UP = -0.5, UP_RIGHT = -0.25, RIGHT = 0, DOWN_RIGHT = 0.25, DOWN = 0.5, DOWN_LEFT = 0.75,
+                    LEFT = 1, UP_LEFT = -0.75 }
+local CARDINAL = { UP = true, DOWN = true, LEFT = true, RIGHT = true }
+function Chrome:compassPoint(cx, cy, dir, s)
+    s = s or 1
+    if dir == "NEUTRAL" or not POINT_ANG[dir] then return cx, cy end
+    local a = POINT_ANG[dir] * math_pi
+    local r = CARDINAL[dir] and 55 or 39
+    return cx + math_cos(a) * r * s, cy + math_sin(a) * r * s
+end
+
+local function diamond(x, y, r)
+    love.graphics.polygon("fill", x, y - r, x + r, y, x, y + r, x - r, y)
+end
+
+-- A progression as a constellation through the compass's points: every leg
+-- once, faint; the leg being played bright with a spark `frac` along it;
+-- a glint on the chord playing (`cur`, an index into `dirs`)
+function Chrome:drawChordPath(cx, cy, s, dirs, cur, frac, strong)
+    local C = Config.COLORS
+    local lg = love.graphics
+    if not dirs or #dirs == 0 then return end
+    local seen = {}
+    lg.setLineWidth(s < 0.5 and 1 or 1.3)
+    for i = 1, #dirs do
+        local a, b = dirs[i], dirs[(i % #dirs) + 1]
+        local key = (a < b) and (a .. b) or (b .. a)
+        if a ~= b and not seen[key] then
+            seen[key] = true
+            local x1, y1 = self:compassPoint(cx, cy, a, s)
+            local x2, y2 = self:compassPoint(cx, cy, b, s)
+            self:setColor(C.TEXT, strong and 0.75 or 0.38)
+            lg.line(x1, y1, x2, y2)
+        end
+    end
+    lg.setLineWidth(1)
+    if cur and dirs[cur] then
+        local a, b = dirs[cur], dirs[(cur % #dirs) + 1]
+        if a ~= b then
+            local x1, y1 = self:compassPoint(cx, cy, a, s)
+            local x2, y2 = self:compassPoint(cx, cy, b, s)
+            self:setColor(C.TEXT, 0.95)
+            lg.setLineWidth(2)
+            lg.line(x1, y1, x2, y2)
+            lg.setLineWidth(1)
+            local f = math_max(0, math_min(1, frac or 0))
+            self:setColor(C.TEXT)
+            lg.circle("fill", x1 + (x2 - x1) * f, y1 + (y2 - y1) * f, 2.2)
+        end
+    end
+    local pts = {}
+    for _, d in ipairs(dirs) do pts[d] = true end
+    for d in pairs(pts) do
+        local x, y = self:compassPoint(cx, cy, d, s)
+        self:setColor(C.TEXT, 0.9)
+        diamond(x, y, s < 0.5 and 1.6 or 2.6)
+    end
+    if cur and dirs[cur] then
+        local x, y = self:compassPoint(cx, cy, dirs[cur], s)
+        self:drawStarGlint(x, y, s < 0.5 and 4.5 or 8, C.TEXT, 1)
     end
 end
 

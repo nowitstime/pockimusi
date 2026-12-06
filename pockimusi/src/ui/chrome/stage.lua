@@ -188,7 +188,8 @@ function Chrome:drawCenterStage()
     if mockD then
         self:mockDpad(102, 188, dpadLabels, instCol, false)
     else
-    self:drawStarDpad(102, 188, dpadLabels, accent, activeDir, guideDir)
+    local deco = playMode and def.isLane and not songPage and self:laneCompassDeco(def, state, track) or nil
+    self:drawStarDpad(102, 188, dpadLabels, accent, activeDir, guideDir, deco)
     end
     -- a PLATE page leaves out a face ring with nothing on it (Fresh)
     local faceEmpty = true

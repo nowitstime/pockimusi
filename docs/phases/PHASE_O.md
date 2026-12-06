@@ -17,7 +17,7 @@ Part of [ROADMAP.md](../ROADMAP.md). Builds [FUTURE_PLANS.md](../FUTURE_PLANS.md
 | O2b / O6 Guide and coach | 🎯 decided (Round 7), not built | The end of the coach: a card or a last floor line |
 | O3 Toasts | ✅ | — |
 | O4 First-minute clarity | ✅ | — |
-| O4b Track C's page | ❓ new, needs a design round | Everything: it isn't intuitive like the other pages |
+| O4b Track C's page | 🧪 round 9 built behind TESTING switches (2026-12-06) | Which view and which ideas stay, tried on the device |
 | O5 Menu | 🧪 categories proposed | Tabs or one list; a few placements |
 | O7 Defaults and demo | 🎯 demo placement decided | The new lineup in code, protecting pattern A, the default key, the ear pass |
 | O8 Hand-off test | Waiting on the rest | — |
@@ -198,6 +198,20 @@ What a review of 14 states on today's build turned up, as a starting point:
 6. **Long lanes get noisy:** 8 bars at half-bar boxes is a 16-box grid that's mostly `%`.
 7. **Spelling bug:** flat chords come out as sharps (`Theory.NOTE_NAMES` is sharps only). In C major, bVI shows `G#` instead of `Ab` and bVII `A#` instead of `Bb`; in F major, IV shows `A#`. Small fix, independent of the redesign.
 8. ❓ The D-pad shows numerals (bVI, iii). Chord names with the numeral small under them might read better; for the user to decide.
+
+**Rounds 8 and 9 (canvas, 2026-12-05/06).** Stamping is the main use, writing by the bar or half bar; the user isn't strong on progressions and wants something to refer to that takes no space. Orbit (the lane as a ring) and a grid like today's were the two displays left; the user leans to orbit. Of round 9's six ideas, they wanted to try 1 (the lane's chords as a constellation on the compass), 2 (fit glow), 3 (rhythms) and the new controls; 6 (a tension line) was dropped as clutter. 4 (grow to fit) and 5 (mood names) come with the list.
+
+**Built for the device (2026-12-06), `MENU → TESTING → TRACK C`:**
+
+| Switch | Values (default first) | What it does |
+| :-- | :-- | :-- |
+| `CHORDS: VIEW` | ORBIT · GRID · CLASSIC | The middle of the stage: the lane as a ring (one arc a chord, the playhead going round, the hand in the middle), a grid of boxes in rows of four (held chords drawn as a line), or the chart as before |
+| `CHORDS: X` | LIST · WHEEL | LIST: tap `X` and the progression list stays open. The D-pad points (by mood: BRIGHT, SWEET …; the band plays it, the lane shows ghosts), `L1`/`R1` change the rhythm (ONE A BAR, TWO A BAR, LONG-SHORT, SLOW), `A` shows more, `B` stamps and closes, `X` closes. An empty lane gets it from bar 1, repeated to fill, and grows when one pass needs more bars; else one pass from the box under the playhead. The rhythm sets GRID. WHEEL: hold `X`, tap stamps, as before |
+| `CHORDS: STARS` | ON · OFF | The lane's chords drawn as a constellation over the compass, the chord playing lit, a spark moving along to the next |
+| `CHORDS: FIT` | ON · OFF | The D-pad's chords that fit between the chord before and after where `B` writes glow; the rest dim. The table (`Lane.MOVES`) is rough and wants tuning by ear |
+| `CHORDS: D-PAD` | NAMES · NUMERALS | Chord names on the D-pad (the hand shows the numeral), or numerals as before |
+
+With LIST, `B` reads CHORD and `X` reads PROGS. Item 7 is fixed for every view: b2, b3, b6 and b7 are spelled with flats, and IV in F is Bb (`Theory:chordName`).
 
 ### O5 · Menu split 🧪 (categories proposed 2026-12-05)
 

@@ -55,6 +55,13 @@ Chrome.MOCK_OPTS = {
     CLOCKHINT = { "IDLE", "OFF" },
     -- the floor says how to undo a take for a few seconds after it (2026-12-04)
     UNDOHINT = { "TAKE", "OFF" },
+    -- track C's page, round 9 (2026-12-06): the lane as a ring or a grid,
+    -- X opens a progression list, the lane's path and fit glow on the compass
+    CHVIEW   = { "ORBIT", "GRID", "CLASSIC" },
+    CHX      = { "LIST", "WHEEL" },
+    CHSTARS  = { "ON", "OFF" },
+    CHFIT    = { "ON", "OFF" },
+    CHDPAD   = { "NAMES", "NUMERALS" },
 }
 
 Chrome.MOCK_OPT_ORDER = {
@@ -63,6 +70,7 @@ Chrome.MOCK_OPT_ORDER = {
     "LANES", "ROWS", "INK", "BEND", "LIFE",
     "HINTS", "LAYOUT", "FILL", "DOOR", "TOASTS", "TRACKC", "TOPBAR",
     "STAR", "LINE", "CLOCKHINT", "UNDOHINT",
+    "CHVIEW", "CHX", "CHSTARS", "CHFIT", "CHDPAD",
 }
 
 Chrome.mockOpt = {
@@ -77,6 +85,7 @@ Chrome.mockOpt = {
     -- file's topbar= and door= once)
     TOPBAR = "PULSE", STAR = "ONE", LINE = "ON", CLOCKHINT = "IDLE",
     UNDOHINT = "TAKE",
+    CHVIEW = "ORBIT", CHX = "LIST", CHSTARS = "ON", CHFIT = "ON", CHDPAD = "NAMES",
 }
 
 Chrome.MOCK_WING_QUIET = { 0.54, 0.58, 0.66, 1.0 }
@@ -103,6 +112,13 @@ Chrome.DRUM_COLORS = {
 local function applyMockOpt(key, v)
     if key == "DRUMS" and Chrome.DRUM_COLORS[v] then
         Config.INST_COLORS.drums = Chrome.DRUM_COLORS[v]
+    elseif key == "CHX" then
+        local Lane = require("src.instruments.lane")
+        Lane.X_MODE = v
+        local lane = Looper.getLane and Looper:getLane()
+        if lane and lane.state and lane.state.wheelOpen then Lane:closeWheel(lane.state) end
+    elseif key == "CHDPAD" then
+        require("src.instruments.lane").DPAD_NAMES = (v == "NAMES")
     end
 end
 
@@ -117,6 +133,8 @@ function Chrome:setMockOpt(key, value)
     end
 end
 applyMockOpt("DRUMS", Chrome.mockOpt.DRUMS)
+applyMockOpt("CHX", Chrome.mockOpt.CHX)
+applyMockOpt("CHDPAD", Chrome.mockOpt.CHDPAD)
 
 function Chrome:cycleMockOpt(key, dir)
     local list = self.MOCK_OPTS[key]

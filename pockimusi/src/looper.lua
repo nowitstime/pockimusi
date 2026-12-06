@@ -488,6 +488,7 @@ function Looper:undo()
             self:silenceTrack(entry.trackSlot)
             track.events = entry.events
             if entry.laneBars then track.state.bars = entry.laneBars end   -- track C's BARS row
+            if entry.laneGrid then track.state.grid = entry.laneGrid end   -- and its GRID row
             self:showToast(string.format("UNDO %s ON TRACK %s", entry.label or "EDIT", self:slotLabel(entry.trackSlot)), "state")
             return
         elseif entry.kind == "take" and track then

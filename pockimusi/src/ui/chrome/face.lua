@@ -97,6 +97,21 @@ Chrome.FACE_ICONS = {
         love.graphics.circle("fill", x - 6, y + 2, 3); love.graphics.circle("fill", x, y - 5, 3); love.graphics.circle("fill", x + 6, y + 2, 3)
     end,
     WRITE  = function(self, x, y) love.graphics.polygon("fill", x - 8, y + 6, x - 6, y + 1, x + 4, y - 8, x + 8, y - 4, x - 2, y + 4) end,
+    -- (CHORDS: X = LIST) B puts a chord down; X opens the progressions, a little constellation
+    CHORD  = function(self, x, y)
+        for _, d in ipairs({ { -6, 4 }, { 0, -1 }, { 6, -6 } }) do
+            local px, py, r = x + d[1], y + d[2], 3
+            love.graphics.polygon("fill", px, py - r, px + r, py, px, py + r, px - r, py)
+        end
+    end,
+    PROGS  = function(self, x, y)
+        local pts = { x - 8, y + 3, x - 3, y - 4, x + 3, y + 1, x + 8, y - 6 }
+        lw(1.2); love.graphics.line(pts); lw(1)
+        for i = 1, #pts, 2 do
+            local px, py, r = pts[i], pts[i + 1], 2.2
+            love.graphics.polygon("fill", px, py - r, px + r, py, px, py + r, px - r, py)
+        end
+    end,
     -- Drums: the kind of sound on the pad
     KICK  = function(self, x, y) lw(2); love.graphics.circle("line", x, y, 6); lw(1); love.graphics.circle("fill", x, y, 2) end,
     TOM   = function(self, x, y)

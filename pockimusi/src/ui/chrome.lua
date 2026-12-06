@@ -126,6 +126,7 @@ for _, part in ipairs({
     "strum",
     "lead",
     "lane",
+    "laneorbit",
     "pad",
     "electronic",
     "song",

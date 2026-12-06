@@ -186,8 +186,9 @@ return {
         H.eq(laneOf(M, L, lane), "1.1:C 2.1:Dm 3.1:F 4.1:G", "F comes back after the box")
     end },
 
-    { "stamp: tap X puts the picked progression down and steps past it", function()
-        local M, L, lane = boot()
+    { "stamp (X = WHEEL): tap X puts the picked progression down and steps past it", function()
+        local M, L, lane, def = boot()
+        def.X_MODE = "WHEEL"
         lane.state.bars = 16
         L.activeTrack = L.LANE
         stopped(L)
@@ -203,8 +204,9 @@ return {
         H.eq(#lane.events, 8, "undo brings it back")
     end },
 
-    { "stamp: hold X for the wheel, point, let go = picked, nothing written", function()
+    { "stamp (X = WHEEL): hold X for the wheel, point, let go = picked, nothing written", function()
         local M, L, lane, def = boot()
+        def.X_MODE = "WHEEL"
         lane.state.bars = 8
         L.activeTrack = L.LANE
         L.pass = 0; L:seek(0.1)
@@ -229,13 +231,169 @@ return {
         H.eq(lanePos(L), 1, "stepped past it (wraps to bar 1)")
     end },
 
-    { "stamp while running starts in the box the playhead is on", function()
-        local M, L, lane = boot()
+    { "stamp (X = WHEEL) while running starts in the box the playhead is on", function()
+        local M, L, lane, def = boot()
+        def.X_MODE = "WHEEL"
         lane.state.bars = 8
         L.activeTrack = L.LANE
         L.pass = 0; L:seek(0.3)                -- in bar 1
         H.tap("X")
         H.eq(laneOf(M, L, lane), "1.1:C 2.1:G 3.1:Am 4.1:F", "from bar 1, no waiting")
+    end },
+
+    { "the list (X = LIST): tap X opens it and it stays open; point, B stamps from bar 1 and fills", function()
+        local M, L, lane, def = boot()
+        H.eq(def.X_MODE, "LIST", "the list is the default")
+        lane.state.bars = 8
+        L.activeTrack = L.LANE
+        stopped(L)
+        H.tap("X")
+        H.truthy(lane.state.wheelOpen, "a tap opens it")
+        H.play(0.5)
+        H.truthy(lane.state.wheelOpen, "it stays open")
+        H.eq(def.VIEW.dpad.UP, "BRIGHT", "the D-pad names them by mood")
+        H.eq(def.VIEW.face.B .. " " .. def.VIEW.face.A .. " " .. def.VIEW.face.X, "STAMP MORE CLOSE", "the pads")
+        H.tap("B")
+        H.eq(#lane.events, 0, "B with nothing pointed at writes nothing")
+        H.truthy(lane.state.wheelOpen, "and the list stays")
+        H.tap("UP")
+        H.eq(lane.state.hover, "POP", "pointing at BRIGHT (POP)")
+        H.eq(#lane.events, 0, "pointing writes nothing")
+        H.tap("B")
+        H.falsy(lane.state.wheelOpen, "a stamp closes it")
+        H.eq(laneOf(M, L, lane), "1.1:C 2.1:G 3.1:Am 4.1:F 5.1:C 6.1:G 7.1:Am 8.1:F",
+            "an empty lane: from bar 1, repeated to fill it")
+        H.eq(lane.state.picked, "POP", "picked")
+        L:undo()
+        H.eq(#lane.events, 0, "one undo")
+        H.tap("X"); H.tap("X")
+        H.falsy(lane.state.wheelOpen, "X closes it")
+        H.eq(def.VIEW.face.B .. " " .. def.VIEW.face.X, "CHORD PROGS", "the pads when it is closed")
+    end },
+
+    { "the list: L1 / R1 change the rhythm, A shows more, the lane grows and GRID follows", function()
+        local M, L, lane, def = boot()
+        lane.state.bars = 4
+        L.activeTrack = L.LANE
+        stopped(L)
+        H.tap("X")
+        H.tap("R1")
+        H.eq(lane.state.rhythm, "TWO A BAR", "R1: the next rhythm")
+        H.tap("UP"); H.tap("B")
+        H.eq(laneOf(M, L, lane), "1.1:C 1.3:G 2.1:Am 2.3:F 3.1:C 3.3:G 4.1:Am 4.3:F", "two a bar")
+        H.eq(lane.state.grid, 0.5, "GRID: half bars")
+        L:undo()
+        H.eq(lane.state.grid, 1, "undo puts GRID back")
+        H.tap("X")
+        H.tap("L1"); H.tap("L1")
+        H.eq(lane.state.rhythm, "SLOW", "L1 back round to SLOW")
+        H.tap("UP")
+        local _, grow = def:stampPlan(lane.state, lane, "POP", "SLOW")
+        H.eq(grow, 8, "one pass of POP at SLOW needs 8 bars")
+        H.tap("B")
+        H.eq(lane.state.bars, 8, "the lane grows to fit")
+        H.eq(laneOf(M, L, lane), "1.1:C 3.1:G 5.1:Am 7.1:F", "two bars each")
+        H.eq(lane.state.grid, 1, "GRID: bars")
+        L:undo()
+        H.eq(lane.state.bars, 4, "undo puts BARS back")
+        H.tap("X"); H.tap("A")
+        H.eq(lane.state.wheelPage, 2, "A: more")
+        H.eq(def.VIEW.dpad.UP, "FALLING", "page 2 by mood")
+        H.tap("R1"); H.tap("R1"); H.tap("R1")
+        H.eq(lane.state.rhythm, "LONG-SHORT", "R1 on round")
+        H.tap("UP"); H.tap("B")
+        local p = def:progression("DESCEND")
+        H.eq(#p.dirs >= 2 and lane.state.grid, 0.5, "LONG-SHORT has half bars")
+    end },
+
+    { "the list on a lane with chords: one pass from the box under the playhead", function()
+        local M, L, lane, def = boot()
+        fill(M, L, lane, { "I", "I", "I", "I", "I", "I", "I", "I" })
+        L.activeTrack = L.LANE
+        stopped(L)
+        L:seekLane(2 * L.BAR_TICKS)            -- bar 3
+        H.tap("X"); H.tap("DOWN"); H.tap("B")  -- SMOOTH (JAZZ ii-V-I)
+        H.eq(laneOf(M, L, lane), "1.1:C 3.1:Dm 4.1:G 5.1:C", "ii V I I from bar 3 (I I joins), the rest as it was")
+        H.eq(lanePos(L), 7, "stepped past it")
+    end },
+
+    { "the list running: pointing plays the progression in its rhythm on the other tracks", function()
+        local M, L, lane, def = boot()
+        lane.state.bars = 8
+        L.activeTrack = L.LANE
+        L.pass = 0; L:seek(0.05)
+        H.tap("X")
+        H.tap("R1"); H.tap("R1")               -- LONG-SHORT
+        H.hold("UP"); H.play(0.05); H.release("UP"); H.play(0.05)
+        H.eq(lane.state.hover, "POP", "pointing")
+        local pv = lane.state.preview
+        H.truthy(pv and pv.lens, "the preview has the rhythm")
+        H.eq(pv.lens[1] .. " " .. pv.lens[2], (1.5 * L.BAR_TICKS) .. " " .. (0.5 * L.BAR_TICKS), "long then short")
+        local start = pv.start
+        H.eq(M.Theory:chordName((M.Harmony:overrideAt(start + L.BAR_TICKS))), "C", "C holds through bar 2's start")
+        H.eq(M.Theory:chordName((M.Harmony:overrideAt(start + 1.6 * L.BAR_TICKS))), "G", "G is the short one")
+        H.eq(#lane.events, 0, "nothing written")
+    end },
+
+    { "fit glow and the lane's path", function()
+        local M, L, lane, def = boot()
+        H.eq(def:fitScores(lane.state, lane), nil, "an empty lane: no glow")
+        fill(M, L, lane, { "I", "I", "V", "V" })
+        def:setEvents(lane, lane.events)       -- repeats join: C (2 bars), G (2 bars)
+        L.activeTrack = L.LANE
+        stopped(L)
+        L:seekLane(1 * L.BAR_TICKS)            -- bar 2, between C and G
+        local fit = def:fitScores(lane.state, lane)
+        H.eq(fit.UP_LEFT, "hi", "ii between I and V fits")
+        H.eq(fit.LEFT, "hi", "IV between I and V fits")
+        H.eq(fit.UP_RIGHT, "lo", "iii between I and V less so")
+        local dirs, cur = def:lanePath(lane.state, lane)
+        H.eq(table.concat(dirs, " "), "NEUTRAL RIGHT", "the path: C then G (repeats joined)")
+        H.eq(cur, 1, "on C")
+    end },
+
+    { "chord names on the D-pad, bVI and bVII spelled with flats", function()
+        local M, L, lane, def = boot()
+        L.activeTrack = L.LANE
+        H.play(0.05)
+        H.eq(def.VIEW.dpad.UP, "Ab", "bVI in C is Ab")
+        H.eq(def.VIEW.dpad.DOWN_LEFT, "Bb", "bVII is Bb")
+        H.eq(def.VIEW.dpad.RIGHT, "G", "V is G")
+        M.Theory.rootIndex = 6                 -- F
+        H.play(0.05)
+        H.eq(def.VIEW.dpad.LEFT, "Bb", "IV in F is Bb")
+        H.eq(def.VIEW.dpad.UP, "Db", "bVI in F is Db")
+        H.eq(def.VIEW.dpad.RIGHT, "C", "V in F is C")
+        M.Theory.rootIndex = 3                 -- D
+        H.play(0.05)
+        H.eq(def.VIEW.dpad.RIGHT, "A", "V in D is A")
+        H.eq(def.VIEW.dpad.DOWN, "Bm", "vi in D is Bm")
+        def.DPAD_NAMES = false
+        H.play(0.05)
+        H.eq(def.VIEW.dpad.UP, "bVI", "CHORDS: D-PAD NUMERALS")
+    end },
+
+    { "every view and switch draws: ORBIT, GRID, CLASSIC; list open; long lanes", function()
+        local M, L, lane, def = boot()
+        local Chrome = require("src.ui.chrome")
+        L.activeTrack = L.LANE
+        for _, view in ipairs({ "ORBIT", "GRID", "CLASSIC" }) do
+            Chrome:setMockOpt("CHVIEW", view)
+            for _, bars in ipairs({ 2, 4, 8, 16 }) do
+                lane.events = {}
+                lane.state.bars = bars
+                L:touch(lane)
+                stopped(L)
+                H.play(0.05)
+                H.tap("X"); H.tap("UP"); H.play(0.05)
+                H.tap("B"); H.play(0.05)
+                H.hold("A"); H.play(0.05); H.release("A")
+                L:setPlaying(true); H.hold("LEFT"); H.play(0.3); H.release("LEFT"); H.play(0.05)
+                H.tap("X"); H.tap("R1"); H.tap("RIGHT"); H.play(0.1); H.tap("X")
+                L:setPlaying(false)
+            end
+        end
+        H.truthy(true, "drew without errors")
     end },
 
     { "running: Y clears the box playing, and each box reached while held", function()

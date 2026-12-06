@@ -22,6 +22,9 @@ local math_max   = math.max
 return function(Chrome)
 
 function Chrome:drawLaneView(def, state, track, col)
+    -- TESTING > CHORDS: VIEW: the ring or the grid (src/ui/chrome/laneorbit.lua)
+    local style = self.mockOpt and self.mockOpt.CHVIEW
+    if style == "ORBIT" or style == "GRID" then return self:drawLaneRound9(def, state, track, col, style) end
     local C = Config.COLORS
     local bar = Looper.BAR_TICKS
     local laneT = Looper:getLaneTicks()
@@ -48,11 +51,18 @@ function Chrome:drawLaneView(def, state, track, col)
     if state.spiceLevel ~= "OFF" then info = info .. " - SPICE " .. state.spiceLevel end
     self:setColor(C.MUTED)
     love.graphics.print(info, 208, 88)
+    local list = def.X_MODE == "LIST"
     local badge = state.wheelOpen and ("WHEEL " .. state.wheelPage) or ("X: " .. (def.WHEEL_SHORT[state.picked] or state.picked))
-    self:drawCapsuleRow(400, 87, 12, { { badge, C.GRID, C.PANEL_HI, col } })
+    if list then badge = state.wheelOpen and def:rhythmLabel(state.rhythm) or "X: PROGS" end
+    self:drawCapsuleRow(list and (432 - self.fontTiny:getWidth(badge) - 12) or 400, 87, 12, { { badge, C.GRID, C.PANEL_HI, col } })
 
     local big, sub, bigCol
-    if state.wheelOpen then
+    if state.wheelOpen and list then
+        local p = state.hover and def:progression(state.hover)
+        big = p and (def.MOODS[p.name] or p.name) or "POINT AT ONE"
+        sub = p and (p.name .. "  -  B STAMPS") or "L1 / R1: RHYTHM  -  A: MORE"
+        bigCol = col
+    elseif state.wheelOpen then
         local p = state.hover and def:progression(state.hover)
         big = p and p.name or "POINT AT ONE"
         sub = p and table.concat(p.romans, " ") .. "  -  LET GO TO PICK" or "L1 / R1: MORE PROGRESSIONS"
