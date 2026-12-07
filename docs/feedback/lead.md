@@ -10,10 +10,10 @@
 | :-- | :-- |
 | D-pad | Scale degree, as Bass: neutral 1, `↙` 2, `←` 3, `↖` 4, `↑` 5, `↗` 6, `→` 7, `↘` 8, `↓` 5th below. For an arp, where the pattern starts |
 | `B` | A held note; moving the D-pad or shoulders while holding glides it |
-| `A` / `Y` / `X` | Arp up / down / up-down, while held |
+| `A` / `Y` / `X` | Three arp patterns from `ARP STYLE`, while held (`CLASSIC`: `UP` / `DOWN` / `PEDAL`; `ACID`: `DRIVE` / `SLIDE` / `BOUNCE`; `GROOVE`: `OCTAVE` / `SKIP` / `WEAVE`; `WILD`: `WALK` / `DOUBLE` / `CHAOS`) |
 | `L1 / R1` | Octave down / up |
 | `L1 + R1` | Arp rate ×2 while held |
-| Rows | `PATCH` (opens on `SQUARE`), `FOLLOW`, `ARP RATE` (1/8, 1/16, 1/8T), `ARP PATTERN` (`CHORD`, `CHORD 2 OCT`, `7TH`, `7TH 2 OCT`, `SCALE`) |
+| Rows | `PATCH` (opens on `SQUARE`), `REGISTER` (`LOW` C3 / `MID` C4 / `HIGH` C5), `FOLLOW`, `ARP RATE` (`1/4`, `1/8`, `1/16`, `1/8T`), `ARP PATTERN` (`CHORD`, `CHORD 2 OCT`, `7TH`, `7TH 2 OCT`, `SCALE`), `ARP STYLE` (`CLASSIC`, `ACID`, `GROOVE`, `WILD`) |
 
 ---
 
@@ -94,11 +94,16 @@
 
 - No arp latch (session 2).
 - Two arp speeds (1× and ×2 on `L1 + R1`) is enough; no faster/slower steps (session 2).
+- **Default-track refresh (2026-12-06):**
+  - Keep `B` as `NOTE` (held + glide) across every style; stay focused on upgrading Lead/Arp rather than adding a 14th pattern instrument now.
+  - Add `REGISTER` (`LOW` C3 / `MID` C4 default / `HIGH` C5) shifting the track's live and playback register, while `L1 / R1` stays baked per note.
+  - Add `1/4` to `ARP RATE`; mid-step presses fire step 0 immediately and lock on the following beat.
+  - Add `ARP STYLE` (`CLASSIC`, `ACID`, `GROOVE`, `WILD`) kept separate from `ARP PATTERN` while playtesting; `CLASSIC` swaps `UP-DOWN` on `X` for `PEDAL`; styles own gate length, bar-locked rests/accents, and 303 legato slides (skip a separate `GATE` row for now).
 
 ## Next
 
 - [x] First pass (session 2).
-- [ ] Add `1/4` to `ARP RATE`.
-- [ ] Add a `GATE` row (`SHORT` / `NORMAL` / `LEGATO`).
-- [ ] Next build pass, to scope: `OCTAVE` and `PEDAL` patterns, chaos levels, double/ratchet, button sets.
-- [ ] Later phase: note repeat on Bass.
+- [x] Add `1/4` to `ARP RATE`.
+- [x] Default-track refresh: `REGISTER`, `ARP STYLE` (`CLASSIC` / `ACID` / `GROOVE` / `WILD`), bar-locked grooves, immediate mid-step press, dynamic face icons & ladder preview.
+- [ ] Playtest on device: decide whether `ARP PATTERN` and `ARP STYLE` stay separate or merge, and tune the `ACID` / `GROOVE` / `WILD` feels.
+- [ ] Later phase: note repeat on Bass (covered by Roller).

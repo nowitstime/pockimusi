@@ -439,7 +439,7 @@ function Chrome:getInstrumentLabels(def, state)
         faceLabels = { B = "HOLD", A = "LEGATO", Y = "STAC", X = "ACCENT" }
     elseif kind == "lead" then
         dpadLabels = { NEUTRAL = "1", DOWN = "L5", DOWN_LEFT = "2", LEFT = "3", UP_LEFT = "4", UP = "5", UP_RIGHT = "6", RIGHT = "7", DOWN_RIGHT = "8" }
-        faceLabels = { B = "NOTE", A = "ARP UP", Y = "ARP DOWN", X = "UP DOWN" }
+        faceLabels = def.getFaceLabels and def:getFaceLabels(state) or { B = "NOTE", A = "ARP UP", Y = "ARP DOWN", X = "PEDAL" }
         if state.arpBtn then activeMap[state.arpBtn] = true end
     elseif kind == "pad" then
         dpadLabels = { UP = "BRIGHT +", DOWN = "BRIGHT -", LEFT = "MOVE -", RIGHT = "MOVE +" }

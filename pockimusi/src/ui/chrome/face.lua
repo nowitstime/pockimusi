@@ -77,11 +77,71 @@ Chrome.FACE_ICONS = {
         lw(1)
     end,
     HOLD   = function(self, x, y) love.graphics.rectangle("fill", x - 10, y - 1.5, 20, 3, 1, 1) end,
-    -- Lead: arp directions
+    -- Lead: arp directions & style patterns
     ["ARP UP"]   = function(self, x, y) lw(2.2); love.graphics.line(x - 6, y + 3, x, y - 5, x + 6, y + 3); lw(1) end,
     ["ARP DOWN"] = function(self, x, y) lw(2.2); love.graphics.line(x - 6, y - 3, x, y + 5, x + 6, y - 3); lw(1) end,
     ["UP DOWN"]  = function(self, x, y)
         lw(2); love.graphics.line(x - 9, y + 1, x - 4, y - 5, x + 1, y + 1); love.graphics.line(x - 1, y - 1, x + 4, y + 5, x + 9, y - 1); lw(1)
+    end,
+    PEDAL = function(self, x, y)
+        lw(1.8); love.graphics.line(x - 8, y + 4, x - 3, y - 3, x + 1, y + 4, x + 7, y - 6); lw(1)
+        love.graphics.circle("fill", x - 8, y + 4, 2.2)
+        love.graphics.circle("fill", x + 1, y + 4, 2.2)
+    end,
+    DRIVE = function(self, x, y)
+        love.graphics.rectangle("fill", x - 9, y - 4, 3.5, 9, 1, 1)
+        love.graphics.rectangle("fill", x - 2.5, y + 0, 3.5, 5, 1, 1)
+        love.graphics.rectangle("fill", x + 4, y - 6, 3.5, 11, 1, 1)
+    end,
+    SLIDE = function(self, x, y)
+        lw(2.2)
+        local pts = {}
+        for i = 0, 8 do
+            local t = i / 8
+            pts[#pts + 1] = x - 8 + 16 * t
+            pts[#pts + 1] = y + 4 - 9 * (t * t * (3 - 2 * t))
+        end
+        love.graphics.line(pts); lw(1)
+        love.graphics.circle("fill", x - 8, y + 4, 2.2)
+        love.graphics.circle("fill", x + 8, y - 5, 2.2)
+    end,
+    BOUNCE = function(self, x, y)
+        lw(1.8); love.graphics.line(x - 8, y + 4, x - 2, y - 5, x + 3, y + 4, x + 8, y - 5); lw(1)
+        love.graphics.circle("fill", x - 2, y - 5, 2.0)
+        love.graphics.circle("fill", x + 8, y - 5, 2.0)
+    end,
+    OCTAVE = function(self, x, y)
+        love.graphics.rectangle("fill", x - 8, y + 3, 7, 2.5, 1, 1)
+        love.graphics.rectangle("fill", x + 1, y - 5, 7, 2.5, 1, 1)
+        lw(1.8); love.graphics.line(x - 1, y + 3, x + 1, y - 4); lw(1)
+    end,
+    SKIP = function(self, x, y)
+        love.graphics.rectangle("fill", x - 9, y - 1, 5, 3, 1, 1)
+        love.graphics.rectangle("fill", x - 1, y - 1, 4, 3, 1, 1)
+        love.graphics.rectangle("fill", x + 5, y - 1, 4, 3, 1, 1)
+        love.graphics.circle("fill", x - 6.5, y - 4.5, 1.6)
+        love.graphics.circle("fill", x + 7, y - 4.5, 1.6)
+    end,
+    WEAVE = function(self, x, y)
+        lw(1.8); love.graphics.line(x - 8, y + 5, x - 4, y - 5, x, y + 3, x + 4, y - 3, x + 8, y); lw(1)
+    end,
+    WALK = function(self, x, y)
+        lw(1.8); love.graphics.line(x - 8, y + 3, x - 3, y - 1, x + 1, y + 2, x + 5, y - 4, x + 8, y - 2); lw(1)
+        love.graphics.circle("fill", x - 8, y + 3, 1.8)
+        love.graphics.circle("fill", x + 8, y - 2, 1.8)
+    end,
+    DOUBLE = function(self, x, y)
+        lw(2.0)
+        love.graphics.line(x - 6, y + 5, x, y - 1, x + 6, y + 5)
+        love.graphics.line(x - 6, y, x, y - 6, x + 6, y)
+        lw(1)
+    end,
+    CHAOS = function(self, x, y, c)
+        self:drawStarGlint(x, y - 1, 5.5, c)
+        self:setColor(c)
+        love.graphics.circle("fill", x - 7, y + 4, 1.8)
+        love.graphics.circle("fill", x + 7, y - 5, 1.8)
+        love.graphics.circle("fill", x + 6, y + 4, 1.5)
     end,
     NOTE = function(self, x, y)
         love.graphics.circle("fill", x - 2, y + 3, 3.5)

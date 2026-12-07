@@ -243,7 +243,7 @@ The single buttons are 1, 3, 5, 7: chord tones on the buttons, passing notes bet
 | **Garden** | Each face button plants a small self-playing pattern on the current chord; the D-pad sets density and register; you tend it rather than play it | 💤 distinct feel (the machine decides most), but overlaps Arp and Drums Variation. Revisit after F and H |
 | **Shadow** | The instrument answers you: it replays your last phrase a moment later, transposed or upside down | 💤 wacky and cheap once notes are recorded; could be a row on any melodic instrument |
 | **Stepper** | Buttons mean step up / step down / repeat / leap, relative to the last note | 💤 Dial's roll covers the same ground with a better feel |
-| **Riff** | Record a short motif, then replay it from any degree | 💤 close to Arp; reconsider after Phase F |
+| **Riff** | Record a short motif (e.g. tap out a 4–8 step shape on the D-pad/buttons), then replay and transpose it live from any degree with reverse / octave / mutate variations | 💤 parked post-alpha (2026-12-06): keep Lead/Arp clean with curated `ARP STYLE` sets for the default-track pass, and revisit a dedicated pattern-maker / Riff instrument later if custom motif authoring is still wanted |
 | **Conductor drums** | Hold a pad to fill in a pattern; D-pad sets density and placement | 💤 fold into Drums `VARIATION` (Phase H) |
 | **Vowel** | D-pad picks a vowel (ah, ee, oh…), buttons pick the chord tone: a choir that sings | 💤 really a patch family for Pad (brightness crossfade between vowel layers), not an instrument |
 | **Slicer** | 4 pads × 8 directions = 32 slices of a sample | 💤 needs sample loading (Phase J) |

@@ -29,13 +29,21 @@ local function seekTick(L, tick)
     L:seek(tick / L:getLoopTicks()); L.lastClockTime = H.time
 end
 
--- Collect every lead note started from now on: { semis, tick }
+-- Collect every lead note started from now on: { semis, tick, vel, register, glideFrom }
 local function watch(M, L)
     local notes = {}
     local orig = M.Synth.noteOn
-    M.Synth.noteOn = function(self, patch, semis, ...)
-        if patch:find("^lead") then notes[#notes + 1] = { semis = semis, tick = L.tick } end
-        return orig(self, patch, semis, ...)
+    M.Synth.noteOn = function(self, patch, semis, vel, opts)
+        if patch:find("^lead") then
+            notes[#notes + 1] = {
+                semis = semis,
+                tick = L.tick,
+                vel = vel,
+                register = opts and opts.register,
+                glideFrom = opts and opts.glideFrom,
+            }
+        end
+        return orig(self, patch, semis, vel, opts)
     end
     return notes
 end
@@ -64,18 +72,18 @@ return {
     -- ------------------------------------------------------------------
     -- The arp's notes
     -- ------------------------------------------------------------------
-    { "arp up, down and up-down through the chord", function()
+    { "CLASSIC style: arp up, down and pedal through the chord", function()
         local M, L, st = boot()
         H.eq(semisOf(arp(M, L, "A", 6)), "0 4 7 0 4 7", "up")
         H.eq(semisOf(arp(M, L, "Y", 6)), "7 4 0 7 4 0", "down")
-        H.eq(semisOf(arp(M, L, "X", 9)), "0 4 7 4 0 4 7 4 0", "up-down, ends not repeated")
+        H.eq(semisOf(arp(M, L, "X", 8)), "0 4 0 7 0 4 0 7", "pedal")
     end },
 
     { "ARP PATTERN: two octaves, sevenths, the scale", function()
         local M, L, st = boot()
         st.pattern = "CHORD 2 OCT"
         H.eq(semisOf(arp(M, L, "A", 7)), "0 4 7 12 16 19 0", "chord, 2 octaves")
-        H.eq(semisOf(arp(M, L, "X", 11)), "0 4 7 12 16 19 16 12 7 4 0", "up-down, 2 octaves")
+        H.eq(semisOf(arp(M, L, "X", 10)), "0 4 0 7 0 12 0 16 0 19", "pedal, 2 octaves")
         st.pattern = "7TH"
         H.eq(semisOf(arp(M, L, "A", 5)), "0 4 7 11 0", "seventh")
         st.pattern = "SCALE"
@@ -115,7 +123,7 @@ return {
                 H.truthy(i == 2 or math.abs(step - spacing_) < 20, rate .. " step " .. step)
             end
         end
-        for rate, ticks in pairs({ ["1/8"] = 240, ["1/16"] = 120, ["1/8T"] = 160 }) do
+        for rate, ticks in pairs({ ["1/4"] = 480, ["1/8"] = 240, ["1/16"] = 120, ["1/8T"] = 160 }) do
             spacing_ = ticks; spacing(rate)
             spacing_ = ticks / 2; spacing(rate, { "L1", "R1" })
         end
@@ -137,19 +145,19 @@ return {
         H.near(notes[4].tick, 360 + late, "step 3 late", 18)
     end },
 
-    { "a press between steps starts on the next step; a press just before one sounds at once", function()
+    { "a press mid-step fires immediately then locks to the next step; just before a step avoids double-trigger", function()
         local M, L, st = boot()
         local notes = watch(M, L)
-        seekTick(L, 60)                                      -- 65 ms from either step
+        seekTick(L, 60)                                      -- 65 ms from either 1/16 step
         H.hold("A"); H.play(1 / 60)
-        H.eq(#notes, 0, "waits")
+        H.eq(#notes, 1, "fires step 0 immediately")
         H.play(0.1)
-        H.eq(#notes, 1, "plays on the step")
-        H.near(notes[1].tick, 120, "at the step", 18)
+        H.eq(#notes, 2, "locks onto the next grid step")
+        H.near(notes[2].tick, 120, "second note on the step", 18)
         H.release("A"); H.play(0.05)
 
         notes = watch(M, L)
-        seekTick(L, 100)                                     -- 22 ms before step 1
+        seekTick(L, 100)                                     -- 22 ms before step 1 (inside SNAP_WINDOW)
         H.hold("A"); H.play(1 / 60)
         H.eq(#notes, 1, "sounds at once")
         H.play(0.06)
@@ -270,20 +278,156 @@ return {
     -- ------------------------------------------------------------------
     -- Rows, saves, swaps
     -- ------------------------------------------------------------------
-    { "Track page rows: PATCH, FOLLOW, ARP RATE, ARP PATTERN; saved and loaded", function()
+    { "Track page rows: PATCH, REGISTER, FOLLOW, ARP RATE, ARP PATTERN, ARP STYLE; saved and loaded", function()
         local M, L, st = boot()
         H.hold("SELECT"); H.play(0.3)
         H.tap("RIGHT");                H.eq(st.patch, "lead_saw", "patch")
+        H.tap("DOWN"); H.tap("LEFT");  H.eq(st.register, "LOW", "register")
         H.tap("DOWN"); H.tap("RIGHT"); H.falsy(st.follow, "follow off")
         H.tap("DOWN"); H.tap("RIGHT"); H.eq(st.rate, "1/8T", "rate")
-        H.tap("DOWN"); H.tap("LEFT"); H.eq(st.pattern, "SCALE", "pattern wraps")
+        H.tap("DOWN"); H.tap("LEFT");  H.eq(st.pattern, "SCALE", "pattern wraps")
+        H.tap("DOWN"); H.tap("RIGHT"); H.eq(st.style, "ACID", "style")
         H.release("SELECT"); H.play(0.1)
         local data = assert(M.Save.decode(M.Save.encode(M.Session.snapshot())))
         H.truthy(M.Session.restore(data), "restored")
         local st2 = L.tracks[3].state
         H.eq(L.tracks[3].instrumentId, "lead", "lead")
-        H.eq(st2.patch .. " " .. st2.rate .. " " .. st2.pattern, "lead_saw 1/8T SCALE", "rows")
+        H.eq(st2.patch .. " " .. st2.register .. " " .. st2.rate .. " " .. st2.pattern .. " " .. st2.style,
+            "lead_saw LOW 1/8T SCALE ACID", "rows")
         H.falsy(st2.follow, "follow")
+
+        -- Legacy save without register/style defaults cleanly to MID / CLASSIC
+        local def = M.Instruments:getDefinition("lead")
+        local fresh = def:newState()
+        def:loadState(fresh, { patch = "lead_saw", follow = false, rate = "1/8", pattern = "7TH" })
+        H.eq(fresh.register, "MID", "legacy default register")
+        H.eq(fresh.style, "CLASSIC", "legacy default style")
+    end },
+
+    -- ------------------------------------------------------------------
+    -- REGISTER, ARP STYLE sets (ACID, GROOVE, WILD), and dynamic labels
+    -- ------------------------------------------------------------------
+    { "REGISTER shifts live notes and recorded playback immediately; L1/R1 stays baked", function()
+        local M, L, st = boot()
+        -- Record 4 notes at MID with R1 held (+1 oct baked in)
+        H.tap("L2")
+        arp(M, L, "A", 4, { "R1" })
+        H.tap("L2")
+        local evs = L.tracks[3].events
+        H.eq(#evs, 4, "four recorded notes")
+        H.eq(evs[1].octave, 1, "R1 octave baked into event")
+
+        -- Play back at LOW: voice receives register 3 (C3) while ev.octave stays +1
+        st.register = "LOW"
+        local notes = watch(M, L)
+        seekTick(L, 3830)
+        H.play(0.6)
+        H.truthy(#notes >= 4, "played back (" .. #notes .. ")")
+        H.eq(notes[1].register, 3, "LOW plays at register 3 (C3)")
+        H.eq(notes[1].semis, 12, "baked R1 octave preserved")
+
+        -- Flip to HIGH: voice receives register 5 (C5)
+        st.register = "HIGH"
+        notes = watch(M, L)
+        seekTick(L, 3830)
+        H.play(0.6)
+        H.eq(notes[1].register, 5, "HIGH plays at register 5 (C5)")
+    end },
+
+    { "ACID style: bar-locked DRIVE rests, SLIDE legato, BOUNCE octave hops, first-press never silent", function()
+        local M, L, st = boot()
+        st.style = "ACID"
+        -- Fresh press on bar step 1 (0-indexed = step 2 of mask, a rest in DRIVE) still sounds immediately
+        seekTick(L, 122)
+        local notes = watch(M, L)
+        H.hold("A"); H.play(1 / 60)
+        H.eq(#notes, 1, "fresh press on a bar-locked rest step still sounds")
+        H.release("A"); H.play(0.05)
+
+        -- Full bar of ACID DRIVE has 12 active hits (4 rests out of 16 steps)
+        seekTick(L, 2)
+        notes = watch(M, L)
+        H.hold("A")
+        while L.tick < 1915 do H.play(1 / 60) end
+        H.release("A"); H.play(0.05)
+        H.eq(#notes, 12, "DRIVE plays 12 hits and 4 rests per bar")
+        H.truthy(notes[1].vel > 0.9, "beat 1 accented")
+
+        -- ACID SLIDE records real legato slides (ev.legato + glideFrom)
+        H.tap("L2")
+        seekTick(L, 2)
+        H.hold("Y")
+        while L.tick < 1915 do H.play(1 / 60) end
+        H.release("Y"); H.play(0.05)
+        H.tap("L2")
+        local slideCount = 0
+        for _, ev in ipairs(L.tracks[3].events) do
+            if ev.legato and ev.glideFrom ~= nil then slideCount = slideCount + 1 end
+        end
+        H.truthy(slideCount >= 3, "SLIDE recorded legato glides (" .. slideCount .. ")")
+
+        -- ACID BOUNCE hits octave-up notes (+12) and rests
+        L.tracks[3].events = {}
+        L:silenceAll()
+        seekTick(L, 2)
+        notes = watch(M, L)
+        H.hold("X")
+        while L.tick < 1915 do H.play(1 / 60) end
+        H.release("X"); H.play(0.05)
+        local hasOct = false
+        for _, n in ipairs(notes) do
+            if n.semis >= 12 then hasOct = true end
+        end
+        H.truthy(#notes == 12 and hasOct, "BOUNCE has rests (" .. #notes .. " hits) and octave hops")
+    end },
+
+    { "GROOVE style: OCTAVE bounce, bar-locked SKIP 3-3-2, and WEAVE outside-in", function()
+        local M, L, st = boot()
+        st.style = "GROOVE"
+        H.eq(semisOf(arp(M, L, "A", 6)), "0 12 4 16 7 19", "OCTAVE alternates base and +1 oct")
+
+        -- SKIP: 3-3-2 x 2 = 6 hits per 16-step bar
+        seekTick(L, 2)
+        local notes = watch(M, L)
+        H.hold("Y")
+        while L.tick < 1915 do H.play(1 / 60) end
+        H.release("Y"); H.play(0.05)
+        H.eq(#notes, 6, "SKIP plays 6 syncopated hits per bar")
+
+        -- WEAVE on 7TH (C E G B -> C B E G)
+        st.pattern = "7TH"
+        H.eq(semisOf(arp(M, L, "X", 4)), "0 11 4 7", "WEAVE outside-in on 7TH")
+    end },
+
+    { "WILD style: WALK stays in ladder, DOUBLE runs 2x paired steps, CHAOS fires root first", function()
+        local M, L, st = boot()
+        st.style = "WILD"
+        -- WALK: every note is a chord tone in C major (0, 4, 7)
+        local wnotes = arp(M, L, "A", 8)
+        H.eq(wnotes[1].semis, 0, "WALK starts on root")
+        local ok = { [0] = true, [4] = true, [7] = true }
+        for _, n in ipairs(wnotes) do H.truthy(ok[n.semis], "WALK stays in ladder: " .. n.semis) end
+
+        -- DOUBLE: runs at 2x rate (60 ticks at 1/16) and pairs every rung strong-then-soft
+        local dnotes = arp(M, L, "Y", 6)
+        H.eq(semisOf(dnotes), "0 0 4 4 7 7", "DOUBLE pairs every rung")
+        H.truthy(dnotes[1].vel > dnotes[2].vel, "strong then soft ratchet")
+        H.near(dnotes[3].tick - dnotes[2].tick, 60, "DOUBLE runs at 2x rate", 15)
+
+        -- CHAOS: first step always fires root immediately
+        local cnotes = arp(M, L, "X", 4)
+        H.eq(cnotes[1].semis, 0, "CHAOS step 0 is root")
+    end },
+
+    { "face labels and action labels follow the active ARP STYLE", function()
+        local M, L, st = boot()
+        local def = M.Instruments:getDefinition("lead")
+        H.eq(def:getFaceLabels(st).X, "PEDAL", "CLASSIC X")
+        st.style = "ACID"
+        H.eq(def:getFaceLabels(st).A .. "/" .. def:getFaceLabels(st).Y .. "/" .. def:getFaceLabels(st).X,
+            "DRIVE/SLIDE/BOUNCE", "ACID face labels")
+        H.eq(def:getActionLabel(st, "Y"), "ACID SLIDE", "erase action label follows style")
+        H.eq(def:getActionLabel(st, "B"), "NOTE", "B stays NOTE")
     end },
 
     { "Bass <-> Lead swaps keep the notes; undo restores; other swaps clear", function()

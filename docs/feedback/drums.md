@@ -57,10 +57,12 @@ Closed hats cut an open hat. Ghost hits recorded with `VARIATION` on sound about
 
 - Section moves (crash on the downbeat, drop-outs) with song building (FUTURE_PLANS §8).
 - A build: repeat rate rising over a bar into the next loop.
+- **`1/2` note rate / repeat option** (2026-12-06, noted for the default-tracks Drums pass): right now repeat bottoms out at `1/4`, and timing half-note hits by hand comes up often enough to want a `1/2` option.
 
 ## Decided
 
 ## Next
 
-- [ ] First pass.
+- [ ] First pass (default-tracks polish).
 - [ ] Note repeat works while stopped.
+- [ ] Consider a `1/2` note option on Drums repeat/grid.
