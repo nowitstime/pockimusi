@@ -704,6 +704,70 @@ return {
         H.eq(Song.stepIdx, 1, "from the top")
     end },
 
+    { "song recording: a mute landing with a queued switch is written into the new step", function()
+        local M = boot()
+        local L = M.Looper
+        local Song = M.Song
+        twoPatterns(M, { bpmB = L.bpm })
+        Song:setOn(true); Song:goToPage()
+        L:resetPlayhead()
+        H.play(0.3)
+        H.tap("L2")
+        H.play(L:getLoopDuration())
+        H.truthy(Song.recording, "rolling")
+        Song:toggleQueue("B")
+        -- in the last bar: the mute waits for the bar line, which is the switch
+        local loop = L:getLoopTicks()
+        while L.tick < loop - L.BAR_TICKS + 200 do H.play(1 / 60) end
+        H.hold("R2"); H.tap("A"); H.release("R2")
+        H.play(60 / L.bpm * 4 + 0.2)
+        H.eq(Song.data.steps[2] and Song.data.steps[2].slot, "B", "the switch made step 2")
+        H.truthy(L.tracks[2].muted, "muted live")
+        local st2 = Song.data.steps[2]
+        local written = st2.mutes[2]
+        for _, m in ipairs(st2.moves) do
+            if m.kind == "mute" and m.slot == 2 and m.muted then written = true end
+        end
+        H.truthy(written, "the mute is in the song")
+        H.tap("L2")
+        -- played back from somewhere else: the mute comes back on B
+        M.Patterns.goTo("A")
+        L.tracks[2].muted = false
+        H.tap("START"); H.tap("START")
+        H.play(Song.data.steps[1].len / L:getTicksPerSecond() + 0.3)
+        H.eq(M.Session.patternSlot, "B", "on B")
+        H.truthy(L.tracks[2].muted, "track 2 out on playback")
+    end },
+
+    { "a song step that takes a track out ends its notes sounding across the switch", function()
+        local M = boot()
+        local L = M.Looper
+        local Song = M.Song
+        local loop = L:getLoopTicks()
+        clearAll(L)
+        -- a held pad chord across the loop seam
+        L.tracks[4].events = { { tick = loop - 480, len = 960, action = "B", vel = 0.6, octave = 0 } }
+        L:touch(L.tracks[4])
+        H.truthy(M.Patterns.save("A"), "saved A")
+        Song:setOn(true)
+        Song.data = { steps = {
+            { slot = "A", start = 0, len = loop, mutes = { false, false, false, false }, moves = {}, takes = {} },
+            { slot = "A", start = 0, len = loop, mutes = { false, false, false, true }, moves = {}, takes = {} } } }
+        H.truthy(Song:playFromTop(), "playing")
+        local guard = 0
+        while not (Song.stepIdx == 2 and L.tick > 1500) and guard < 2000 do
+            H.play(1 / 60); guard = guard + 1
+        end
+        H.eq(Song.stepIdx, 2, "on step 2")
+        H.truthy(L.tracks[4].muted, "track 4 out")
+        H.falsy(next(L.tracks[4].sounding), "the looper let go of the chord")
+        local sounding = 0
+        for _, note in pairs(L.tracks[4].state.playing) do
+            for _, v in ipairs(note.voices) do if v:isSounding() then sounding = sounding + 1 end end
+        end
+        H.eq(sounding, 0, "no pad voice left ringing")
+    end },
+
     { "on the Live FX page a song-mode mute shows at once (waiting for the bar)", function()
         local M = boot()
         local L = M.Looper

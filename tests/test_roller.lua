@@ -183,4 +183,15 @@ return {
         M.Instruments:swapTrackInstrument(3, "roller")
         H.eq(#L.tracks[3].events, 3, "and back")
     end },
+
+    { "the Erase page names a button by its roll, not the Lead's arp styles", function()
+        local M, L, st = boot()
+        local Modes = require("src.modes")
+        local def = M.Instruments:getDefinition("roller")
+        for btn, label in pairs({ B = "ROLL 1/16", A = "ROLL 1/8", Y = "ROLL 1/8T", X = "ROLLING" }) do
+            local actions, got = Modes:eraseTarget(def, st, btn)
+            H.eq(actions, btn, btn .. " clears its own notes")
+            H.eq(got, label, btn .. " label")
+        end
+    end },
 }
