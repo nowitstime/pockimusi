@@ -417,7 +417,14 @@ function Handle:release()
     for i = #list, 1, -1 do
         if list[i] == self then table.remove(list, i) break end
     end
-    Instruments:releaseNote(self.track, self)
+    -- A timed note ends at its own end sample at the latest (the next roll
+    -- step cutting a mono note lands after it)
+    local Synth = require("src.synth")
+    if self.offSample and (Synth._eventSample or 0) > self.offSample then
+        Synth:withTimestamp(self.offSample, function() Instruments:releaseNote(self.track, self) end)
+    else
+        Instruments:releaseNote(self.track, self)
+    end
 end
 
 function Handle:bend(fields)
@@ -457,6 +464,18 @@ function Instruments:holdNote(track, ev, opts)
                              ageSec = 0.0, fixedLen = opts and opts.fixedLen or nil,
                              recLen = opts and opts.recLen or nil,
                              manual = opts and opts.manual or nil }, Handle)
+    -- A fixed-length note started at a sample timestamp (a roll or arp step
+    -- placed on its grid line, Audio Engine v2) ends at one too. The note-on
+    -- lands a little ahead of the audio, so a note-off sent "now" would cut it
+    -- short, or land before it and cancel it (fast rolls went silent). Its
+    -- length counts from the end of this frame's span, where Looper.tick is.
+    local Synth = require("src.synth")
+    if h.fixedLen and (Synth._eventSample or 0) > 0 and (Looper.frameBaseSample or 0) > 0
+            and (Looper.frameSecPerTick or 0) > 0 then
+        local samplesPerTick = Looper.frameSecPerTick * Config.SAMPLE_RATE
+        local spanEnd = Looper.frameBaseSample + (Looper.frameTicks or 0) * samplesPerTick
+        h.offSample = math.floor(spanEnd + h.fixedLen * samplesPerTick + 0.5)
+    end
     if Input:isRecording() then
         local rec = copyEvent(ev)
         rec.open = true                    -- not played back until released
@@ -534,11 +553,16 @@ function Instruments:update(dt, controlsBlocked)
             local done
             if h.fixedLen then
                 -- fixed length: by ticks, or by time when the clock is paused
-                done = h.elapsed >= h.fixedLen or h.ageSec >= h.fixedLen / Looper:getTicksPerSecond()
+                -- (time runs a frame ahead of the ticks, so it would end a
+                -- note a frame early, or in the frame that started it)
+                done = h.elapsed >= h.fixedLen
+                    or (not Looper.playing and h.ageSec >= h.fixedLen / Looper:getTicksPerSecond())
             elseif not h.manual then
                 done = not Input.down[h.ev.action]
             end
-            if done or controlsBlocked or s ~= Looper.activeTrack then
+            if done and h.offSample then
+                require("src.synth"):withTimestamp(h.offSample, function() h:release() end)
+            elseif done or controlsBlocked or s ~= Looper.activeTrack then
                 h:release()
             end
         end
