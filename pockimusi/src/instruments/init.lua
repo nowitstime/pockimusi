@@ -121,7 +121,35 @@ function Instruments:previewCustom(def, state, track)
     Patches.preview(def, state, Theory:getRootSemis(), 0.85, opts, holdLen)
 end
 
+-- While a frame is drawn nothing changes, so the rows are built once and
+-- shared by every view that asks (the Track page asks four times a frame).
+-- The views only read them; outside a draw they are built fresh each call.
+function Instruments:beginDrawMemo()
+    self._rowsMemo = self._rowsMemo or {}
+    self._rowsMemoOn = true
+end
+
+function Instruments:endDrawMemo()
+    self._rowsMemoOn = false
+    local memo = self._rowsMemo
+    if memo then
+        for i = #memo, 1, -1 do memo[i] = nil end
+    end
+end
+
 function Instruments:getSoundRows(def, state, track)
+    if not self._rowsMemoOn then return self:buildSoundRows(def, state, track) end
+    local memo = self._rowsMemo
+    for i = 1, #memo do
+        local m = memo[i]
+        if m.def == def and m.state == state and m.track == track then return m.rows end
+    end
+    local rows = self:buildSoundRows(def, state, track)
+    memo[#memo + 1] = { def = def, state = state, track = track, rows = rows }
+    return rows
+end
+
+function Instruments:buildSoundRows(def, state, track)
     local rows
     if def.getSoundRows then
         rows = def:getSoundRows(state)

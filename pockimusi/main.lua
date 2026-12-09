@@ -81,6 +81,7 @@ end
 
 function love.update(dt)
     dt = math_min(dt, 0.05)
+    Instruments:endDrawMemo()      -- rows shared within a draw are never reused after it
 
     Input:update(dt)
     local controlsBlocked = Modes:update(dt)
@@ -96,7 +97,9 @@ function love.update(dt)
 end
 
 function love.draw()
+    Instruments:beginDrawMemo()
     Chrome:draw()
+    Instruments:endDrawMemo()
 end
 
 -- Desktop-only test keys for sustained voices: hold H (bass) or G (warm pad, bright)
