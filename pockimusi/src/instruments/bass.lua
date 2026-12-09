@@ -30,8 +30,10 @@ local Bass = {
     -- (fraction of the remaining distance covered per second)
     GLIDES = { "FAST", "MEDIUM", "SLOW" },
     GLIDE_RATES = { FAST = 40.0, MEDIUM = 18.0, SLOW = 8.0 },
-    -- Track page FOLLOW row: play degrees over the current chord (SPEC §5)
-    FOLLOWS = { "ON", "OFF" },
+    -- L1 + R1 = APPROACH: the note leads into the NEXT chord's root.
+    -- D-pad up (any up direction) = a half step above it, down = the root
+    -- itself, early (an anticipation); neutral or sideways = a half step below.
+    APPROACH_OFFSET = { BELOW = -1, ABOVE = 1, PUSH = 0 },
     COMPASS_DEGREE_MAP = {
         DOWN       = -2,      -- the 5th below the root (shown as "L5")
         DOWN_LEFT  = 2,
@@ -68,6 +70,14 @@ function Bass:newState()
         traceHead = 0,
     }
 end
+-- The approach for a D-pad direction while L1 + R1 are held
+local APPROACH_FOR = {
+    NEUTRAL = "BELOW", LEFT = "BELOW", RIGHT = "BELOW",
+    UP = "ABOVE", UP_LEFT = "ABOVE", UP_RIGHT = "ABOVE",
+    DOWN = "PUSH", DOWN_LEFT = "PUSH", DOWN_RIGHT = "PUSH",
+}
+Bass.APPROACH_FOR = APPROACH_FOR
+
 -- How a degree is shown: 1..8, and "L5" for the 5th below the root (-2)
 function Bass:degreeLabel(deg)
     if deg == -2 then return "L5" end
@@ -119,6 +129,31 @@ function Bass:pitchFor(state, degree, octave, chord, acc)
     return Theory:getScaleDegreeSemis(degree) + (octave or 0) * 12 + (acc or 0)
 end
 
+-- An approach note's pitch: a half step below / above the root of `chord`
+-- (the chord it leads into), or that root itself (PUSH)
+function Bass:approachPitch(state, kind, chord)
+    chord = chord or Harmony:tonic()
+    return Theory:getChordDegreeSemis(chord, 1) + (self.APPROACH_OFFSET[kind] or -1)
+end
+
+-- The chord an approach note at loop tick `tick` leads into. FOLLOW OFF
+-- ignores track C, so the line leads home to the key's root.
+function Bass:approachChord(state, tick)
+    if state.follow then return Harmony:nextChordAt(tick) end
+    return Harmony:tonic()
+end
+
+-- The loop tick a note pressed now will be recorded on (snapped to the
+-- track's grid, as Looper:recordEvent does). Live notes read their chord
+-- there, so a note sounds the same live and on playback.
+function Bass:noteTick(track)
+    local t = Looper.tick
+    local grid = track and Looper:getTrackGrid(track.slot)
+    local step = grid and grid.stepTicks
+    if step then t = (math.floor(t / step + 0.5) * step) % Looper:getLoopTicks() end
+    return t
+end
+
 function Bass:cycleSetting(state, key, delta)
     if key == "FOLLOW" then
         state.follow = not state.follow
@@ -127,6 +162,13 @@ function Bass:cycleSetting(state, key, delta)
     if key ~= "GLIDE" then return end
     local n = #self.GLIDES
     state.glide = self.GLIDES[((indexOf(self.GLIDES, state.glide) - 1 + delta) % n) + 1]
+end
+
+-- Stage subtitle under the D-pad: only while L1 + R1 pick an approach
+-- (nil = the usual "SCALE DEGREE"; instruments built on the Bass never set it)
+function Bass:getDpadSubtitle(state)
+    if state.approach then return "APPROACH" end
+    return nil
 end
 
 function Bass:updateVisuals(dt, state)
@@ -160,12 +202,26 @@ local function bendTarget(state)
 end
 
 function Bass:updateInput(dt, state, track, play, hold)
-    local deg = self.COMPASS_DEGREE_MAP[Input:get8WayDirection()] or 1
+    local dir = Input:get8WayDirection()
+    local deg = self.COMPASS_DEGREE_MAP[dir] or 1
     state.activeDegree = deg
-    local octave = (Input.down.L1 and -1 or 0) + (Input.down.R1 and 1 or 0)
-    -- The chord a note pressed now would follow (read once, at the note's start)
-    local chordNow = state.follow and Harmony:chordAt(Looper.tick) or nil
-    local semis = self:pitchFor(state, deg, octave, chordNow)
+    -- Where a note pressed now lands, and the chord it follows there (read
+    -- once, at the note's start; playback reads the same tick)
+    local tickNow = self:noteTick(track)
+    local chordNow = state.follow and Harmony:chordAt(tickNow) or nil
+    -- L1 + R1: approach notes into the next chord, instead of an octave
+    local approach = (Input.down.L1 and Input.down.R1) and APPROACH_FOR[dir] or nil
+    local octave = approach and 0 or ((Input.down.L1 and -1 or 0) + (Input.down.R1 and 1 or 0))
+    local semis
+    if approach then
+        local into = self:approachChord(state, tickNow)
+        semis = self:approachPitch(state, approach, into)
+        state.approachInto = into
+    else
+        semis = self:pitchFor(state, deg, octave, chordNow)
+        state.approachInto = nil
+    end
+    state.approach = approach
 
     -- Forget handles whose notes are over (keep the newest: its tail may still bend)
     for i = #state.handles - 1, 1, -1 do
@@ -184,7 +240,8 @@ function Bass:updateInput(dt, state, track, play, hold)
         if Input.pressed[btn] then
             local prev = state.handles[#state.handles]
             local ev = { action = btn, degree = deg, octave = octave, semis = semis,
-                         vel = (btn == "X") and 1.0 or 0.85 }
+                         vel = (btn == "X") and 1.0 or 0.85, approach = approach }
+            if approach then ev.degree = 1 end      -- other instruments: the root
             local opts
 
             if btn == "A" then
@@ -210,8 +267,13 @@ function Bass:updateInput(dt, state, track, play, hold)
             local h = hold(ev, opts)
             h.bentSemis, h.bentOctave = semis, octave
             h.chord = chordNow                       -- its bends stay over the same chord
+            h.approach = approach                    -- approach notes don't bend
             table.insert(state.handles, h)
             state.takeover = nil
+            if approach then
+                -- a legato note after it glides from the approach pitch
+                state.lastSemis, state.lastDegree, state.lastOctave = semis, nil, nil
+            end
 
             -- Both notes snap to the grid on their own: make the old one end
             -- exactly where the new one starts, so playback has no gap or overlap
@@ -226,7 +288,7 @@ function Bass:updateInput(dt, state, track, play, hold)
     -- In the tail, only a D-pad direction moves the note: letting go of the
     -- D-pad or a shoulder together with the button doesn't drag it down.
     local h = bendTarget(state)
-    if h then
+    if h and not h.approach then
         local tDeg, tOct = deg, octave
         if not physicallyHeld(h) then
             if Input:get8WayDirection() == "NEUTRAL" then tDeg = nil end
@@ -280,7 +342,10 @@ function Bass:noteOn(ev, state, track, isPlayback)
         -- Following: the stored degree is played over the chord at the note's
         -- start (so chords recorded or changed later re-harmonise the line)
         local chord, glideFrom
-        if state.follow and ev.degree then
+        if ev.approach then
+            -- an approach note leads into the chord after its own tick
+            semis = self:approachPitch(state, ev.approach, self:approachChord(state, ev.tick))
+        elseif state.follow and ev.degree then
             chord = Harmony:chordAt(ev.tick, self.CHORD_LOOKAHEAD)   -- nil = the default 1/16
             semis = self:pitchFor(state, ev.degree, ev.octave, chord, ev.acc)
             if ev.glideFromDegree then

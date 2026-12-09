@@ -265,4 +265,73 @@ return {
         L.tracks[3].events = { bassNote(0, 3), bassNote(960, 6), bassNote(1920, -2) }
         H.eq(playLoop(M, L), "3 8 -5", "C minor degrees")
     end },
+
+    -- ------------------------------------------------------------------
+    -- Bass upgrade: approach notes (L1 + R1) and live = playback timing
+    -- ------------------------------------------------------------------
+    { "nextChordAt: the change after a position, wrapping; the tonic with no chords", function()
+        local M, L = boot()
+        H.eq(name(M, M.Harmony:nextChordAt(500)), "C", "no chords: the tonic")
+        chordLoop(M, L)
+        H.eq(name(M, M.Harmony:nextChordAt(700)), "Am", "before Am")
+        H.eq(name(M, M.Harmony:nextChordAt(960)), "F", "on the Am change: the one after")
+        H.eq(name(M, M.Harmony:nextChordAt(3000)), "C", "after the last: wraps to the first")
+    end },
+
+    { "recorded approach notes lead into the next chord's root", function()
+        local M, L = boot()
+        chordLoop(M, L)
+        L.tracks[3].events = {
+            bassNote(840, 1, { len = 100, approach = "BELOW" }),     -- into Am: G#
+            bassNote(1800, 1, { len = 100, approach = "ABOVE" }),    -- into F: F#
+            bassNote(3720, 1, { len = 100, approach = "PUSH" }),     -- into C: C, early
+        }
+        H.eq(playLoop(M, L), "-4 6 0", "G# into A, F# into F, C pushed")
+        L.tracks[3].state.follow = false
+        H.eq(playLoop(M, L), "-1 1 0", "follow off: they lead home to the key's root")
+    end },
+
+    { "live: L1 + R1 plays an approach note, the D-pad picks from below, above or early", function()
+        local M, L = boot()
+        chordLoop(M, L)
+        H.tap("SELECT"); H.tap("SELECT")                -- bass
+        L:setPlaying(false)
+        local Bass = M.Instruments:getDefinition("bass")
+        local function press(phase, dir)
+            L:seek(phase)
+            H.hold("L1", "R1"); if dir then H.hold(dir) end
+            H.play(0.05)
+            H.hold("B"); H.play(0.05)
+            local v = M.Synth.sustainVoices[#M.Synth.sustainVoices]
+            local semis, armed = v.targetSemis, L.tracks[3].state.approach
+            H.release("B", "L1", "R1"); if dir then H.release(dir) end
+            H.play(0.4)
+            return semis, armed
+        end
+        local s, armed = press(0.20)
+        H.eq(s, -4, "before Am: G# (a half step below A)")
+        H.eq(armed, "BELOW", "armed while both shoulders are down")
+        H.eq((press(0.45, "UP")), 6, "before F, up: F# (a half step above F)")
+        H.eq((press(0.70, "DOWN")), -5, "before G, down: G itself, early")
+        H.eq(L.tracks[3].state.approach, nil, "shoulders up: back to degrees")
+        H.eq(Bass.APPROACH_FOR.UP_LEFT, "ABOVE", "any up direction is from above")
+    end },
+
+    { "a live note just before a chord change sounds as it will on playback", function()
+        local M, L = boot()
+        chordLoop(M, L)
+        H.tap("SELECT"); H.tap("SELECT")                -- bass
+        L:setPlaying(false)
+        -- tick ~831 snaps to the 1/16 at 840, where the Am at 960 already counts
+        L:seek(831.4 / L:getLoopTicks())
+        H.tap("L2")                                     -- record
+        H.hold("B"); H.play(0.05)
+        local live = M.Synth.sustainVoices[#M.Synth.sustainVoices].targetSemis
+        H.release("B"); H.play(0.1); H.tap("L2")
+        H.eq(live, -3, "live: A, the chord the note is recorded under")
+        local ev = L.tracks[3].events[1]
+        H.eq(ev.tick, 840, "recorded on the 1/16")
+        H.eq(M.Instruments:getDefinition("bass"):pitchFor(L.tracks[3].state, ev.degree, ev.octave,
+            (M.Harmony:chordAt(ev.tick))), live, "playback reads the same chord")
+    end },
 }

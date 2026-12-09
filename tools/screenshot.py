@@ -98,6 +98,10 @@ SCENES = {
     "bass-low5": 'H.tap("SELECT"); H.tap("SELECT"); H.hold("DOWN", "B"); H.play(0.4)',
     "bass-glide": 'H.tap("SELECT"); H.tap("SELECT"); H.hold("B"); H.play(0.3); H.hold("UP"); H.play(0.35);'
                   ' H.release("UP"); H.hold("RIGHT"); H.play(0.3); H.hold("R1"); H.play(0.25)',
+    "bass-approach": 'local I = require("src.instruments"); local T = require("src.theory"); local Harp = I:getDefinition("harp");'
+                     ' local function ch(dir, tick) local c = T:getChordForDirection(dir, false, false); return { tick = tick, len = 0, action = "B", semis = c.notes[1], vel = 0.8, chord = Harp:chordData(c) } end;'
+                     ' H.laneChords({ ch("NEUTRAL", 0), ch("DOWN", 960), ch("LEFT", 1920), ch("RIGHT", 2880) });'
+                     ' local L = require("src.looper"); L:setPlaying(false); L:seek(0.2); H.tap("SELECT"); H.tap("SELECT"); H.hold("L1", "R1"); H.play(0.2)',
     "bass-legato": 'H.tap("SELECT"); H.tap("SELECT"); H.hold("B"); H.play(0.4); H.hold("UP", "A"); H.play(0.5)',
     "bass-line": 'H.tap("SELECT"); H.tap("SELECT"); H.tap("L2"); H.play(0.2); H.hold("B"); H.play(0.5);'
                  ' H.hold("UP"); H.play(0.4); H.release("UP"); H.hold("RIGHT"); H.play(0.3); H.release("RIGHT", "B");'

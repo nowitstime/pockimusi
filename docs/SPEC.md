@@ -65,7 +65,7 @@ All hardware maps to a virtual button table (`down`, `pressed`, `released`). Gam
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | **Drums** ✅ | dynamics × articulation (§3.2a) | 4 pads | 1/4 repeat | 1/8 repeat | 1/16 repeat (1/12T on triplet grid) |
 | **Chord Harp** ✅ | 9 chords (§3.3) | 4 strings of the chord | voicing −1 oct | voicing +1 oct | wide voicing |
-| **Bass** ✅ | root on neutral + 8 directions (2–8, `↓` = 5th below) | articulations (§7.3) | oct −1 | oct +1 | — ❓ |
+| **Bass** ✅ | root on neutral + 8 directions (2–8, `↓` = 5th below) | articulations (§7.3) | oct −1 | oct +1 | approach note (§7.3) |
 | **Pad** ✅ | brightness / movement | voicings + swell (§7.4) | oct −1 | oct +1 | — |
 | **Lead / Arp** ✅ | as Bass; for arps, where the pattern starts | note + arp up / down / up-down (§7.5) | oct −1 | oct +1 | arp rate ×2 |
 
@@ -296,6 +296,8 @@ Four slots, default **1 Drums · 2 Bass · 3 Lead/Arp · 4 Pad** (`Config.DEFAUL
 - ✅ Face buttons = articulations only: `B` hold, `A` legato (glides from the held note without a new attack, or from the last note), `Y` staccato (one step of the track's grid), `X` accent with vibrato. The old `Y` +octave and `X` +fifth shortcuts go: `R1` is the octave and degree 5 is on the D-pad.
 - ✅ Moving the D-pad or shoulders while holding a note **glides** to the new pitch at the track's glide speed; recorded as `bend` keyframes and replayed. After letting go, the fading tail keeps following D-pad directions (not neutral), also recorded. Glide points show as ticks on the tape-deck ribbon.
 - ✅ Rows: `PATCH` (the sound pool, §6, starting on `SAW`; ringing patches such as `PLUCK` overlap), `GLIDE` (fast / medium / slow), `FOLLOW` (on / off: degrees are played over the current chord, §5).
+- ✅ `L1 + R1` = **approach**: the note leads into the *next* chord's root (track C, or the key's root with `FOLLOW OFF`). Neutral or sideways = a half step below, up = a half step above, down = the root itself, early. Stored as the approach kind, so playback re-aims it when the chords change. The stage shows `APPROACH … INTO <chord>`.
+- ✅ Live notes read their chord at the grid step they will be recorded on, so a note played just before a chord change sounds the same live and on playback.
 
 ### 7.4 Pad ✅ (replaces Grain; details: [PHASE_E.md](phases/PHASE_E.md))
 

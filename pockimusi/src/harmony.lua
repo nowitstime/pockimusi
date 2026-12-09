@@ -122,6 +122,25 @@ function Harmony:chordAt(tick, lookahead)
     return self:tonic(), "tonic"
 end
 
+-- The next chord after a loop position: the first change on track C after
+-- `tick` (exactly, no lookahead), wrapping round the lane. What an approach
+-- note leads into. A live change or preview: that chord. No chords: the tonic.
+function Harmony:nextChordAt(tick)
+    local song = Looper:songTickAt(tick)
+    local over = self:overrideAt(song)
+    if over then return over end
+    local track = self:source()
+    if not track then return self:tonic() end
+    local list = self:changes(track)
+    local pos = Looper:lanePos(song)
+    local found = list[1]                         -- wrap: the lane's first chord
+    for i = 1, #list do
+        if list[i].tick > pos then found = list[i] break end
+    end
+    local spice = track.state.spice
+    return (spice and spice[found.ev]) or found.chord
+end
+
 -- Is track C setting chords (its chords, or a live change)?
 -- With nothing, FOLLOW ON plays exactly as FOLLOW OFF: everything is in the key.
 function Harmony:hasChords()

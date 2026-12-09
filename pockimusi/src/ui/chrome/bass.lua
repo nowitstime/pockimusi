@@ -38,6 +38,16 @@ function Chrome:drawBassView(def, state, track, col)
     local oct = (Input.down.L1 and -1 or 0) + (Input.down.R1 and 1 or 0)
     local sub = string.format("DEG %s  -  OCT %s%d  -  %s", def:degreeLabel(state.activeDegree or 1), (oct > 0 and "+" or ""), oct,
         voice and (state.lastArticulation or "HOLD") or "READY")
+    -- L1 + R1 held (Bass only): an approach note into the next chord
+    if state.approach and def.approachPitch then
+        if not voice then
+            local ap = def:approachPitch(state, state.approach, state.approachInto)
+            noteName = Theory.NOTE_NAMES[(ap % 12) + 1]
+        end
+        local into = state.approachInto and Theory:chordName(state.approachInto) or "?"
+        local how = ({ BELOW = "FROM BELOW", ABOVE = "FROM ABOVE", PUSH = "EARLY" })[state.approach] or ""
+        sub = string.format("APPROACH %s  -  INTO %s", how, into)
+    end
     -- an instrument borrowing this view may word the two lines itself
     if def.getReadout then
         local big, small = def:getReadout(state)

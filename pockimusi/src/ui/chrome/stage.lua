@@ -437,6 +437,12 @@ function Chrome:getInstrumentLabels(def, state)
     elseif kind == "bass" then
         dpadLabels = { NEUTRAL = "1", DOWN = "L5", DOWN_LEFT = "2", LEFT = "3", UP_LEFT = "4", UP = "5", UP_RIGHT = "6", RIGHT = "7", DOWN_RIGHT = "8" }
         faceLabels = { B = "HOLD", A = "LEGATO", Y = "STAC", X = "ACCENT" }
+        -- L1 + R1 held: the D-pad picks how the approach note leads in
+        if state.approach then
+            dpadLabels = { NEUTRAL = "-1", LEFT = "-1", RIGHT = "-1",
+                           UP = "+1", UP_LEFT = "+1", UP_RIGHT = "+1",
+                           DOWN = "EARLY", DOWN_LEFT = "EARLY", DOWN_RIGHT = "EARLY" }
+        end
     elseif kind == "lead" then
         dpadLabels = { NEUTRAL = "1", DOWN = "L5", DOWN_LEFT = "2", LEFT = "3", UP_LEFT = "4", UP = "5", UP_RIGHT = "6", RIGHT = "7", DOWN_RIGHT = "8" }
         faceLabels = def.getFaceLabels and def:getFaceLabels(state) or { B = "NOTE", A = "ARP UP", Y = "ARP DOWN", X = "PEDAL" }

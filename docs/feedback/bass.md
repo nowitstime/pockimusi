@@ -15,6 +15,7 @@
 | `X` | Accent with vibrato |
 | Moving while holding | Glides to the new pitch (recorded) |
 | `L1 / R1` | Octave down / up |
+| `L1 + R1` | Approach note into the next chord's root: neutral or sideways a half step below, up a half step above, down the root itself early. Follows track C on playback |
 | Rows | `PATCH` (opens on `SAW`), `GLIDE` (fast / medium / slow), `FOLLOW` |
 
 ---
@@ -39,7 +40,7 @@
 
 ### Open
 
-- [ ] Is anything wanted on `L1 + R1` (SPEC §3.2 leaves it open)?
+- [x] Is anything wanted on `L1 + R1`? Yes: approach notes (Dec 2026 upgrade pass). Do they feel right on the device?
 
 ---
 
