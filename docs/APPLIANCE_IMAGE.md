@@ -1,6 +1,6 @@
 # Pockimusi appliance image — Working Plan
 
-Part of [FUTURE_PLANS.md](FUTURE_PLANS.md) §10 (Hardware). 💤 **Not scheduled:** starts after Phase N ([PHASE_N.md](phases/PHASE_N.md)) and the phases around it, when the user picks it up. Nothing in the app has to change for it.
+Part of [FUTURE_PLANS.md](FUTURE_PLANS.md) §10 (Hardware). 🚧 **Started 2026-12-09.** Order agreed with the user: **Track B (mainline) first**, Track A (vendor kernel) only as the fallback if mainline graphics or display won't work. Images are built in the cloud and in CI. Boot-time targets get set from the Step 0/1 measurements; the 5 s below is the starting guess. Step 1 tools: [image/README.md](../image/README.md).
 
 **Goal:** an SD card image for the RG35XX Plus that boots straight into Pockimusi. Press the power button and be playing in about **5 seconds**. Today it takes about 30 seconds to the muOS logo and more on top, plus menus. The device becomes a single-purpose instrument: Pockimusi's splash, every button belongs to Pockimusi, and the power button means "save and turn off".
 
@@ -42,8 +42,8 @@ On boot, the launcher runs `POCKIMUSI/Pockimusi.love` if there is one. Otherwise
 | :-- | :-- | :-- |
 | Build system | **Buildroot**, as a `br2-external` tree in this repo (`image/`) | Builds the whole image (toolchain, kernel, rootfs, SD image) from one config. Closer to configuring Arch than to writing drivers. Small images boot fast |
 | C library | **glibc ≥ 2.31** | `libpockidsp` is built for `aarch64-linux-gnu` glibc 2.31 (`native/build.zig`). PortMaster's LÖVE runtime expects glibc too |
-| Kernel & GPU, first | **Track A: Anbernic's kernel + Mali driver**, taken from the stock firmware (the same base muOS runs) | LÖVE already runs on this combination today. That removes the biggest risk (graphics) from the first working image |
-| Kernel & GPU, later | **Track B: mainline U-Boot + Linux, Panfrost/Mesa** (ROCKNIX is the reference) | Fully open, so the image can be shared publicly without redistributing a vendor kernel binary or a closed GPU driver. The kernel can be trimmed for speed. Only needed for a public release, or if Track A can't reach the time budget |
+| Kernel & GPU, fallback | **Track A: Anbernic's kernel + Mali driver**, taken from the stock firmware (the same base muOS runs) | LÖVE already runs on this combination today. That removes the biggest risk (graphics) from the first working image |
+| Kernel & GPU, first | **Track B: mainline U-Boot + Linux, Panfrost/Mesa** (ROCKNIX is the reference) | Fully open, so the image can be shared publicly without redistributing a vendor kernel binary or a closed GPU driver. The kernel can be trimmed for speed. Only needed for a public release, or if Track A can't reach the time budget |
 | LÖVE | First **PortMaster's `love_11.5` runtime** copied in; later a Buildroot package built from source | Reuse what already works on this device, then make it reproducible |
 | Init | **BusyBox init + one shell script**, no systemd | Fastest possible path from kernel to app |
 | Audio | ALSA only, no PulseAudio/PipeWire. v2 plays through `miniaudio` straight to ALSA (Phase N1 measured ~10 % CPU, 0 xruns) | Nothing else on the system competes for the audio thread, so latency and jitter can only get better |

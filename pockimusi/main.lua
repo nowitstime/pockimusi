@@ -23,6 +23,17 @@ local Migrate     = require("src.migrate")
 
 local math_min = math.min
 
+-- Seconds since the kernel started (Linux only), for boot timing on the
+-- device (docs/APPLIANCE_IMAGE.md, Step 1). nil where /proc isn't there.
+local function kernelUptime()
+    local f = io and io.open and io.open("/proc/uptime", "r")
+    if not f then return nil end
+    local up = f:read("*n")
+    f:close()
+    return up
+end
+local firstFrameLogged = false
+
 -- ============================================================================
 -- LÖVE (LOVE2D) LIFECYCLE CALLBACKS
 -- ============================================================================
@@ -89,6 +100,11 @@ end
 
 function love.draw()
     Chrome:draw()
+    if not firstFrameLogged then
+        firstFrameLogged = true
+        local up = kernelUptime()
+        if up then print(string.format("[Pockimusi] uptime at first frame: %.2f", up)) end
+    end
 end
 
 -- Desktop-only test keys for sustained voices: hold H (bass) or G (warm pad, bright)

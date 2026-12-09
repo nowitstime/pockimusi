@@ -22,6 +22,10 @@ GAMEDIR="/$directory/ports/pockimusi"
 cd $GAMEDIR
 > "$GAMEDIR/log.txt" && exec > >(tee "$GAMEDIR/log.txt") 2>&1
 
+# Boot timing for the appliance image (docs/APPLIANCE_IMAGE.md, Step 1):
+# seconds since the kernel started
+echo "[Pockimusi] uptime at launch: $(cut -d' ' -f1 /proc/uptime 2>/dev/null)"
+
 export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
 
 source $controlfolder/runtimes/"love_11.5"/love.txt
