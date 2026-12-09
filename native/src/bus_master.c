@@ -217,25 +217,28 @@ void pocki_bus_master_process(PockiEngine *eng,
     const int   fx_lp    = (eng->live_fx_mask & POCKI_LIVE_LP)    ? 1 : 0;
     const int   fx_crush = (eng->live_fx_mask & POCKI_LIVE_CRUSH) ? 1 : 0;
 
-    /* Detect active or non-finite master/reverb/shimmer inputs */
-    int in_active = 0;
-    int shim_active = 0;
+    /* Detect active or non-finite master/reverb/shimmer inputs. Branch-free
+     * so it vectorizes (see fx_track.c): magnitude bits for "non-zero", an
+     * all-ones exponent for Inf/NaN. */
+    uint32_t mix_bits = 0u, rev_bits = 0u, shim_bits = 0u, bad = 0u;
     for (uint32_t n = 0; n < frames; n++) {
-        float ml = mix_l[n], mr = mix_r[n], rl = rev_l[n], rr = rev_r[n];
-        float sl = shim_l[n], sr_ = shim_r[n];
-        if (!pocki_isfinite(ml) || !pocki_isfinite(mr) ||
-            !pocki_isfinite(rl) || !pocki_isfinite(rr) ||
-            !pocki_isfinite(sl) || !pocki_isfinite(sr_)) {
-            for (uint32_t k = 0; k < frames * 2u; k++) out_lr[k] = 0.0f;
-            pocki_bus_master_reset(eng);
-            atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
-            return;
-        }
-        if (ml != 0.0f || mr != 0.0f || rl != 0.0f || rr != 0.0f || sl != 0.0f || sr_ != 0.0f) {
-            in_active = 1;
-        }
-        if (sl != 0.0f || sr_ != 0.0f) shim_active = 1;
+        union { float f; uint32_t u; } a = { mix_l[n] }, b = { mix_r[n] }, c = { rev_l[n] },
+                                       d = { rev_r[n] }, e = { shim_l[n] }, g = { shim_r[n] };
+        mix_bits  |= (a.u | b.u) & 0x7fffffffu;
+        rev_bits  |= (c.u | d.u) & 0x7fffffffu;
+        shim_bits |= (e.u | g.u) & 0x7fffffffu;
+        bad |= ((a.u & 0x7f800000u) == 0x7f800000u) | ((b.u & 0x7f800000u) == 0x7f800000u)
+             | ((c.u & 0x7f800000u) == 0x7f800000u) | ((d.u & 0x7f800000u) == 0x7f800000u)
+             | ((e.u & 0x7f800000u) == 0x7f800000u) | ((g.u & 0x7f800000u) == 0x7f800000u);
     }
+    if (bad) {
+        for (uint32_t k = 0; k < frames * 2u; k++) out_lr[k] = 0.0f;
+        pocki_bus_master_reset(eng);
+        atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
+        return;
+    }
+    int in_active = ((mix_bits | rev_bits | shim_bits) != 0u);
+    int shim_active = (shim_bits != 0u);
     if (pocki_fabsf(eng->reverb.shim_fb_l) > 1e-5f || pocki_fabsf(eng->reverb.shim_fb_r) > 1e-5f) {
         shim_active = 1;
     }
@@ -325,6 +328,11 @@ void pocki_bus_master_process(PockiEngine *eng,
     const float mvol_t  = eng->master_vol_target;
     const float mfade_t = eng->fade_target;
 
+    /* The hall runs while anything is sent to it or its tail still sounds */
+    const int rev_in = (rev_bits != 0u) || shim_active;
+    if (rev_in) { eng->reverb.idle = 0u; eng->reverb.idle_samples = 0u; }
+    const int run_rev = !eng->reverb.idle;
+    float rev_pk = 0.0f;
     for (uint32_t n = 0; n < frames; n++) {
         float rin_l = rev_l[n];
         float rin_r = rev_r[n];
@@ -334,8 +342,12 @@ void pocki_bus_master_process(PockiEngine *eng,
             rin_l += shl;
             rin_r += shr;
         }
-        float rv_l, rv_r;
-        reverb_step(&eng->reverb, rin_l, rin_r, rev_fb, rev_damp, &rv_l, &rv_r);
+        float rv_l = 0.0f, rv_r = 0.0f;
+        if (run_rev) {
+            reverb_step(&eng->reverb, rin_l, rin_r, rev_fb, rev_damp, &rv_l, &rv_r);
+            float a = pocki_maxf(pocki_fabsf(rv_l), pocki_fabsf(rv_r));
+            if (a > rev_pk) rev_pk = a;
+        }
         float sum_l = mix_l[n] + rv_l;
         float sum_r = mix_r[n] + rv_r;
 
@@ -383,6 +395,19 @@ void pocki_bus_master_process(PockiEngine *eng,
         if (ar > m_pk_r) m_pk_r = ar;
     }
 
+    if (run_rev && !rev_in) {
+        if (rev_pk < 1e-7f) {
+            eng->reverb.idle_samples += frames;
+            if (eng->reverb.idle_samples >= 4096u) {
+                /* tail below -140 dBFS: clear the hall (not the shimmer, which
+                 * keeps its own state) and stop running it until a send */
+                pocki_memzero(&eng->reverb, offsetof(PockiReverb, shim_l));
+                eng->reverb.idle = 1u;
+            }
+        } else {
+            eng->reverb.idle_samples = 0u;
+        }
+    }
     eng->master_vol_now = mvol;
     eng->fade_now       = mfade;
     eng->crush_wet      = pocki_flush_zero(crush_wet);

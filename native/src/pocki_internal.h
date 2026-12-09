@@ -520,6 +520,10 @@ typedef struct {
     float    shim_ph;
     float    shim_lp_l, shim_lp_r;
     float    shim_fb_l, shim_fb_r;
+    /* Idle gate: with no send and a tail below -140 dBFS for 4096 samples
+     * (longer than any path through the hall), it is cleared and skipped */
+    uint32_t idle_samples;
+    uint8_t  idle;
 } PockiReverb;
 
 typedef struct {
