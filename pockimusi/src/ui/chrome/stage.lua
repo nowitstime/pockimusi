@@ -313,7 +313,9 @@ function Chrome:shoulderLabels(def, state, track, mode)
         l1Label, r1Label = "L1: -", "R1: -"
     else
         -- playing: the view's own labels, then the instrument's VIEW over them
-        if kind == "drums" then
+        if kind == "drums" and def.getShoulderLabels then
+            l1Label, r1Label = def:getShoulderLabels(state, track, lOn and rOn)
+        elseif kind == "drums" then
             l1Label, r1Label = "L1: 1/4", "R1: 1/8"
         elseif kind == "harp" then
             l1Label, r1Label = "L1: OCT -1", "R1: OCT +1"

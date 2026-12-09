@@ -3,9 +3,12 @@
 --   Face buttons  = pads (X top, Y left, A right, B bottom)
 --   D-pad ↑ / ↓   = dynamics: ACCENT / GHOST
 --   D-pad ← / →   = articulation: FLAM / RATCHET (diagonals combine both axes)
---   L1 / R1 / both = grid-locked note repeat at 1/4, 1/8, 1/16 (1/12T on triplet grid)
--- Track page rows: KIT, the four pad sounds, TUNE and LEVEL for the selected
--- pad, and VARIATION (playback-only randomness; plan: PHASE_H.md)
+--   L1 / R1 / both = note repeat at the REPEAT row's three rates (default
+--                    1/4, 1/8, 1/16; 1/12T on a triplet grid). Locked to the
+--                    grid while playing; on its own timer at the tempo while stopped
+-- Track page rows: KIT, the four pad sounds, PAD (which pad TUNE and LEVEL
+-- edit), TUNE, LEVEL, REPEAT (the shoulder rates) and VARIATION
+-- (playback-only randomness; plan: PHASE_H.md)
 -- ============================================================================
 
 local Config = require("src.config")
@@ -38,6 +41,15 @@ local Drums = {
     FILL_VEL = { 0.28, 0.45 },       -- a fill hit's level range
     GHOST_MAX_VEL = 0.5,             -- a hit this quiet is a ghost
     GHOST_CHANCE = 0.5,              -- a ghost recorded with variation on plays this often
+
+    -- Track page REPEAT row: the rates of L1, R1 and both, in steps per bar.
+    -- LEFT is slower, RIGHT faster; NORMAL is the default.
+    REPEAT_SETS = {
+        { name = "SLOW",   l1 = 2, r1 = 4,  both = 8 },
+        { name = "NORMAL", l1 = 4, r1 = 8,  both = 16 },
+        { name = "FAST",   l1 = 8, r1 = 16, both = 32 },
+    },
+    DEFAULT_REPEAT_SET = 2,
 
     -- Track page TUNE and LEVEL rows (for the selected pad)
     TUNE_RANGE = 12,                 -- semitones either way
@@ -82,6 +94,9 @@ function Drums:newState()
         padFlash = { B = 0, Y = 0, A = 0, X = 0 },
         padOrn = { B = nil, Y = nil, A = nil, X = nil },
         variation = "OFF",         -- Track page VARIATION row
+        repeatSet = 2,             -- Track page REPEAT row (index into REPEAT_SETS)
+        freeTimer = nil,           -- note repeat while stopped: time to the next hit
+        freeRate = nil,            -- ...and the rate it is running at
         padTune = { B = 0, Y = 0, A = 0, X = 0 },          -- Track page TUNE row, per pad (semitones)
         padLevel = { B = 1.0, Y = 1.0, A = 1.0, X = 1.0 }, -- Track page LEVEL row, per pad
         rolled = {},               -- [ev] = plays this pass? (a flam's grace note and hit share one roll)
@@ -102,6 +117,10 @@ function Drums:applyKit(state, kitIdx)
     state.kitEdited = false
     for pad, soundId in pairs(kit.pads) do
         state.padCatalogIndex[pad] = catalogIndexOf(soundId)
+        -- a new kit starts in tune and at full level: the old kit's tweaks
+        -- were made for its sounds, not these
+        if state.padTune then state.padTune[pad] = 0 end
+        if state.padLevel then state.padLevel[pad] = 1.0 end
     end
 end
 
@@ -148,16 +167,32 @@ function Drums:getSoundRows(state)
         table.insert(rows, { key = pad, label = pad, value = self:getPadSound(state, pad).short, isPad = true,
                              items = self:soundItems(), index = state.padCatalogIndex[pad] or 1 })
     end
-    -- Tune and level of the selected pad: the last pad hit, or whose sound was changed
+    -- Tune and level of the selected pad: the last pad hit, or whose sound was
+    -- changed, or the one picked on the PAD row. The PAD row shows which it is.
     local pad = state.lastPad
     local tune = state.padTune[pad] or 0
     local level = state.padLevel[pad] or 1.0
+    local padItems, padIndex = {}, 1
+    for i, p in ipairs(self.PADS) do
+        padItems[i] = { label = p .. " " .. self:getPadSound(state, p).short }
+        if p == pad then padIndex = i end
+    end
+    table.insert(rows, { key = "EDIT", label = "PAD", kind = "setting", hint = "TUNE+LVL",
+                         value = pad .. " " .. self:getPadSound(state, pad).short,
+                         items = padItems, index = padIndex })
     table.insert(rows, { key = "TUNE", label = "TUNE " .. pad, kind = "setting", hint = "SEMIS",
                          value = (tune > 0 and "+" or "") .. tune,
                          amount = (tune + self.TUNE_RANGE) / (2 * self.TUNE_RANGE) })
     table.insert(rows, { key = "LEVEL", label = "LEVEL " .. pad, kind = "setting", hint = "PAD",
                          value = math_floor(level * 100 + 0.5) .. "%",
                          amount = (level - self.LEVEL_MIN) / (self.LEVEL_MAX - self.LEVEL_MIN) })
+    local setItems = {}
+    for i, set in ipairs(self.REPEAT_SETS) do
+        setItems[i] = { label = set.name .. " " .. self:rateSetLabel(set) }
+    end
+    local set = self:getRepeatSet(state)
+    table.insert(rows, { key = "REPEAT", label = "REPEAT", kind = "setting", hint = "L1 R1 BOTH",
+                         value = self:rateSetLabel(set), items = setItems, index = state.repeatSet or self.DEFAULT_REPEAT_SET })
     local varItems = {}
     for i, v in ipairs(self.VARIATIONS) do varItems[i] = { label = v } end
     table.insert(rows, { key = "VARIATION", label = "VARIATION", kind = "setting", value = state.variation,
@@ -172,9 +207,27 @@ function Drums:variationIndex(state)
     return 1
 end
 
+function Drums:getRepeatSet(state)
+    return self.REPEAT_SETS[state and state.repeatSet or self.DEFAULT_REPEAT_SET]
+        or self.REPEAT_SETS[self.DEFAULT_REPEAT_SET]
+end
+
+-- "1/4 1/8 1/16": the L1, R1 and both rates of a set
+function Drums:rateSetLabel(set)
+    return "1/" .. set.l1 .. " 1/" .. set.r1 .. " 1/" .. set.both
+end
+
 function Drums:cycleSetting(state, key, delta)
     local pad = state.lastPad
-    if key == "TUNE" then
+    if key == "EDIT" then
+        local idx = 1
+        for i, p in ipairs(self.PADS) do if p == pad then idx = i end end
+        state.lastPad = self.PADS[((idx - 1 + delta) % #self.PADS) + 1]
+        self:preview(state, state.lastPad)
+    elseif key == "REPEAT" then
+        -- slower / faster, stopping at the ends (it is a scale, not a cycle)
+        state.repeatSet = clamp((state.repeatSet or self.DEFAULT_REPEAT_SET) + delta, 1, #self.REPEAT_SETS)
+    elseif key == "TUNE" then
         state.padTune[pad] = clamp((state.padTune[pad] or 0) + delta, -self.TUNE_RANGE, self.TUNE_RANGE)
         self:preview(state, pad)
     elseif key == "LEVEL" then
@@ -290,19 +343,41 @@ local function tickTime(i, sw)
     return i + ((i % 2 == 1) and sw or 0.0)
 end
 
+-- The rate of L1 / R1 / both (`which`), in steps per bar, and its label. On a
+-- triplet grid the both-shoulders rate becomes its triplet (1/16 -> 1/12T).
+function Drums:rateFor(state, track, which)
+    local set = self:getRepeatSet(state)
+    local steps = set[which]
+    if which == "both" and track and Looper:getTrackGrid(track.slot).id == "1/12T" then
+        steps = steps * 3 / 4
+        return steps, "1/" .. steps .. "T"
+    end
+    return steps, "1/" .. steps
+end
+
 function Drums:getRepeatRate(track)
     local l1, r1 = Input.down.L1, Input.down.R1
+    local state = track and track.state
     if l1 and r1 then
-        if Looper:getTrackGrid(track.slot).id == "1/12T" then
-            return 12, "1/12T"
-        end
-        return 16, "1/16"
+        return self:rateFor(state, track, "both")
     elseif l1 then
-        return 4, "1/4"
+        return self:rateFor(state, track, "l1")
     elseif r1 then
-        return 8, "1/8"
+        return self:rateFor(state, track, "r1")
     end
     return nil, "OFF"
+end
+
+-- What L1 and R1 say on the play screen: their rates, or the both rate while
+-- both are held
+function Drums:getShoulderLabels(state, track, both)
+    if both then
+        local _, label = self:rateFor(state, track, "both")
+        return "L1+R1: " .. label, "L1+R1: " .. label
+    end
+    local _, l = self:rateFor(state, track, "l1")
+    local _, r = self:rateFor(state, track, "r1")
+    return "L1: " .. l, "R1: " .. r
 end
 
 -- A drum hit (event format v2): one-shot, len = 0
@@ -339,14 +414,23 @@ function Drums:updateInput(dt, state, track, emitEvent)
     if not stepsPerBar or not Looper.playing then
         -- One-shot: every press plays immediately
         state.skipTick, state.pendingTick = {}, {}
+        local gridSteps = stepsPerBar and stepsPerBar * Looper.bars or nil
+        local pressed = {}
         for _, btn in ipairs(self.PADS) do
             if self:padPressed(btn) then
+                pressed[btn] = true
                 state.lastPad = btn
-                emitEvent(self:buildHit(state, track, btn, stepsPerBar and stepsPerBar * Looper.bars or nil))
+                emitEvent(self:buildHit(state, track, btn, gridSteps))
             end
+        end
+        if stepsPerBar then
+            self:freeRepeat(dt, state, track, emitEvent, stepsPerBar, pressed)
+        else
+            state.freeTimer, state.freeRate = nil, nil
         end
         return
     end
+    state.freeTimer, state.freeRate = nil, nil
 
     local total = stepsPerBar * Looper.bars
     local sw = Looper:getLiveSwing(track.slot, stepsPerBar)
@@ -357,6 +441,8 @@ function Drums:updateInput(dt, state, track, emitEvent)
     local tickPrev = lastTickAt(uPrev, sw)
     local crossed = (tickNow ~= tickPrev)
     local tickIdx = tickNow % total
+    -- at fast rates a step can be shorter than two snap windows
+    local snap = math.min(self.REPEAT_SNAP_WINDOW, subDur * 0.4)
 
     -- New presses: snap to the nearest tick or wait for the next one
     for _, btn in ipairs(self.PADS) do
@@ -365,11 +451,11 @@ function Drums:updateInput(dt, state, track, emitEvent)
             local sinceTick = (u - tickTime(tickNow, sw)) * subDur
             local toNext = (tickTime(tickNow + 1, sw) - u) * subDur
             local nextIdx = (tickNow + 1) % total
-            if crossed or sinceTick <= self.REPEAT_SNAP_WINDOW then
+            if crossed or sinceTick <= snap then
                 -- Just after a tick: this press is that tick
                 state.skipTick[btn] = nil
                 emitEvent(self:buildHit(state, track, btn, total))
-            elseif toNext <= self.REPEAT_SNAP_WINDOW then
+            elseif toNext <= snap then
                 -- Just before a tick: play now and let the press stand in for it
                 state.skipTick[btn] = nextIdx
                 emitEvent(self:buildHit(state, track, btn, total))
@@ -391,6 +477,37 @@ function Drums:updateInput(dt, state, track, emitEvent)
             emitEvent(self:buildHit(state, track, btn, total))
         end
         if pending then state.pendingTick[btn] = nil end
+    end
+end
+
+-- Note repeat with the clock stopped: held pads repeat at the rate, at the
+-- tempo, timed from the press (as the Lead's arp does). A shoulder pressed
+-- over a held pad, or a change of rate, restarts the timer with a hit.
+function Drums:freeRepeat(dt, state, track, emitEvent, stepsPerBar, pressed)
+    local held = {}
+    for _, btn in ipairs(self.PADS) do
+        if self:padDown(btn) then held[#held + 1] = btn end
+    end
+    if #held == 0 then
+        state.freeTimer, state.freeRate = nil, nil
+        return
+    end
+    local total = stepsPerBar * Looper.bars
+    local stepDur = Looper:getLoopDuration() / total
+    local fire = false
+    if state.freeTimer == nil or state.freeRate ~= stepsPerBar then
+        state.freeTimer, state.freeRate = stepDur, stepsPerBar
+        fire = true
+    else
+        state.freeTimer = state.freeTimer - dt
+        if state.freeTimer <= 0.0 then
+            state.freeTimer = math_max(state.freeTimer + stepDur, 0.25 * stepDur)
+            fire = true
+        end
+    end
+    if not fire then return end
+    for _, btn in ipairs(held) do
+        if not pressed[btn] then emitEvent(self:buildHit(state, track, btn, total)) end
     end
 end
 
@@ -532,7 +649,7 @@ function Drums:saveState(state)
         tune[pad], level[pad] = state.padTune[pad], state.padLevel[pad]
     end
     return { kit = state.kitIndex, kitEdited = state.kitEdited, lastPad = state.lastPad, pads = pads,
-             variation = state.variation, tune = tune, level = level }
+             variation = state.variation, tune = tune, level = level, repeatSet = state.repeatSet }
 end
 
 function Drums:loadState(state, data)
@@ -562,6 +679,8 @@ function Drums:loadState(state, data)
     for _, v in ipairs(self.VARIATIONS) do
         if data.variation == v then state.variation = v end
     end
+    local rs = tonumber(data.repeatSet)
+    if rs and self.REPEAT_SETS[rs] then state.repeatSet = rs end
 end
 
 return Drums

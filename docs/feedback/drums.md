@@ -11,8 +11,8 @@
 | `B A Y X` | Four pads |
 | D-pad `↑ / ↓` | Accent / ghost |
 | D-pad `← / →` | Flam / ratchet (three hits in one 1/16). Diagonals combine both |
-| `L1` / `R1` / both | Note repeat at 1/4 / 1/8 / 1/16 (1/12T on a triplet grid), locked to the grid |
-| Rows | Kit (six), pad sounds, `VARIATION` (`OFF` / `LIGHT` / `WILD`), `TUNE` and `LEVEL` for the selected pad |
+| `L1` / `R1` / both | Note repeat at the `REPEAT` row's rates: `SLOW` 1/2 · 1/4 · 1/8, `NORMAL` 1/4 · 1/8 · 1/16 (default), `FAST` 1/8 · 1/16 · 1/32. Both shoulders on a triplet grid play the triplet (1/16 → 1/12T). Locked to the grid while playing; while stopped it repeats at the tempo from the press |
+| Rows | Kit, pad sounds, `PAD` (which pad `TUNE` and `LEVEL` edit; starts on the last pad hit), `TUNE`, `LEVEL`, `REPEAT`, `VARIATION` (`OFF` / `LIGHT` / `WILD`). A new kit resets tune and level |
 
 Closed hats cut an open hat. Ghost hits recorded with `VARIATION` on sound about half the time.
 
@@ -61,8 +61,12 @@ Closed hats cut an open hat. Ghost hits recorded with `VARIATION` on sound about
 
 ## Decided
 
+- **2026-12-09, default-tracks pass:** note repeat runs while stopped (own timer, like the Lead's arp; a shoulder pressed over a held pad starts it at once). A `REPEAT` row chooses the shoulder rates (`SLOW` adds 1/2, `FAST` adds 1/32) instead of a fourth shoulder combo. The pad that `TUNE` / `LEVEL` edit is shown and chosen on a `PAD` row. Changing kit resets tune and level. The play screen's shoulder labels show the current rates, and `L1+R1` shows its rate while both are held.
+
 ## Next
 
-- [ ] First pass (default-tracks polish).
-- [ ] Note repeat works while stopped.
-- [ ] Consider a `1/2` note option on Drums repeat/grid.
+- [x] First pass (default-tracks polish).
+- [x] Note repeat works while stopped.
+- [x] A `1/2` note option on Drums repeat (`REPEAT` row, `SLOW`).
+- [ ] Play it on the device: does repeat while stopped feel right, and is resetting tune / level on a kit change wanted?
+- [ ] A build (repeat rate rising over a bar) still open.
