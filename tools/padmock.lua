@@ -278,8 +278,78 @@ local function drawKeyboard(self, def, state, track, col, t)
     centred(self, "ONE VOICE MOVES, THREE HOLD", 320, y + h + 16, C.MUTED)
 end
 
+
+-- ---------------------------------------------------------------------------
+-- E: aurora in the house style: framed panel, one band per voice with its
+-- note name, a small tone dot top right. `idle` = the chord a tap would play.
+-- ---------------------------------------------------------------------------
+local function drawAurora2(self, def, state, track, col, t, idle)
+    header(self, col, "Am", idle and "WARM  -  TAP TO HOLD" or "WARM  -  CHORD + LOW LATCHED  -  E GLIDES TO F", 98)
+    local x, y, w, h = 214, 154, 214, 116
+    panel(self, x, y, w, h)
+    local voices = {
+        { "A4", 0.86, 0.8 }, { "E4", 0.62, 0.9, glide = 0.70, to = "F4" }, { "C4", 0.42, 0.8 },
+        { "A3", 0.22, 0.75 }, { "A2", 0.05, 0.6, low = true },
+    }
+    local bright, move = 0.62, 0.55
+    love.graphics.setFont(self.fontTiny)
+    for i = #voices, 1, -1 do
+        local v = voices[i]
+        local pts = {}
+        local lvl = idle and 0.2 or v[3]
+        for k = 0, 40 do
+            local fx = k / 40
+            local hgt = v[2]
+            if v.glide and not idle then hgt = hgt + (v.glide - hgt) * clamp((fx - 0.62) / 0.2, 0, 1) end
+            local amp = idle and 0 or (1.5 + move * 4) * sin(pi * fx)
+            local yy = y + h - 8 - hgt * (h - 22) + sin(fx * 10 + i * 1.9 + t * 1.3) * amp
+            pts[#pts + 1] = x + 30 + fx * (w - 38); pts[#pts + 1] = yy
+        end
+        if not idle then
+            -- curtains: soft streaks rising off the crest, taller with brightness
+            for k = 1, #pts - 2, 4 do
+                local px, py = pts[k], pts[k + 1]
+                local tall = (6 + 14 * bright) * (0.6 + 0.4 * sin(k * 1.7 + i))
+                for j = 1, 3 do
+                    self:setColor(col, 0.05 * lvl * (4 - j))
+                    love.graphics.setLineWidth(2)
+                    love.graphics.line(px, py - 2, px, py - tall * j / 3)
+                end
+            end
+            -- glow: wide faint strokes under a bright core
+            for _, g in ipairs({ { 11, 0.06 }, { 7, 0.10 }, { 4, 0.18 } }) do
+                self:setColor(col, g[2] * (0.5 + bright) * lvl)
+                love.graphics.setLineWidth(g[1])
+                love.graphics.line(pts)
+            end
+        end
+        self:setColor(col, idle and 0.28 or (0.45 + 0.55 * lvl))
+        love.graphics.setLineWidth(idle and 1 or 1.6)
+        love.graphics.line(pts)
+        love.graphics.setLineWidth(1)
+        self:setColor(idle and C.DIM or (v.low and C.MUTED or C.TEXT))
+        love.graphics.print(v[1], x + 6, pts[2] - 6)
+        if v.glide and not idle then
+            self:setColor(C.TEXT)
+            love.graphics.print("> " .. v.to, x + w - 8 - self.fontTiny:getWidth("> " .. v.to), pts[#pts] - 15)
+        end
+    end
+    if not idle then
+        for k = 1, floor(3 + bright * 8) do
+            self:drawDiamond(x + 40 + (k * 61) % (w - 70), y + 8 + (k * 23) % 34, 1.2 + (k % 3) * 0.5, C.TEXT)
+        end
+    end
+    -- the tone dot: a small radar, top right
+    local rx, ry, rr = x + w - 15, y + 15, 10
+    self:setColor(C.BG); love.graphics.circle("fill", rx, ry, rr + 2)
+    self:setColor(C.GRID); love.graphics.circle("line", rx, ry, rr)
+    love.graphics.line(rx - rr, ry, rx + rr, ry); love.graphics.line(rx, ry - rr, rx, ry + rr)
+    self:setColor(col); love.graphics.circle("fill", rx + (move - 0.5) * 2 * rr * 0.8, ry - (bright - 0.5) * 2 * rr * 0.8, 2.6)
+end
+
 local DRAW = { layers = drawLayers, pulse = function(s, d, st, tr, c, t) drawLayers(s, d, st, tr, c, t, true) end,
-               ribbon = drawRibbon, aurora = drawAurora, keyboard = drawKeyboard }
+               ribbon = drawRibbon, aurora = drawAurora, aurora2 = drawAurora2,
+               aurora2idle = function(s, d, st, tr, c, t) drawAurora2(s, d, st, tr, c, t, true) end, keyboard = drawKeyboard }
 
 function Chrome:drawPadView(def, state, track, col, t)
     DRAW[variant](self, def, state, track, col, t or 0)
