@@ -24,7 +24,7 @@ Chrome.HALOS = {
     lead = "northstar", slide = "comets", strum = "garland",
     harp = "constellation", lane = "tiara",
     dial = "bezel", valves = "corona",
-    bass = "crescent",
+    bass = "crescent", wobble = "waves", roller = "ripples",
     pad = "clouds",
 }
 
@@ -310,6 +310,75 @@ function H.corona(self, cx, cy, col, shade)
     end
 end
 
+-- MOVING, ROCKING: a band that swells and sinks eight times round the zone
+-- (a filter opening and closing), beads between the crests
+local function waveR(deg, base, amp, lobes, ph)
+    return base + amp * math_sin(rad(deg) * lobes + (ph or 0))
+end
+
+function H.waves(self, cx, cy, col, shade)
+    local N = 96
+    -- the filled band, as convex quads
+    self:setColor(shade(col, 0.32))
+    for i = 0, N - 1 do
+        local a0, a1 = i * 360 / N, (i + 1) * 360 / N
+        local r0, r1 = waveR(a0, 88, 9, 8, math_pi / 2), waveR(a1, 88, 9, 8, math_pi / 2)
+        local x0, y0 = pol(cx, cy, a0, 77)
+        local x1, y1 = pol(cx, cy, a1, 77)
+        local x2, y2 = pol(cx, cy, a1, r1)
+        local x3, y3 = pol(cx, cy, a0, r0)
+        love.graphics.polygon("fill", x0, y0, x1, y1, x2, y2, x3, y3)
+    end
+    -- the crest line and a fainter echo, a half-wave behind
+    local outer, echo = {}, {}
+    for i = 0, N do
+        local a = i * 360 / N
+        local x, y = pol(cx, cy, a, waveR(a, 88, 9, 8, math_pi / 2))
+        outer[#outer + 1], outer[#outer + 2] = x, y
+        local ex, ey = pol(cx, cy, a, waveR(a, 98, 5, 8, -math_pi / 2))
+        echo[#echo + 1], echo[#echo + 2] = ex, ey
+    end
+    love.graphics.setLineWidth(1.6)
+    self:setColor(col)
+    love.graphics.line(outer)
+    love.graphics.setLineWidth(1)
+    self:setColor(shade(col, 0.45))
+    love.graphics.line(echo)
+    self:setColor(shade(col, 0.55))
+    love.graphics.circle("line", cx, cy, 76)
+    -- beads on the crests (between the label points)
+    for i = 0, 7 do
+        local x, y = pol(cx, cy, i * 45 + 22.5, 104)
+        self:setColor(shade(col, 0.7))
+        love.graphics.circle("fill", x, y, 1.6)
+    end
+end
+
+-- EVEN, REPEATING: three fine rings, sixteen beads evenly round them, the
+-- off-beats big (X's rolling accents)
+function H.ripples(self, cx, cy, col, shade)
+    self:setColor(shade(col, 0.3))
+    love.graphics.setLineWidth(5)
+    love.graphics.circle("line", cx, cy, 82)
+    love.graphics.setLineWidth(1)
+    self:setColor(shade(col, 0.55))
+    love.graphics.circle("line", cx, cy, 76)
+    self:setColor(shade(col, 0.4))
+    love.graphics.circle("line", cx, cy, 89)
+    for i = 0, 15 do
+        local a = -90 + 11.25 + i * 22.5
+        local x, y = pol(cx, cy, a, 97)
+        local accent = (i % 2 == 1)
+        if accent then
+            self:setColor(col)
+            love.graphics.circle("fill", x, y, 3.4)
+        else
+            self:setColor(shade(col, 0.6))
+            love.graphics.circle("fill", x, y, 2)
+        end
+    end
+end
+
 -- ---------------------------------------------------------------------------
 -- SKY: one big, flat shape behind the whole stage
 -- ---------------------------------------------------------------------------
@@ -380,6 +449,32 @@ end
 function SKY.clouds(self, col, k1, k2)
     cloud(self, 240, 300, 300, k2)
     cloud(self, 430, 280, 260, k1)
+end
+
+-- a sine ribbon across the whole stage, a thinner one under it
+function SKY.waves(self, col, k1, k2)
+    local function ribbon(yc, amp, half, ph, c)
+        self:setColor(c)
+        local step = 8
+        for x = 0, 640, step do
+            local ya = yc + amp * math_sin(x / 640 * math_pi * 4 + ph)
+            local yb = yc + amp * math_sin((x + step) / 640 * math_pi * 4 + ph)
+            love.graphics.polygon("fill", x, ya - half, x + step, yb - half, x + step, yb + half, x, ya + half)
+        end
+    end
+    ribbon(210, 58, 34, 0, k2)
+    ribbon(222, 46, 9, math_pi * 0.7, k1)
+end
+
+-- ripples rising from below the stage, flat bands
+function SKY.ripples(self, col, k1, k2, stage)
+    local cx, cy = 320, 360
+    for i, r in ipairs({ 300, 262, 224, 186, 148, 110 }) do
+        self:setColor((i % 2 == 1) and k2 or stage)
+        love.graphics.circle("fill", cx, cy, r)
+    end
+    self:setColor(k1)
+    love.graphics.circle("fill", cx, cy, 72)
 end
 
 -- The halo an instrument wears, or nil
