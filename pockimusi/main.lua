@@ -77,7 +77,13 @@ end
 
 function love.focus(focused)
     if not focused then Autosave:saveNow(); Stats:save() end
+    Chrome:invalidateStageCache()  -- the GPU may drop canvas pictures while away
 end
+
+-- The window changed: pictures drawn for the old one are redrawn
+function love.resize() Chrome:invalidateStageCache() end
+function love.visible() Chrome:invalidateStageCache() end
+function love.displayrotated() Chrome:invalidateStageCache() end
 
 function love.update(dt)
     dt = math_min(dt, 0.05)
