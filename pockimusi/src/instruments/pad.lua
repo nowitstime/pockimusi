@@ -4,9 +4,14 @@
 -- Each face button holds the current chord as a sustained voicing:
 --   B full · A open (root, 5th, octave) · Y high · X swell (full, slow attack)
 -- L1 / R1 = octave, read at the press. Buttons layer.
+-- LATCH ON (default): a tap holds the chord until the same button is tapped
+-- again; tapping another shape swaps to it; pressing one while another is
+-- still down layers the two. LATCH OFF: a chord sounds while its button is held.
 -- D-pad = tone: UP / DOWN brightness, LEFT / RIGHT movement. The values stay
--- where they are left; sweeps while holding are recorded as keyframes.
--- FOLLOW ON: a held or recorded chord moves with the chord track.
+-- where they are left (BRIGHT / MOVE rows on the Track page show and reset
+-- them); sweeps while a chord sounds are recorded as keyframes.
+-- FOLLOW ON: a held or recorded chord moves with the chord track, each voice
+-- gliding to the nearest note of the new chord (voice leading).
 -- FOLLOW OFF: it stays as played / recorded.
 -- ============================================================================
 
@@ -17,11 +22,14 @@ local Synth   = require("src.synth")
 local Looper  = require("src.looper")
 local Harmony = require("src.harmony")
 local Patches = require("src.instruments.patches")
+local Util    = require("src.instruments.util")
 
 local clamp     = Config.clamp
 local math_abs  = math.abs
 local math_max  = math.max
+local math_min  = math.min
 local math_sqrt = math.sqrt
+local math_floor = math.floor
 
 local Pad = {
     id = "pad",
@@ -55,11 +63,17 @@ local Pad = {
     SWEEP_RATE = 0.65,        -- D-pad: brightness / movement change per second
     TONE_STEP = 0.04,         -- a recorded sweep gets a keyframe per this much change
     LEVEL = 0.9,              -- a chord's level, shared between its notes
+    FACE = { "B", "A", "Y", "X" },
+    TONE_STEPS = 10,          -- BRIGHT / MOVE rows: 0..100 in steps of 10
+    LEAD_DRIFT = 2.5,         -- voice leading: cost per semitone the chord's centre drifts past LEAD_SLACK from home
+    LEAD_SLACK = 2,
+    LEAD_SPREAD = 1.0,        -- ...and per semitone it spreads wider than home (+ LEAD_SLACK)
 }
 
 function Pad:newState()
     return {
         patch = "pad_warm",        -- Track page PATCH row
+        latch = true,              -- Track page LATCH row
         follow = true,             -- Track page FOLLOW row
         attack = "MEDIUM",         -- Track page ATTACK row
         release = "MEDIUM",        -- Track page RELEASE row
@@ -78,24 +92,22 @@ end
 -- ---------------------------------------------------------------------------
 -- Track page rows: PATCH (sound), FOLLOW, ATTACK, RELEASE (settings)
 -- ---------------------------------------------------------------------------
-local function indexOf(list, value)
-    for i, v in ipairs(list) do
-        if v == value then return i end
-    end
-    return 1
+local indexOf, itemsOf, step = Util.indexOf, Util.itemsOf, Util.stepIndex
+local ON_OFF = Util.ON_OFF
+
+-- BRIGHT / MOVE rows: 0, 10 .. 100
+local TONE_ITEMS = {}
+for i = 0, Pad.TONE_STEPS do TONE_ITEMS[i + 1] = { label = tostring(i * 10) } end
+
+local function toneIndex(v)
+    return math_floor(clamp(v, 0.0, 1.0) * Pad.TONE_STEPS + 0.5) + 1
 end
 
-local function step(list, value, delta)
-    return list[((indexOf(list, value) - 1 + delta) % #list) + 1]
+local function toneRow(key, v)
+    local i = toneIndex(v)
+    return { key = key, label = key, value = TONE_ITEMS[i].label, kind = "setting",
+             items = TONE_ITEMS, index = i }
 end
-
--- Picker items for a list row of plain labels
-local function itemsOf(list)
-    local items = {}
-    for i, v in ipairs(list) do items[i] = { label = v } end
-    return items
-end
-local ON_OFF = { { label = "OFF" }, { label = "ON" } }
 
 function Pad:getPatch(state)
     return Patches.get(self, state)
@@ -114,12 +126,16 @@ end
 function Pad:getSoundRows(state)
     return {
         Patches.row(self, state),
+        { key = "LATCH", label = "LATCH", value = state.latch and "ON" or "OFF", kind = "setting",
+          items = ON_OFF, index = state.latch and 2 or 1 },
         { key = "FOLLOW", label = "FOLLOW", value = state.follow and "ON" or "OFF", kind = "setting",
           items = ON_OFF, index = state.follow and 2 or 1 },
         { key = "ATTACK", label = "ATTACK", value = state.attack, kind = "setting",
           items = itemsOf(self.ATTACKS), index = indexOf(self.ATTACKS, state.attack) },
         { key = "RELEASE", label = "RELEASE", value = state.release, kind = "setting",
           items = itemsOf(self.RELEASES), index = indexOf(self.RELEASES, state.release) },
+        toneRow("BRIGHT", state.bright),
+        toneRow("MOVE", state.move),
     }
 end
 
@@ -137,12 +153,18 @@ function Pad:previewRowSound(state, rowIdx)
 end
 
 function Pad:cycleSetting(state, key, delta)
-    if key == "FOLLOW" then
+    if key == "LATCH" then
+        state.latch = not state.latch
+    elseif key == "FOLLOW" then
         state.follow = not state.follow
     elseif key == "ATTACK" then
         state.attack = step(self.ATTACKS, state.attack, delta)
     elseif key == "RELEASE" then
         state.release = step(self.RELEASES, state.release, delta)
+    elseif key == "BRIGHT" or key == "MOVE" then
+        local field = (key == "BRIGHT") and "bright" or "move"
+        local i = clamp(toneIndex(state[field]) - 1 + delta, 0, self.TONE_STEPS)
+        state[field] = i / self.TONE_STEPS
     end
 end
 
@@ -165,19 +187,23 @@ function Pad:updateInput(dt, state, track, play, hold)
 
     local octave = (Input.down.L1 and -1 or 0) + (Input.down.R1 and 1 or 0)
 
-    for _, btn in ipairs({ "B", "A", "Y", "X" }) do
+    for _, btn in ipairs(self.FACE) do
         if Input.pressed[btn] then
-            -- The chord now (FOLLOW OFF too: it only stops chords from moving later)
-            local chord = Harmony:chordAt(Looper.tick)
-            local notes = Theory:getPadVoicing(chord, self.SHAPES[btn].shape, octave)
-            local ev = { action = btn, octave = octave, notes = notes, semis = notes[1],
-                         key = Theory:getRootSemis(), vel = 0.6,
-                         bright = state.bright, move = state.move }
-            state.pressChord = chord
-            local h = hold(ev)
-            state.pressChord = nil
-            local note = state.live[ev]
-            if note then note.handle = h end
+            if state.latch and self:latchPress(state, btn) then
+                -- tapped a sounding chord's button again: let it go
+            else
+                -- The chord now (FOLLOW OFF too: it only stops chords from moving later)
+                local chord = Harmony:chordAt(Looper.tick)
+                local notes = Theory:getPadVoicing(chord, self.SHAPES[btn].shape, octave)
+                local ev = { action = btn, octave = octave, notes = notes, semis = notes[1],
+                             key = Theory:getRootSemis(), vel = 0.6,
+                             bright = state.bright, move = state.move }
+                state.pressChord = chord
+                local h = hold(ev, state.latch and { manual = true } or nil)
+                state.pressChord = nil
+                local note = state.live[ev]
+                if note then note.handle = h end
+            end
         end
     end
 
@@ -190,6 +216,38 @@ function Pad:updateInput(dt, state, track, play, hold)
             h:bend({ bright = state.bright, move = state.move })
         end
     end
+end
+
+-- LATCH: a press on a face button. Tapping the button of a sounding chord lets
+-- it go (returns true: nothing new starts). Otherwise, unless another face
+-- button is still down (layering), the chords sounding now are let go so the
+-- new one takes their place.
+function Pad:latchPress(state, btn)
+    local same, others = {}, {}
+    for ev, note in pairs(state.live) do
+        if ev.action == btn then same[#same + 1] = note else others[#others + 1] = note end
+    end
+    local function letGo(list)
+        for _, note in ipairs(list) do
+            if note.handle then note.handle:release()
+            else state.live[note.ev] = nil; self:releaseNote(note, state) end
+        end
+    end
+    if #same > 0 then
+        letGo(same)
+        return true
+    end
+    for _, b in ipairs(self.FACE) do
+        if b ~= btn and Input.down[b] then return false end      -- layering
+    end
+    letGo(others)
+    return false
+end
+
+-- True while LATCH holds a chord the player isn't pressing
+function Pad:isLatched(state)
+    if not state.latch then return false end
+    return next(state.live) ~= nil
 end
 
 -- ---------------------------------------------------------------------------
@@ -228,7 +286,7 @@ function Pad:startNote(ev, state, track, notes, chord, bright, move)
     local shape = self.SHAPES[ev.action] or self.SHAPES.B
     local attack = self:getAttackTime(state, shape.swell)
     local vel = clamp((ev.vel or 0.6) / 0.6, 0.0, 1.0) * self.LEVEL / math_sqrt(#notes)
-    local note = { ev = ev, voices = {}, chord = chord, bright = bright, move = move }
+    local note = { ev = ev, voices = {}, pitches = {}, chord = chord, bright = bright, move = move }
     -- the chord sounding exactly now (the note's own chord may be one that
     -- starts a moment later): changes of this one move a following note
     note.exact = Harmony:chordAt(Looper.tick, 0)
@@ -242,7 +300,10 @@ function Pad:startNote(ev, state, track, notes, chord, bright, move)
             glideRate = self.CHORD_GLIDE,
             noAttack = attack > self.STRIKE_MAX_ATTACK,
         })
-        if v then note.voices[#note.voices + 1] = v end
+        if v then
+            note.voices[#note.voices + 1] = v
+            note.pitches[#note.voices] = semis
+        end
     end
     state.lastLabel, state.lastChord = shape.label, chord
     return note
@@ -282,19 +343,85 @@ function Pad:noteOff(ev, state, track, isPlayback)
     self:releaseNote(note, state)
 end
 
+-- Voice leading: the new chord's notes (`home`, the shape's own voicing)
+-- given to the voices now at `prev` so each moves as little as it can. Each
+-- voice takes one of the chord's pitch classes, in whatever octave is
+-- nearest, and every pitch class is used. A doubled note other than the
+-- root costs a little, no two voices share a pitch, all stay in the pad's
+-- range, and the chord's centre is kept near the shape's own so a long
+-- progression doesn't wander off.
+local function pc(n) return n % 12 end
+
+function Pad:leadVoices(prev, home)
+    local n = #prev
+    if n ~= #home or n == 0 or n > 4 then return home end
+    local lo, hi = Theory.PAD_RANGE.low, Theory.PAD_RANGE.high
+    local classes, seen, homeSum = {}, {}, 0
+    local homeLo, homeHi = home[1], home[1]
+    for i = 1, n do
+        homeSum = homeSum + home[i]
+        homeLo, homeHi = math_min(homeLo, home[i]), math_max(homeHi, home[i])
+        local c = pc(home[i])
+        if not seen[c] then seen[c] = true; classes[#classes + 1] = home[i] end
+    end
+    local k, rootPc = #classes, pc(home[1])
+    local best, bestCost
+    local pick, cand, used = {}, {}, {}
+    local function score()
+        for j = 1, k do used[j] = 0 end
+        local cost, sum = 0, 0
+        for i = 1, n do
+            local j = pick[i]
+            used[j] = used[j] + 1
+            local target = classes[j]
+            local c = target + 12 * math_floor((prev[i] - target) / 12 + 0.5)
+            while c < lo do c = c + 12 end
+            while c > hi do c = c - 12 end
+            cand[i] = c
+            cost = cost + math_abs(c - prev[i])
+            sum = sum + c
+        end
+        for j = 1, k do
+            if used[j] == 0 then return end                       -- every note of the chord
+            if used[j] > 1 and pc(classes[j]) ~= rootPc then cost = cost + 1.5 end
+        end
+        for i = 1, n - 1 do
+            for j = i + 1, n do
+                if cand[i] == cand[j] then return end             -- no unisons
+            end
+        end
+        local cLo, cHi = cand[1], cand[1]
+        for i = 2, n do cLo, cHi = math_min(cLo, cand[i]), math_max(cHi, cand[i]) end
+        local slack = self.LEAD_SLACK
+        cost = cost + self.LEAD_DRIFT * math_max(0, math_abs(sum - homeSum) / n - slack)
+                    + self.LEAD_SPREAD * math_max(0, (cHi - cLo) - (homeHi - homeLo) - slack)
+        if not bestCost or cost < bestCost - 1e-9 then
+            bestCost, best = cost, { unpack(cand, 1, n) }
+        end
+    end
+    local function walk(i)
+        if i > n then score() return end
+        for j = 1, k do pick[i] = j; walk(i + 1) end
+    end
+    walk(1)
+    if not best then return home end
+    return best
+end
+
 -- FOLLOW ON: when the chord at the playhead changes, the note's voices glide
--- to the same shape on the new chord
+-- to the nearest notes of the same shape on the new chord
 function Pad:followChord(note)
     local exact = Harmony:chordAt(Looper.tick, 0)
     if Theory:sameChord(exact, note.exact) then return end
     note.exact = exact
     if Theory:sameChord(exact, note.chord) then return end
     note.chord = exact
-    local notes = self:voicingFor(note.ev, exact)
+    local notes = self:leadVoices(note.pitches, self:voicingFor(note.ev, exact))
     for i, v in ipairs(note.voices) do
         if notes[i] then
             if v.setGlideRate then v:setGlideRate(self.CHORD_GLIDE) end
             v:setPitch(notes[i])
+            note.pitches[i] = notes[i]
         end
     end
 end
@@ -306,12 +433,13 @@ local function setTone(note)
 end
 
 -- The latest tone keyframe at `elapsed` ticks into a recorded note
+-- (skips pitch-only keyframes, unlike Util.bendAt)
 local function toneAt(ev, elapsed)
     local bend, found = ev.bend, nil
     if type(bend) ~= "table" then return nil end
     for i = 1, #bend do
         local kf = bend[i]
-        if kf.dt > elapsed then break end
+        if type(kf) ~= "table" or type(kf.dt) ~= "number" or kf.dt > elapsed then break end
         if kf.bright or kf.move then found = kf end
     end
     return found
@@ -331,11 +459,8 @@ function Pad:updateVoices(dt, state, track)
     end
 
     -- Recorded notes: the tone stored on the event, then its keyframes
-    local loop = Looper:getLoopTicks()
     for ev, note in pairs(state.playing) do
-        local d = (Looper.tick - note.lastTick) % loop
-        if d < loop * 0.5 then note.elapsed = note.elapsed + d end
-        note.lastTick = Looper.tick
+        Util.advanceElapsed(note)
         local kf = toneAt(ev, note.elapsed)
         if kf then
             note.bright = unit(kf.bright, note.bright)
@@ -384,7 +509,7 @@ end
 -- Save / load (Phase C)
 -- ---------------------------------------------------------------------------
 function Pad:saveState(state)
-    return { patch = state.patch, follow = state.follow, attack = state.attack, release = state.release,
+    return { patch = state.patch, latch = state.latch, follow = state.follow, attack = state.attack, release = state.release,
              bright = state.bright, move = state.move }
 end
 
@@ -398,6 +523,7 @@ function Pad:loadState(state, data)
         if data.release == r then state.release = r end
     end
     if type(data.follow) == "boolean" then state.follow = data.follow end
+    if type(data.latch) == "boolean" then state.latch = data.latch end
     state.bright = unit(data.bright, state.bright)
     state.move = unit(data.move, state.move)
 end

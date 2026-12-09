@@ -2,12 +2,14 @@
 -- the D-pad (recorded and replayed), the layered voices, and old Grain saves.
 local H = require("helpers")
 
-local function boot()
+local function boot(opts)
     local M = H.loadMain()
     M.Harmony = require("src.harmony")
     H.play(0.1)
     for _ = 1, 3 do H.tap("SELECT") end                 -- track 4 = pad
-    return M, M.Looper, M.Looper.tracks[4].state
+    local st = M.Looper.tracks[4].state
+    st.latch = (opts and opts.latch) or false          -- most tests play hold-to-sound
+    return M, M.Looper, st
 end
 
 local function chordEv(M, dir, tick, colour)
@@ -165,9 +167,9 @@ return {
         seekTick(L, 200)
         H.hold("B"); H.play(0.1)
         H.eq(targets(st.live), "0 4 7 12", "C")
-        playTo(L, 1000); H.eq(targets(st.live), "-3 0 4 9", "Am")
-        playTo(L, 1960); H.eq(targets(st.live), "5 9 12 17", "F")
-        playTo(L, 2920); H.eq(targets(st.live), "-5 -1 2 7", "G")
+        playTo(L, 1000); H.eq(targets(st.live), "0 4 9 12", "Am: C and E stay, G steps up to A")
+        playTo(L, 1960); H.eq(targets(st.live), "0 5 9 12", "F: E steps up to F")
+        playTo(L, 2920); H.eq(targets(st.live), "-1 2 7 11", "G: every voice a step or less")
         H.release("B"); H.play(0.1)
     end },
 
@@ -179,7 +181,7 @@ return {
         playTo(L, 900)                                   -- inside the bass's 1/16 lookahead
         H.eq(targets(st.live), "0 4 7 12", "still C")
         playTo(L, 975)
-        H.eq(targets(st.live), "-3 0 4 9", "Am once it sounds")
+        H.eq(targets(st.live), "0 4 9 12", "Am once it sounds")
         H.release("B"); H.play(0.1)
     end },
 
@@ -310,19 +312,128 @@ return {
     -- ------------------------------------------------------------------
     -- Rows, saves
     -- ------------------------------------------------------------------
-    { "Track page rows: PATCH, FOLLOW, ATTACK, RELEASE", function()
+    { "Track page rows: PATCH, LATCH, FOLLOW, ATTACK, RELEASE, BRIGHT, MOVE", function()
         local M, L, st = boot()
+        st.bright, st.move = 0.35, 0.3
         H.hold("SELECT"); H.play(0.3)
         H.tap("RIGHT");                H.eq(st.patch, "pad_bell", "patch")
+        H.tap("DOWN"); H.tap("RIGHT"); H.truthy(st.latch, "latch on")
+        H.tap("LEFT");                 H.falsy(st.latch, "latch off")
         H.tap("DOWN"); H.tap("RIGHT"); H.falsy(st.follow, "follow off")
         H.tap("DOWN"); H.tap("RIGHT"); H.eq(st.attack, "SLOW", "attack")
-        H.tap("DOWN"); H.tap("LEFT"); H.eq(st.release, "SHORT", "release")
+        H.tap("DOWN"); H.tap("LEFT");  H.eq(st.release, "SHORT", "release")
+        H.tap("DOWN"); H.tap("RIGHT"); H.near(st.bright, 0.5, "bright snaps to the next 10", 1e-9)
+        for _ = 1, 8 do H.tap("RIGHT") end
+        H.near(st.bright, 1.0, "and stops at 100", 1e-9)
+        H.tap("DOWN"); H.tap("LEFT");  H.near(st.move, 0.2, "move", 1e-9)
+        local rows = M.Instruments:getDefinition("pad"):getSoundRows(st)
+        H.eq(rows[6].value, "100", "BRIGHT shows its value")
+        H.eq(rows[7].value, "20", "MOVE shows its value")
         H.release("SELECT"); H.play(0.1)
         H.hold("B"); H.play(0.1)
         local _, note = next(st.live)
         H.eq(note.voices[1].patch.label, "BELL", "plays the patch")
         H.near(note.voices[1].releaseTime, 0.25, "short release", 1e-9)
         H.release("B"); H.play(0.1)
+    end },
+
+    -- ------------------------------------------------------------------
+    -- Latch
+    -- ------------------------------------------------------------------
+    { "a new pad latches by default", function()
+        local M = H.fresh()
+        local Pad = M.Instruments:getDefinition("pad")
+        H.truthy(Pad:newState().latch, "LATCH ON")
+    end },
+
+    { "LATCH: a tap holds the chord, the same button again lets it go", function()
+        local M, L, st = boot({ latch = true })
+        local Pad = M.Instruments:getDefinition("pad")
+        H.tap("B"); H.play(0.3)
+        H.eq(targets(st.live), "0 4 7 12", "still sounding after the tap")
+        H.truthy(Pad:isLatched(st), "latched")
+        H.tap("B"); H.play(0.1)
+        H.eq(targets(st.live), "", "let go")
+        H.falsy(Pad:isLatched(st), "not latched")
+    end },
+
+    { "LATCH: tapping another shape swaps to it", function()
+        local M, L, st = boot({ latch = true })
+        H.tap("B"); H.play(0.1)
+        H.tap("A"); H.play(0.1)
+        H.eq(targets(st.live), "0 7 12", "open replaced full")
+        H.tap("A"); H.play(0.1)
+        H.eq(targets(st.live), "", "let go")
+    end },
+
+    { "LATCH: pressing a shape while another is held down layers them", function()
+        local M, L, st = boot({ latch = true })
+        H.hold("B"); H.play(0.1)
+        H.hold("Y"); H.play(0.1)
+        H.release("B", "Y"); H.play(0.1)
+        H.eq(targets(st.live), "0 4 7 7 12 12 16", "full + high, both latched")
+        H.tap("B"); H.play(0.1)
+        H.eq(targets(st.live), "7 12 16", "B lets go of its own chord only")
+        H.tap("Y"); H.play(0.1)
+        H.eq(targets(st.live), "", "all let go")
+    end },
+
+    { "LATCH: a latched chord follows the chords and records its length", function()
+        local M, L, st = boot({ latch = true })
+        chordLoop(M, L)
+        seekTick(L, 200)
+        M.Input.recLatched = true
+        H.tap("B"); H.play(0.1)
+        playTo(L, 1000); H.eq(targets(st.live), "0 4 9 12", "Am")
+        playTo(L, 1500)
+        H.tap("B"); H.play(0.1)
+        M.Input.recLatched = false
+        local evs = L.tracks[4].events
+        H.eq(#evs, 1, "one note recorded")
+        H.truthy(evs[1].len > 1100 and evs[1].len < 1400, "held from the tap to the second tap: " .. tostring(evs[1].len))
+    end },
+
+    { "LATCH and FOLLOW are saved", function()
+        local M, L, st = boot({ latch = true })
+        local Pad = M.Instruments:getDefinition("pad")
+        local s2 = Pad:newState()
+        Pad:loadState(s2, Pad:saveState({ patch = "pad_warm", latch = false, follow = true, attack = "FAST",
+                                          release = "LONG", bright = 0.5, move = 0.1 }))
+        H.falsy(s2.latch, "latch off restored")
+        local s3 = Pad:newState()
+        Pad:loadState(s3, { patch = "pad_warm" })
+        H.truthy(s3.latch, "an old save keeps the default")
+    end },
+
+    -- ------------------------------------------------------------------
+    -- Voice leading
+    -- ------------------------------------------------------------------
+    { "voice leading uses every chord note, no unisons, and doesn't wander", function()
+        local M = H.fresh()
+        local T = M.Theory
+        local Pad = M.Instruments:getDefinition("pad")
+        local dirs = { "NEUTRAL", "DOWN", "LEFT", "RIGHT", "UP", "UP_LEFT", "DOWN_LEFT", "UP_RIGHT" }
+        for _, shape in ipairs({ "FULL", "OPEN", "HIGH" }) do
+            local prev = T:getPadVoicing(T:getChordForDirection("NEUTRAL", false, false), shape, 0)
+            for pass = 1, 20 do
+                for _, d in ipairs(dirs) do
+                    local home = T:getPadVoicing(T:getChordForDirection(d, false, false), shape, 0)
+                    local got = Pad:leadVoices(prev, home)
+                    local want, have = {}, {}
+                    for _, n in ipairs(home) do want[n % 12] = true end
+                    for i, n in ipairs(got) do
+                        have[n % 12] = true
+                        H.truthy(n >= T.PAD_RANGE.low and n <= T.PAD_RANGE.high, "in range")
+                        for j = i + 1, #got do H.truthy(n ~= got[j], "no unison") end
+                    end
+                    for c in pairs(want) do H.truthy(have[c], shape .. " " .. d .. ": every chord note") end
+                    local mid, hmid = 0, 0
+                    for i = 1, #got do mid = mid + got[i]; hmid = hmid + home[i] end
+                    H.truthy(math.abs(mid - hmid) / #got <= 7, shape .. " " .. d .. " pass " .. pass .. ": stays near home " .. table.concat(got, " ") .. " vs " .. table.concat(home, " "))
+                    prev = got
+                end
+            end
+        end
     end },
 
     { "BELL strikes on a fast attack only", function()

@@ -286,6 +286,7 @@ return {
         H.tap("L2")
         -- pad, held from before the pass boundary until after it
         for _ = 1, 3 do H.tap("SELECT") end
+        L.tracks[4].state.latch = false                 -- hold-to-sound
         seekTick(L, 100)
         H.tap("L2")
         H.play(L:getLoopDuration() - 0.6)

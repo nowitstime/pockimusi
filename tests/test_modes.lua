@@ -529,6 +529,7 @@ return {
     { "a fresh session silences what's playing", function()
         local M, L = boot()
         for _ = 1, 3 do H.tap("SELECT") end
+        L.tracks[4].state.latch = false                 -- hold-to-sound
         H.tap("L2"); H.hold("B"); H.play(1.5); H.release("B"); H.play(0.05); H.tap("L2")
         local st = L.tracks[4].state
         local t = 0

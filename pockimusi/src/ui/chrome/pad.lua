@@ -46,11 +46,17 @@ function Chrome:drawPadView(def, state, track, col, t)
     local oct = live and (live.ev.octave or 0) or ((Input.down.L1 and -1 or 0) + (Input.down.R1 and 1 or 0))
     local shape = live and def:getActionLabel(state, live.ev.action) or (#sounding > 0 and "PLAYING" or "READY")
     local sub = string.format("%s  -  OCT %s%d", shape, (oct > 0 and "+" or ""), oct)
+    if live and def:isLatched(state) and not Input.down[live.ev.action] then
+        sub = string.format("%s  -  TAP %s TO LET GO", shape, live.ev.action)
+    elseif not live and state.latch then
+        sub = sub .. "  -  TAP TO HOLD"
+    end
     love.graphics.print(sub, math_floor(320 - self.fontSmall:getWidth(sub) * 0.5), 142)
 
     local patch = def:getPatch(state)
     self:drawCapsuleRow(320, 160, 16, {
         { patch and patch.label or "?", C.GRID, C.PANEL_HI, col },
+        { state.latch and "LATCH" or "HOLD", C.GRID, C.PANEL_HI, state.latch and C.MUTED or C.DIM },
         { Harmony:followChip(state.follow),
           C.GRID, C.PANEL_HI, state.follow and C.MUTED or C.DIM },
     })

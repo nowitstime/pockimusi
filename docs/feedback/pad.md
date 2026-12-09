@@ -12,11 +12,13 @@
 | `A` | Open: root, fifth, octave |
 | `Y` | High: fifth, octave, third above |
 | `X` | Swell: the full chord, fading in slowly |
-| Buttons | Layer: hold several at once |
-| D-pad `↑ / ↓` | Brightness; stays where it's left, recorded |
-| D-pad `← / →` | Movement (drift and shimmer); stays where it's left, recorded |
+| `LATCH` on (default) | Tap a shape: it holds. Tap it again: let go. Tap another shape: swap. Press one while another is down: layer |
+| `LATCH` off | A chord sounds while its button is held; buttons layer |
+| D-pad `↑ / ↓` | Brightness; stays where it's left, recorded; `BRIGHT` row shows / sets it |
+| D-pad `← / →` | Movement (drift and shimmer); stays where it's left, recorded; `MOVE` row shows / sets it |
+| Chord changes | With `FOLLOW` on, each voice glides to the nearest note of the new chord (voice leading) |
 | `L1 / R1` | Octave down / up |
-| Rows | `PATCH` (opens on `WARM`; sounds with a loop only), `FOLLOW`, `ATTACK`, `RELEASE` |
+| Rows | `PATCH` (opens on `WARM`; sounds with a loop only), `LATCH`, `FOLLOW`, `ATTACK`, `RELEASE`, `BRIGHT`, `MOVE` |
 
 ---
 
@@ -44,6 +46,8 @@
 - [ ] Should the D-pad values spring back when let go, instead of staying put?
 - [ ] Should pad notes snap their start to the grid by default (today `FREE`)?
 - [ ] `X` swell as a "charge" (hold longer = bigger swell)?
+- [ ] Should a latched chord keep sounding on the Track page and when switching to another track?
+- [ ] Voice leading: does it feel smoother on device, or is root position wanted (a row)?
 
 ---
 
@@ -55,11 +59,13 @@
 
 ## Ideas
 
-- A latch: press once and it holds until pressed again (MUSICAL_PARTS §4.3).
 - A `PULSE` row: off, 1/4, 1/8, ducked by the kick.
 - An air or noise pad sound.
 
 ## Decided
+
+- 2026-12-09 upgrade pass (pre-alpha): `LATCH` row, on by default, so the pad can be set going and left. Voice-led chord changes when following (C E G C → C E A C → C F A C → B D G B instead of all four voices sliding together). `BRIGHT` / `MOVE` rows give the D-pad's tone a reading and a reset. Duplicated row helpers now come from `util.lua`.
+- A latched chord still ends when a page (Track page, menus) takes the controls or another track is picked, like any held note. Open question below.
 
 ## Next
 
