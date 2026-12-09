@@ -157,6 +157,75 @@ return {
         end
     end },
 
+    { "v2: every string carries its own sample, on playback and live, and a damp still stops them", function()
+        local M, state, def, track = boot()
+        local S = M.Synth
+        local BN = require("src.synth.backend_native")
+        if not H.requireNativeOrSkip(BN, "strum string timestamps") then return end
+        local ok, err = pcall(function()
+            S:selectBackend("native")
+            H.truthy(BN:init(S, { headless = true, seed = 7 }), "native init")
+            state.follow = false
+            local stamps = {}
+            local orig = S.noteOn
+            S.noteOn = function(self, ...)
+                stamps[#stamps + 1] = self._eventSample or 0
+                return orig(self, ...)
+            end
+            local function frames(n)
+                for _ = 1, n do
+                    S:update(FRAME, M.Looper)
+                    BN:render(nil, 735)
+                end
+            end
+            local Config = require("src.config")
+            local SR, block = Config.SAMPLE_RATE, Config.NATIVE_BLOCK_FRAMES
+            for _, spread in ipairs({ "TIGHT", "LOOSE" }) do
+                local gap = def.STRUM_GAPS[spread]
+                local ev = { action = "R1", degree = 1, octave = 0, stack = { 2, 4, 6 },
+                             strum = gap, vel = 0.75, tick = 0 }
+                -- playback: the first string is timestamped ahead, as the looper does
+                clear(stamps)
+                local first = BN:getSamplePos() + block + math.floor(0.024 * SR + 0.5)
+                S:withTimestamp(first, function() def:noteOn(ev, state, track, true) end)
+                frames(12)
+                local want, got = {}, {}
+                for i = 1, 4 do
+                    want[i] = first + math.floor((i - 1) * gap * SR + 0.5)
+                    got[i] = stamps[i] or -1
+                end
+                H.eq(table.concat(got, " "), table.concat(want, " "), spread .. " playback: in order, on time")
+                def:noteOff(ev, state, track, true)
+                -- live: the first at once, the rest after the next block
+                clear(stamps)
+                local live = { action = "R1", degree = 1, octave = 0, stack = { 2, 4, 6 },
+                               strum = gap, vel = 0.75 }
+                local base = BN:getSamplePos() + block
+                def:noteOn(live, state, track, false)
+                frames(12)
+                H.eq(stamps[1], 0, spread .. " live: the first string at once")
+                for i = 2, 4 do
+                    H.eq(stamps[i], base + math.floor((i - 1) * gap * SR + 0.5),
+                        spread .. " live: string " .. i .. " on its sample")
+                end
+                def:noteOff(live, state, track, false)
+            end
+            frames(240)
+            -- a damp just after the stroke stops the strings already handed over
+            state.strum = "LOOSE"
+            local ev = { action = "R1", degree = 1, octave = 0, stack = { 2, 4, 6 },
+                         strum = def.STRUM_GAPS.LOOSE, vel = 0.75, tick = 0 }
+            S:withTimestamp(BN:getSamplePos() + block, function() def:noteOn(ev, state, track, true) end)
+            frames(1)
+            def:damp(state, track)
+            frames(30)
+            H.eq(BN:getDiagnostics().activeVoices, 0, "nothing rings after the damp")
+        end)
+        BN:shutdown()
+        S:selectBackend("love")
+        if not ok then error(err, 0) end
+    end },
+
     { "a stroke's strings share one level", function()
         local M, state, def = boot()
         local got = capture(M.Synth)
