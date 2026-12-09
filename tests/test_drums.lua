@@ -255,7 +255,7 @@ return {
         local M, L, st = boot()
         H.tap("L2"); H.tap("B"); H.tap("L2")                    -- a recorded kick
         H.hold("SELECT"); H.play(0.3)                           -- opens on pad B
-        H.tap("DOWN"); H.tap("RIGHT"); H.tap("RIGHT")                 -- TUNE B +2
+        H.tap("DOWN"); H.tap("DOWN"); H.tap("RIGHT"); H.tap("RIGHT") -- TUNE B +2
         H.tap("DOWN"); H.tap("LEFT"); H.tap("LEFT"); H.tap("LEFT")    -- LEVEL B 70 %
         H.release("SELECT"); H.play(0.1)
         H.eq(st.padTune.B, 2, "tune"); H.near(st.padLevel.B, 0.7, "level", 1e-9)
@@ -276,20 +276,96 @@ return {
         H.eq(package.loaded["src.modes"].trackPage.row, 4, "opens on pad A")
         H.tap("DOWN")                                           -- over pad B's row
         H.eq(st.lastPad, "A", "passing a pad row doesn't select it")
-        H.tap("DOWN")                                           -- TUNE
+        H.tap("DOWN")                                           -- PAD
         local rows = M.Drums:getSoundRows(st)
-        H.eq(rows[6].label, "TUNE A", "row names the pad")
+        H.eq(rows[6].label, "PAD", "the PAD row says which pad is edited")
+        H.eq(rows[6].value:sub(1, 1), "A", "pad A")
+        H.tap("DOWN")                                           -- TUNE
+        rows = M.Drums:getSoundRows(st)
+        H.eq(rows[7].label, "TUNE A", "row names the pad")
         for _ = 1, 20 do H.tap("LEFT") end
         H.eq(st.padTune.A, -12, "tune clamps")
-        H.eq(M.Drums:getSoundRows(st)[6].value, "-12", "shown")
+        H.eq(M.Drums:getSoundRows(st)[7].value, "-12", "shown")
         H.tap("DOWN")
         for _ = 1, 5 do H.tap("RIGHT") end
         H.near(st.padLevel.A, 1.2, "level clamps at 120 %", 1e-9)
         for _ = 1, 20 do H.tap("LEFT") end
         H.near(st.padLevel.A, 0.1, "and at 10 %", 1e-9)
+        H.tap("DOWN")                                           -- REPEAT
         H.tap("DOWN"); H.tap("RIGHT"); H.tap("RIGHT")
         H.eq(st.variation, "WILD", "VARIATION row")
         H.release("SELECT"); H.play(0.1)
+    end },
+
+    -- ------------------------------------------------------------------
+    -- Default-tracks pass (Dec 2026): repeat while stopped, REPEAT rates,
+    -- the PAD row, a new kit starts clean
+    -- ------------------------------------------------------------------
+    { "note repeat works with the clock stopped: held pad repeats at the tempo from the press", function()
+        local M, L, st = boot()
+        if L.playing then H.tap("START"); H.play(0.1) end
+        H.falsy(L.playing, "stopped")
+        local hits = watch(M, L)
+        local step = L:getLoopDuration() / (8 * L.bars)            -- R1 = 1/8
+        H.hold("R1", "B"); H.play(step * 4 - 0.01); H.release("R1", "B"); H.play(0.2)
+        H.eq(#hits, 4, "a hit on the press, then one per 1/8")
+        H.near(hits[2].time - hits[1].time, step, "spaced by one 1/8", 1 / 30)
+        hits = watch(M, L)
+        H.hold("B"); H.play(0.1)                                   -- pad first...
+        H.hold("L1"); H.play(0.02)                                 -- ...then the shoulder
+        H.eq(#hits, 2, "the shoulder starts the repeat at once over a held pad")
+        H.release("B", "L1"); H.play(0.1)
+        hits = watch(M, L)
+        H.tap("B")
+        H.eq(#hits, 1, "no shoulder: one hit")
+    end },
+
+    { "the REPEAT row picks the shoulder rates: SLOW has 1/2, FAST has 1/32; labels follow", function()
+        local M, L, st = boot()
+        local track = L.tracks[1]
+        H.eq(st.repeatSet, 2, "NORMAL by default")
+        H.eq(select(2, M.Drums:getShoulderLabels(st, track, false)), "R1: 1/8", "R1 1/8")
+        M.Drums:cycleSetting(st, "REPEAT", -1)
+        H.eq(M.Drums:getShoulderLabels(st, track, false), "L1: 1/2", "SLOW: L1 is 1/2")
+        M.Drums:cycleSetting(st, "REPEAT", -1)
+        H.eq(st.repeatSet, 1, "stops at SLOW")
+        M.Drums:cycleSetting(st, "REPEAT", 5)
+        H.eq(st.repeatSet, 3, "stops at FAST")
+        H.eq(M.Drums:getShoulderLabels(st, track, true), "L1+R1: 1/32", "FAST: both is 1/32")
+        -- a held pad on 1/2 while playing: two hits a bar
+        st.repeatSet = 1
+        H.tap("L2")
+        H.hold("B", "L1"); H.play(L:getLoopDuration() - 0.05); H.release("B", "L1"); H.play(0.05)
+        H.tap("L2")
+        local n = 0
+        for _, ev in ipairs(track.events) do if ev.action == "B" then n = n + 1 end end
+        H.truthy(n >= 2 * L.bars - 1 and n <= 2 * L.bars + 1, "about two hits a bar at 1/2: " .. n)
+    end },
+
+    { "the PAD row picks which pad TUNE and LEVEL edit; a new kit resets tune and level", function()
+        local M, L, st = boot()
+        st.lastPad = "B"
+        M.Drums:cycleSetting(st, "EDIT", -1)                       -- PADS order X Y A B: B -> A
+        H.eq(st.lastPad, "A", "LEFT: pad A")
+        M.Drums:cycleSetting(st, "TUNE", 3)
+        H.eq(st.padTune.A, 3, "TUNE edits pad A")
+        M.Drums:cycleSetting(st, "EDIT", 2)                        -- A -> B -> X (wraps)
+        H.eq(st.lastPad, "X", "wraps round")
+        st.padLevel.Y = 0.5
+        M.Drums:cycleRowSound(st, 1, 1, true)                      -- next kit
+        H.eq(st.padTune.A, 0, "tune reset with the kit")
+        H.near(st.padLevel.Y, 1.0, "level reset with the kit", 1e-9)
+    end },
+
+    { "the REPEAT rates are saved and loaded", function()
+        local M, L, st = boot()
+        st.repeatSet = 3
+        local data = assert(M.Save.decode(M.Save.encode(M.Session.snapshot())))
+        H.truthy(M.Session.restore(data), "restored")
+        H.eq(L.tracks[1].state.repeatSet, 3, "FAST kept")
+        data.tracks[1].settings.repeatSet = 9
+        M.Session.restore(data)
+        H.eq(L.tracks[1].state.repeatSet, 2, "junk ignored")
     end },
 
     { "variation, tune and level are saved and loaded; bad values ignored", function()
@@ -309,17 +385,17 @@ return {
         H.near(s3.padLevel.B, 0.1, "level clamped", 1e-9)
     end },
 
-    { "the Track page list scrolls: all twelve drum rows (eight + four effects) can be reached and drawn", function()
+    { "the Track page list scrolls: every drum row (ten + four effects) can be reached and drawn", function()
         local M, L, st = boot()
         local page = function() return package.loaded["src.modes"].trackPage end
         H.hold("SELECT"); H.play(0.3)
         local seen = {}
-        -- 8 drum rows + 4 FX slots x 3 unique rows (EFFECT + 2 knobs) = 20 total rows per full cycle
-        for _ = 1, 20 do
+        -- 10 drum rows + 4 FX slots x 3 unique rows (EFFECT + 2 knobs) = 22 total rows per full cycle
+        for _ = 1, 22 do
             H.tap("DOWN")
             seen[page().row] = true
         end
-        for i = 1, 20 do H.truthy(seen[i], "row " .. i) end
+        for i = 1, 22 do H.truthy(seen[i], "row " .. i) end
         H.release("SELECT"); H.play(0.1)
     end },
 
