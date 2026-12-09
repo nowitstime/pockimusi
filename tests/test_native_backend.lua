@@ -922,4 +922,63 @@ return {
         S:selectBackend("love")
         if not ok then error(err, 0) end
     end },
+
+    { "muted track silences recorded playback while allowing live play through its DSP bus", function()
+        local M = H.fresh({ realSynth = true })
+        local BN = require("src.synth.backend_native")
+        if not requireNativeOrSkip(BN, "muted track live play") then return end
+
+        local ffi = require("ffi")
+        local S, L = M.Synth, M.Looper
+        S:selectBackend("native")
+        local ok, err = pcall(function()
+            H.truthy(BN:init(S, { headless = true, seed = 77 }), "headless init")
+            L.activeTrack = 3
+            local trk = L.tracks[3]
+            local def = M.Instruments:getDefinition(trk.instrumentId)
+            -- Mute track 3 and push mix state into the native engine
+            trk.muted = true
+            S:update(0.016, L)
+
+            local buf = ffi.new("float[?]", 256 * 2)
+            local function measurePeak(blocks)
+                local pk = 0
+                for _ = 1, blocks do
+                    BN:render(buf, 256)
+                    for i = 0, 511 do
+                        local a = math.abs(buf[i])
+                        if a > pk then pk = a end
+                    end
+                end
+                return pk
+            end
+
+            -- Recorded playback on muted track produces silence
+            L:recordEvent(3, { action = "B", degree = 1, octave = 0, semis = 0, vel = 0.9, len = 240 })
+            L:setNoteHandler(function(kind, ev, track)
+                M.Instruments:handleLooperNote(kind, ev, track)
+            end)
+            L:resetPlayhead()
+            L:update(0.1)
+            local recPk = measurePeak(8)
+            H.near(recPk, 0.0, "muted track recorded loop stays silent", 1e-4)
+
+            -- Live play on the muted track's instrument sounds through its track bus
+            local h = M.Instruments:holdNote(trk, { action = "B", degree = 1, octave = 0, semis = 0, vel = 0.9 })
+            local livePk = measurePeak(12)
+            h:release()
+            H.truthy(livePk > 0.05, "live play over muted track is audible (peak=" .. livePk .. ")")
+
+            -- Patch preview on the muted track also routes through the track bus
+            S:panic()
+            BN:render(nil, 256)
+            local Patches = require("src.instruments.patches")
+            Patches.preview(def, trk.state, 0, 0.9, nil, 0.2)
+            local prevPk = measurePeak(12)
+            H.truthy(prevPk > 0.05, "preview on muted track is audible (peak=" .. prevPk .. ")")
+        end)
+        BN:shutdown()
+        S:selectBackend("love")
+        if not ok then error(err, 0) end
+    end },
 }

@@ -112,7 +112,7 @@ function Instruments:previewCustom(def, state, track)
     local Patches = require("src.instruments.patches")
     local Theory  = require("src.theory")
     local opts = {}
-    if track and not track.isLane and not track.muted then
+    if track and not track.isLane then
         opts.track = track
     end
     -- Scale preview hold length with SHAPE (0.32s crisp pluck -> 0.95s blooming pad)

@@ -234,7 +234,10 @@ function Synth:syncState(looper)
         local ct = c.tracks[slot]
         local vol = trk and trk.volume or 0.8
         local pan = trk and trk.pan or 0.0
-        local muted = trk and trk.muted and true or false
+        -- Track mute is a sequencer mute (Looper skips recorded playback and
+        -- releases sounding playback notes), so keep the DSP track bus open
+        -- for live playing over muted tracks, previews, and natural FX tails.
+        local muted = false
         local pump = trk and trk.pump or 1
         if ct.volume ~= vol or ct.pan ~= pan or ct.muted ~= muted or ct.pump ~= pump then
             ct.volume, ct.pan, ct.muted, ct.pump = vol, pan, muted, pump
