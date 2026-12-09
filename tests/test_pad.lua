@@ -312,9 +312,8 @@ return {
     -- ------------------------------------------------------------------
     -- Rows, saves
     -- ------------------------------------------------------------------
-    { "Track page rows: PATCH, LATCH, FOLLOW, ATTACK, RELEASE, BRIGHT, MOVE", function()
+    { "Track page rows: PATCH, LATCH, FOLLOW, ATTACK, RELEASE", function()
         local M, L, st = boot()
-        st.bright, st.move = 0.35, 0.3
         H.hold("SELECT"); H.play(0.3)
         H.tap("RIGHT");                H.eq(st.patch, "pad_bell", "patch")
         H.tap("DOWN"); H.tap("RIGHT"); H.truthy(st.latch, "latch on")
@@ -322,13 +321,6 @@ return {
         H.tap("DOWN"); H.tap("RIGHT"); H.falsy(st.follow, "follow off")
         H.tap("DOWN"); H.tap("RIGHT"); H.eq(st.attack, "SLOW", "attack")
         H.tap("DOWN"); H.tap("LEFT");  H.eq(st.release, "SHORT", "release")
-        H.tap("DOWN"); H.tap("RIGHT"); H.near(st.bright, 0.5, "bright snaps to the next 10", 1e-9)
-        for _ = 1, 8 do H.tap("RIGHT") end
-        H.near(st.bright, 1.0, "and stops at 100", 1e-9)
-        H.tap("DOWN"); H.tap("LEFT");  H.near(st.move, 0.2, "move", 1e-9)
-        local rows = M.Instruments:getDefinition("pad"):getSoundRows(st)
-        H.eq(rows[6].value, "100", "BRIGHT shows its value")
-        H.eq(rows[7].value, "20", "MOVE shows its value")
         H.release("SELECT"); H.play(0.1)
         H.hold("B"); H.play(0.1)
         local _, note = next(st.live)

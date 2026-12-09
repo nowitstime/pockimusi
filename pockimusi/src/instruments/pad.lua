@@ -8,8 +8,7 @@
 -- again; tapping another shape swaps to it; pressing one while another is
 -- still down layers the two. LATCH OFF: a chord sounds while its button is held.
 -- D-pad = tone: UP / DOWN brightness, LEFT / RIGHT movement. The values stay
--- where they are left (BRIGHT / MOVE rows on the Track page show and reset
--- them); sweeps while a chord sounds are recorded as keyframes.
+-- where they are left; sweeps while a chord sounds are recorded as keyframes.
 -- FOLLOW ON: a held or recorded chord moves with the chord track, each voice
 -- gliding to the nearest note of the new chord (voice leading).
 -- FOLLOW OFF: it stays as played / recorded.
@@ -64,7 +63,6 @@ local Pad = {
     TONE_STEP = 0.04,         -- a recorded sweep gets a keyframe per this much change
     LEVEL = 0.9,              -- a chord's level, shared between its notes
     FACE = { "B", "A", "Y", "X" },
-    TONE_STEPS = 10,          -- BRIGHT / MOVE rows: 0..100 in steps of 10
     LEAD_DRIFT = 2.5,         -- voice leading: cost per semitone the chord's centre drifts past LEAD_SLACK from home
     LEAD_SLACK = 2,
     LEAD_SPREAD = 1.0,        -- ...and per semitone it spreads wider than home (+ LEAD_SLACK)
@@ -95,20 +93,6 @@ end
 local indexOf, itemsOf, step = Util.indexOf, Util.itemsOf, Util.stepIndex
 local ON_OFF = Util.ON_OFF
 
--- BRIGHT / MOVE rows: 0, 10 .. 100
-local TONE_ITEMS = {}
-for i = 0, Pad.TONE_STEPS do TONE_ITEMS[i + 1] = { label = tostring(i * 10) } end
-
-local function toneIndex(v)
-    return math_floor(clamp(v, 0.0, 1.0) * Pad.TONE_STEPS + 0.5) + 1
-end
-
-local function toneRow(key, v)
-    local i = toneIndex(v)
-    return { key = key, label = key, value = TONE_ITEMS[i].label, kind = "setting",
-             items = TONE_ITEMS, index = i }
-end
-
 function Pad:getPatch(state)
     return Patches.get(self, state)
 end
@@ -134,8 +118,6 @@ function Pad:getSoundRows(state)
           items = itemsOf(self.ATTACKS), index = indexOf(self.ATTACKS, state.attack) },
         { key = "RELEASE", label = "RELEASE", value = state.release, kind = "setting",
           items = itemsOf(self.RELEASES), index = indexOf(self.RELEASES, state.release) },
-        toneRow("BRIGHT", state.bright),
-        toneRow("MOVE", state.move),
     }
 end
 
@@ -161,10 +143,6 @@ function Pad:cycleSetting(state, key, delta)
         state.attack = step(self.ATTACKS, state.attack, delta)
     elseif key == "RELEASE" then
         state.release = step(self.RELEASES, state.release, delta)
-    elseif key == "BRIGHT" or key == "MOVE" then
-        local field = (key == "BRIGHT") and "bright" or "move"
-        local i = clamp(toneIndex(state[field]) - 1 + delta, 0, self.TONE_STEPS)
-        state[field] = i / self.TONE_STEPS
     end
 end
 

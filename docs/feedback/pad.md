@@ -14,11 +14,11 @@
 | `X` | Swell: the full chord, fading in slowly |
 | `LATCH` on (default) | Tap a shape: it holds. Tap it again: let go. Tap another shape: swap. Press one while another is down: layer |
 | `LATCH` off | A chord sounds while its button is held; buttons layer |
-| D-pad `↑ / ↓` | Brightness; stays where it's left, recorded; `BRIGHT` row shows / sets it |
-| D-pad `← / →` | Movement (drift and shimmer); stays where it's left, recorded; `MOVE` row shows / sets it |
+| D-pad `↑ / ↓` | Brightness; stays where it's left, recorded |
+| D-pad `← / →` | Movement (drift and shimmer); stays where it's left, recorded |
 | Chord changes | With `FOLLOW` on, each voice glides to the nearest note of the new chord (voice leading) |
 | `L1 / R1` | Octave down / up |
-| Rows | `PATCH` (opens on `WARM`; sounds with a loop only), `LATCH`, `FOLLOW`, `ATTACK`, `RELEASE`, `BRIGHT`, `MOVE` |
+| Rows | `PATCH` (opens on `WARM`; sounds with a loop only), `LATCH`, `FOLLOW`, `ATTACK`, `RELEASE` |
 
 ---
 
@@ -64,7 +64,7 @@
 
 ## Decided
 
-- 2026-12-09 upgrade pass (pre-alpha): `LATCH` row, on by default, so the pad can be set going and left. Voice-led chord changes when following (C E G C → C E A C → C F A C → B D G B instead of all four voices sliding together). `BRIGHT` / `MOVE` rows give the D-pad's tone a reading and a reset. Duplicated row helpers now come from `util.lua`.
+- 2026-12-09 upgrade pass (pre-alpha): `LATCH` row, on by default, so the pad can be set going and left. Voice-led chord changes when following (C E G C → C E A C → C F A C → B D G B instead of all four voices sliding together). Duplicated row helpers now come from `util.lua`.
 - A latched chord still ends when a page (Track page, menus) takes the controls or another track is picked, like any held note. Open question below.
 
 ## Next
