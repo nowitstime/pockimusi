@@ -981,4 +981,138 @@ return {
         S:selectBackend("love")
         if not ok then error(err, 0) end
     end },
+    -- ------------------------------------------------------------------
+    -- Drum bank cache: rendered once per library build, then loaded
+    -- ------------------------------------------------------------------
+    { "drum bank: saved under the library's fingerprint, loaded on the next launch, same engine and same sound", function()
+        local M = H.fresh({ realSynth = true })
+        local S, L = M.Synth, M.Looper
+        local BN = require("src.synth.backend_native")
+        if not requireNativeOrSkip(BN, "drum bank cache") then return end
+        local Cache = require("src.synth.drum_bank_cache")
+        local ffi = require("src.synth.native_loader").ffi
+        local SR = M.Config.SAMPLE_RATE
+
+        local function bankFiles()
+            local n = 0
+            for name in pairs(H.files) do
+                if name:find(Cache.FILE, 1, true) then n = n + 1 end
+            end
+            return n
+        end
+        -- every drum, some twice in a row (round-robin variants), into one string
+        local function drumRun()
+            local parts = {}
+            for i, item in ipairs(S.drumCatalog) do
+                S:trigger(item.id, 0, 0.9, 1.0, nil, 0.8, L.tracks[1 + i % 4], 1.0)
+                if i % 3 == 0 then S:trigger(item.id, 0, 0.7, 1.0, nil, 0.8, L.tracks[1], 1.0) end
+                local buf = BN:render(nil, 256)
+                parts[#parts + 1] = ffi.string(buf, 256 * 2 * 4)
+            end
+            for _ = 1, 40 do parts[#parts + 1] = ffi.string(BN:render(nil, 256), 256 * 2 * 4) end
+            return table.concat(parts)
+        end
+        local function boot()
+            Cache.clearDonor()   -- a fresh launch has no live engine to copy from
+            H.truthy(BN:init(S, { headless = true, seed = 21 }), "native init")
+            return ffi.string(BN._eng, BN._memBytes)
+        end
+
+        local ok, err = pcall(function()
+            S:selectBackend("native")
+
+            -- A dev library (no manifest fingerprint) renders and saves nothing
+            Cache.forceTag = nil
+            local memDev = boot()
+            H.eq(BN._bankSource, "render", "dev library renders the bank")
+            H.eq(bankFiles(), 0, "dev library saves no bank")
+
+            -- First launch of a release build: rendered, then saved
+            Cache.forceTag = "201234:0123456789abcdef"
+            local mem1 = boot()
+            H.eq(BN._bankSource, "render", "first launch renders the bank")
+            H.truthy(BN._bankSaved, "first launch saves the bank")
+            local key = Cache.key(SR)
+            local saved = H.files[key.path]
+            H.truthy(saved and saved:sub(1, #key.header) == key.header, "saved with its header")
+            H.truthy(#saved > 500000, "the whole bank is saved (" .. tostring(saved and #saved) .. " bytes)")
+            H.truthy(mem1 == memDev, "same engine either way")
+            local snd1 = drumRun()
+
+            -- Next launch: loaded, not rendered or saved again
+            local mem2 = boot()
+            H.eq(BN._bankSource, "disk", "next launch loads the saved bank")
+            H.falsy(BN._bankSaved, "a loaded bank is not saved again")
+            H.truthy(mem2 == mem1, "loaded engine is byte-identical to a rendered one")
+            H.truthy(drumRun() == snd1, "loaded bank sounds identical, sample for sample")
+
+            -- A damaged file is refused, rendered over and saved fresh
+            local mid = #key.header + math.floor((#saved - #key.header) / 2)
+            H.files[key.path] = saved:sub(1, mid - 1)
+                .. string.char((saved:byte(mid) + 1) % 256) .. saved:sub(mid + 1)
+            boot()
+            H.eq(BN._bankSource, "render", "damaged bank is refused")
+            H.truthy(H.files[key.path] == saved, "and saved again intact")
+
+            H.files[key.path] = saved:sub(1, #saved - 100)
+            boot()
+            H.eq(BN._bankSource, "render", "truncated bank is refused")
+
+            -- Another library build (new fingerprint) never uses the old file
+            Cache.forceTag = "201234:fedcba9876543210"
+            H.files[Cache.key(SR).path] = saved
+            boot()
+            H.eq(BN._bankSource, "render", "another build ignores the old bank")
+            H.truthy(H.files[Cache.key(SR).path]:sub(1, #Cache.key(SR).header) == Cache.key(SR).header,
+                "and saves its own")
+
+            -- A full disk only means the next launch renders again
+            Cache.forceTag = "201234:00000000000000aa"
+            H.diskFull = true
+            boot()
+            H.eq(BN._bankSource, "render", "rendered")
+            H.falsy(BN._bankSaved, "nothing saved on a full disk")
+            H.diskFull = false
+
+            -- A library without the bank functions just renders
+            local staleLib = setmetatable({}, { __index = function(_, k) error("undefined symbol: " .. k) end })
+            H.eq(Cache.prefill(staleLib, nil, SR, { disk = true }), "render", "older library renders as before")
+            H.falsy(Cache.save(staleLib, nil, SR), "older library saves nothing")
+        end)
+        Cache.forceTag = nil
+        H.diskFull = false
+        BN:shutdown()
+        S:selectBackend("love")
+        if not ok then error(err, 0) end
+    end },
+
+    { "drum bank: WAV export and sound check engines copy the live engine's bank", function()
+        local M = H.fresh({ realSynth = true })
+        local S = M.Synth
+        local BN = require("src.synth.backend_native")
+        if not requireNativeOrSkip(BN, "drum bank copy") then return end
+        local Cache = require("src.synth.drum_bank_cache")
+        local ffi = require("src.synth.native_loader").ffi
+
+        local ok, err = pcall(function()
+            Cache.forceTag = nil
+            S:selectBackend("native")
+            H.truthy(BN:init(S, { headless = true, seed = 3 }), "native init")
+
+            local _, eng = BN.createOfflineEngine(1337)
+            H.eq(Cache.lastSource, "copy", "offline engine copies the live bank")
+            local copied = ffi.string(eng, BN._memBytes)
+
+            Cache.clearDonor()
+            local _, eng2 = BN.createOfflineEngine(1337)
+            H.eq(Cache.lastSource, "render", "without a live engine it renders")
+            H.truthy(ffi.string(eng2, BN._memBytes) == copied, "copied engine is byte-identical to a rendered one")
+
+            local ob = BN.newOfflineBackend(77)
+            H.truthy(ob and ob._eng ~= nil, "offline backend still builds")
+        end)
+        BN:shutdown()
+        S:selectBackend("love")
+        if not ok then error(err, 0) end
+    end },
 }
