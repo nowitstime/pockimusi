@@ -183,4 +183,104 @@ return {
         M.Instruments:swapTrackInstrument(3, "roller")
         H.eq(#L.tracks[3].events, 3, "and back")
     end },
+
+    { "a fast roll's repeats last their full LENGTH, not cut in the frame that starts them", function()
+        local M, L, st = boot()
+        L.bpm = 240
+        st.length = "SHORT"
+        local live, sounding = 0, 0
+        local orig = M.Synth.noteOn
+        M.Synth.noteOn = function(self, ...)
+            local v = orig(self, ...)
+            live = live + 1
+            return v
+        end
+        seekTick(L, 2)
+        H.hold("B")
+        for _ = 1, 40 do
+            local before = live
+            H.play(1 / 60)
+            if live > before then
+                -- a note started this frame: still held at the end of it
+                -- (SHORT at 240 BPM is 36 ticks; a frame is 32)
+                local h = M.Instruments.held[3][#M.Instruments.held[3]]
+                if h and h:isHeld() then sounding = sounding + 1 end
+            end
+        end
+        H.release("B"); H.play(0.05)
+        H.truthy(live >= 8, "rolled (" .. live .. " repeats)")
+        H.eq(sounding, live, "every repeat outlives its first frame")
+    end },
+
+    { "Audio Engine v2: a fast roll's note-offs land after their note-ons, a LENGTH later", function()
+        local M = H.fresh({ realSynth = true })
+        local S, L, I, Inst = M.Synth, M.Looper, M.Input, M.Instruments
+        local BN = require("src.synth.backend_native")
+        if not H.requireNativeOrSkip(BN, "fast roll timing") then return end
+        local ok, err = pcall(function()
+            S:selectBackend("native")
+            H.truthy(BN:init(S, { headless = true, seed = 7 }), "native init")
+            BN._shimActive = "miniaudio"          -- Synth:hasHardwareClock() == true
+            L:setTrackInstrument(1, "roller", Inst)
+            L.activeTrack = 1
+            L.tracks[1].state.length = "HALF"
+            L.bpm, L.bars, L.playing = 240, 2, true
+            L:resetPlayhead()
+            L.lastAudioSample = BN:getSamplePos()
+
+            local notes, order = {}, {}
+            local origOn, origOff = BN.noteOn, BN._sendNoteOff
+            BN.noteOn = function(self, facade, ...)
+                local v = origOn(self, facade, ...)
+                if v and (facade._eventSample or 0) > 0 then
+                    notes[v.id] = { on = facade._eventSample }
+                    order[#order + 1] = v.id
+                end
+                return v
+            end
+            BN._sendNoteOff = function(self, at, vid, dt)
+                local n = notes[vid]
+                if n and not n.off then n.off = (at and at > 0) and at or self:getSamplePos() end
+                return origOff(self, at, vid, dt)
+            end
+
+            local SR, BLOCK, dt = 44100, 256, 1 / 60
+            local rendered, wall = 0.0, 0.0
+            for f = 1, 120 do
+                wall = wall + dt
+                while rendered + BLOCK / SR <= wall + 1e-9 do
+                    BN:render(nil, BLOCK); rendered = rendered + BLOCK / SR
+                end
+                H.time = H.time + dt
+                if f == 5 then H.keys[H.KEY.B] = true end
+                if f == 100 then H.keys[H.KEY.B] = false end
+                I:update(dt); L:update(dt); Inst:update(dt, false); S:update(dt, L)
+            end
+            BN.noteOn, BN._sendNoteOff = origOn, origOff
+
+            -- 1/16 at 240 BPM is 62.5 ms; HALF sounds for half of it
+            local want = 0.03125 * SR
+            H.truthy(#order >= 20, "timed repeats (" .. #order .. ")")
+            for i, vid in ipairs(order) do
+                local n = notes[vid]
+                H.truthy(n.off and n.off > n.on, "repeat " .. i .. " ends after it starts")
+                H.truthy(math.abs((n.off - n.on) - want) < 0.003 * SR,
+                    string.format("repeat %d lasts %.1f ms (want 31.3)", i, (n.off - n.on) / SR * 1000))
+            end
+        end)
+        BN:shutdown()
+        S:selectBackend("love")
+        if not ok then error(err, 0) end
+    end },
+
+    { "the Erase page names a button by its roll, not the Lead's arp styles", function()
+        local M, L, st = boot()
+        local Modes = require("src.modes")
+        local def = M.Instruments:getDefinition("roller")
+        for btn, label in pairs({ B = "ROLL 1/16", A = "ROLL 1/8", Y = "ROLL 1/8T", X = "ROLLING" }) do
+            local actions, got = Modes:eraseTarget(def, st, btn)
+            H.eq(actions, btn, btn .. " clears its own notes")
+            H.eq(got, label, btn .. " label")
+        end
+    end },
 }
