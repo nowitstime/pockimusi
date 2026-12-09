@@ -43,7 +43,7 @@ local function plateFrame(self, title, right)
     local instCol = self:trackColor(Looper.activeTrack)
     self:setColor(C.BG)
     love.graphics.rectangle("fill", X - 2, Y - 2, W + 4, H + 8)
-    self:drawStageMood(def, instCol, 102, 188, 538, 188)
+    self:drawModeStage(def, instCol, 102, 188, 538, 188)
     self:setColor(C.BG, 0.55)
     love.graphics.rectangle("fill", X, Y, W, H)
     local edge = self:mockEdge("MENU")
@@ -105,13 +105,16 @@ local ROOT_SECTIONS = {
     GOTO = "PATTERNS", COPY = "PATTERNS", CLEAR = "PATTERNS", EXPORT_WAV = "PATTERNS",
     SONG = "PERFORM",
     FONTS = "DISPLAY", MOTION = "DISPLAY", BOOT = "DISPLAY", STATS = "DISPLAY",
-    TESTING = "APP", QUIT = "APP",
+    HELP = "APP", MY_STATS = "APP", TESTING = "APP", QUIT = "APP",
 }
 
 local TEST_SECTIONS = {
-    ORNAMENT = "STYLE", BOOT_PREVIEW = "STYLE",
+    ORNAMENT = "STYLE", PAGES = "STYLE", DRUMS = "STYLE", BOOT_PREVIEW = "STYLE",
     LANES = "TAPE DECK", ROWS = "TAPE DECK", INK = "TAPE DECK", BEND = "TAPE DECK", LIFE = "TAPE DECK",
-    HINTS = "ONBOARDING",
+    HINTS = "ONBOARDING", LAYOUT = "ONBOARDING", FILL = "ONBOARDING", DOOR = "ONBOARDING",
+    TOASTS = "ONBOARDING", TRACKC = "ONBOARDING", TOPBAR = "ONBOARDING",
+    STAR = "ONBOARDING", LINE = "ONBOARDING", CLOCKHINT = "ONBOARDING", UNDOHINT = "ONBOARDING",
+    CHVIEW = "TRACK C", CHX = "TRACK C", CHSTARS = "TRACK C", CHFIT = "TRACK C", CHDPAD = "TRACK C",
     AUDIO_BENCH = "AUDIO", SOUND_CHECK = "AUDIO", AUDIO_ENGINE = "AUDIO", AUDIO_SHIM = "AUDIO",
 }
 
@@ -142,7 +145,7 @@ local function drawMenuList(self, title, right, items, activeRow, sections)
     local my, curY, lastS = 0, 0, nil
     for i, item in ipairs(items) do
         local sec = sections[item.key or ""] or sections[item.id] or ""
-        if sec ~= lastS then my = my + 15; lastS = sec end
+        if sec ~= lastS then my = my + (sec ~= "" and 15 or 0); lastS = sec end
         if i == activeRow then curY = my end
         my = my + rh + gap
     end
@@ -154,7 +157,7 @@ local function drawMenuList(self, title, right, items, activeRow, sections)
     local lastSec
     for i, item in ipairs(items) do
         local sec = sections[item.key or ""] or sections[item.id] or ""
-        if sec ~= lastSec then
+        if sec ~= lastSec and sec ~= "" then
             love.graphics.setFont(self.fontTiny)
             local sw = self.fontTiny:getWidth(sec)
             self:setColor(C.SILVER, 0.7)
@@ -162,8 +165,8 @@ local function drawMenuList(self, title, right, items, activeRow, sections)
             self:setColor(C.SILVER, 0.16)
             love.graphics.line(X + 36 + sw, y + 6, X + W - 30, y + 6)
             y = y + 15
-            lastSec = sec
         end
+        lastSec = sec
         local cur = (i == activeRow)
         local rx, rw = X + 22, W - 44
         local pts = self.mockChamfer(rx + 0.5, y + 0.5, rw, rh, 5)
@@ -190,7 +193,9 @@ local function drawMenuList(self, title, right, items, activeRow, sections)
             self:mockChevron(cl, cy, "LEFT", 3.2, cur and instCol or C.SILVER, cur and 1 or 0.45)
             self:mockChevron(cr, cy, "RIGHT", 3.2, cur and instCol or C.SILVER, cur and 1 or 0.45)
         elseif cur then
-            self:menuTextRight("B", xr - 12, cy, self.fontSmall, C.TEXT)
+            -- what B does here (was a bare "B")
+            local verb = (item.id == "QUIT" and "EXIT") or (item.id == "BOOT_PREVIEW" and "PLAY") or "OPEN"
+            self:menuTextRight(verb, xr - 12, cy, self.fontSmall, C.TEXT)
             self:mockChevron(xr - 2, cy, "RIGHT", 3.2, instCol, 1)
         end
         y = y + rh + gap
@@ -200,6 +205,11 @@ local function drawMenuList(self, title, right, items, activeRow, sections)
     if scroll < my - viewH - 1 then self:mockChevron(X + W - 18, viewBot - 4, "DOWN", 3, C.SILVER, 0.7) end
     local item = items[activeRow]
     footer(self, (item and item.hint or "") .. "     -     UP / DOWN  MOVE   B  CHOOSE   A  BACK")
+end
+
+-- A list page of its own (MENU -> HELP)
+function Chrome:drawMenuListPage(title, right, items, activeRow, sections)
+    return drawMenuList(self, title, right, items, activeRow, sections or {})
 end
 
 function Chrome:drawMenuRoot()
@@ -363,6 +373,14 @@ function Chrome:drawMenu()
         self:drawMenuExport()
     elseif Menu.page == "SOUND_CHECK" then
         self:drawSoundCheck()
+    elseif Menu.page == "MY_STATS" then
+        self:drawMenuStats()
+    elseif Menu.page == "HELP" then
+        self:drawMenuHelp()
+    elseif Menu.page == "CONTROLS" then
+        self:drawHelpControls()
+    elseif Menu.page == "FOUND" then
+        self:drawHelpFound()
     else
         self:drawMenuSlots()
     end

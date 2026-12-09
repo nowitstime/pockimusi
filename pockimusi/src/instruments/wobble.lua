@@ -142,16 +142,12 @@ function Wobble:cycleSetting(state, key, delta)
     end
     if key == "SHAPE" then
         state.shape = step(self.SHAPES, state.shape)
-        Looper:showToast("WOBBLE SHAPE: " .. state.shape)
     elseif key == "DEPTH" then
         state.depth = step(self.DEPTHS, state.depth)
-        Looper:showToast("WOBBLE DEPTH: " .. state.depth)
     elseif key == "GLIDE" then
         state.glide = step(self.GLIDES, state.glide)
-        Looper:showToast("WOBBLE GLIDE: " .. state.glide)
     elseif key == "FOLLOW" then
         state.follow = not state.follow
-        Looper:showToast("WOBBLE FOLLOWS CHORDS: " .. (state.follow and "ON" or "OFF"))
     end
 end
 

@@ -66,7 +66,7 @@ function TrackFx.installOn(Looper)
 
         for _, other in ipairs(self.FX_BUTTON_ORDER) do
             if other ~= btn and track.fx.slots[other] == fxId then
-                self:showToast(Synth.FX_BY_ID[fxId].label .. " IS ALREADY ON " .. other)
+                self:showToast(Synth.FX_BY_ID[fxId].label .. " IS ALREADY ON " .. other, "warn")
                 return false
             end
         end
@@ -83,7 +83,6 @@ function TrackFx.installOn(Looper)
         end
         track.fx.on[fxId] = wasOn
         Synth:configureTrackFx(track)
-        self:showToast(string.format("TRACK %d %s: %s", trackIdx, btn, Synth.FX_BY_ID[fxId].label))
         return true
     end
 
@@ -119,10 +118,6 @@ function TrackFx.installOn(Looper)
         track.fx.params[slot][pIdx - 1] = nv
         if not track.fx.on[slot] then track.fx.on[slot] = true end
         Synth:configureTrackFx(track)
-        local fxLabel = (fxDef and fxDef.label) or slot:upper()
-        local pLabel = (pSpec and pSpec.label) or ("P" .. pIdx)
-        self:showToast(string.format("TRACK %d %s %s: %s",
-            trackIdx, fxLabel, pLabel, Synth.Catalog.formatFxParam(slot, pIdx, nv)))
     end
 
     function Looper:ensureTrackCustom(trackIdx)
@@ -149,7 +144,6 @@ function TrackFx.installOn(Looper)
         end
         custom[paramId] = nv
         Synth:syncCustomPatch(trackIdx, custom)
-        self:showToast(string.format("CUSTOM %s: %s", cp.label, Synth.Catalog.formatCustomParam(paramId, nv)))
     end
 
     function Looper:stepTrackCustomTemplate(trackIdx, delta)
@@ -163,7 +157,6 @@ function TrackFx.installOn(Looper)
             custom[cp.id] = tpl.vals[cp.id] ~= nil and tpl.vals[cp.id] or cp.default
         end
         Synth:syncCustomPatch(trackIdx, custom)
-        self:showToast("CUSTOM BASE: " .. tpl.label)
     end
 
     function Looper:toggleTrackFx(trackIdx, slot)
@@ -173,10 +166,8 @@ function TrackFx.installOn(Looper)
         track.fx[slot] = track.fx[slot] or 0.5
         track.fx.on[slot] = not track.fx.on[slot]
         if track.fx.on[slot] and track.fx[slot] <= 0.0 then track.fx[slot] = 0.5 end
+        if track.fx.on[slot] then require("src.stats"):fxOn(slot) end
         Synth:configureTrackFx(track)
-        local label = (Synth.FX_BY_ID[slot] and Synth.FX_BY_ID[slot].label) or slot:upper()
-        self:showToast(string.format("TRACK %d %s: %s", trackIdx, label,
-            track.fx.on[slot] and (math_floor(track.fx[slot] * 100 + 0.5) .. "%") or "OFF"))
     end
 
     function Looper:adjustTrackFx(trackIdx, slot, delta)
@@ -187,8 +178,6 @@ function TrackFx.installOn(Looper)
         track.fx[slot] = math_floor(math_max(0.0, math_min(1.0, cur + delta)) * 100 + 0.5) / 100
         track.fx.on[slot] = track.fx[slot] > 0.0
         Synth:configureTrackFx(track)
-        local label = (Synth.FX_BY_ID[slot] and Synth.FX_BY_ID[slot].label) or slot:upper()
-        self:showToast(string.format("TRACK %d %s: %d%%", trackIdx, label, math_floor(track.fx[slot] * 100 + 0.5)))
     end
 end
 

@@ -77,12 +77,14 @@ function Chrome:drawDrumLanes(def, state, track, col)
         end
 
         local count = Looper:countTrackAction(track.slot, pad)
-        local info = count .. (count == 1 and " HIT" or " HITS")
+        local info = (count > 0) and (count .. (count == 1 and " HIT" or " HITS")) or nil
         if lit and state.expressionName ~= "NORMAL" then info = state.expressionName end
-        love.graphics.setFont(self.fontTiny)
-        self:setColor(lit and col or C.MUTED)
-        local iw = self.fontTiny:getWidth(info)
-        love.graphics.print(info, math_floor(434 - iw), top + 2)
+        if info then
+            love.graphics.setFont(self.fontTiny)
+            self:setColor(lit and col or C.MUTED)
+            local iw = self.fontTiny:getWidth(info)
+            love.graphics.print(info, math_floor(434 - iw), top + 2)
+        end
 
         -- Step strip
         local sy = top + 16
@@ -139,17 +141,13 @@ function Chrome:drawDrumLanes(def, state, track, col)
     love.graphics.setLineWidth(1)
     love.graphics.polygon("fill", px - 3.5, 97, px + 3.5, 97, px, 102)
 
-    -- Status capsules
+    -- Status capsules (only show active / non-default states)
     local items = {}
     if state.expressionName ~= "NORMAL" then
         table.insert(items, { state.expressionName, col, col, C.BG })
-    else
-        table.insert(items, { "NORMAL", C.GRID, C.PANEL_HI, C.MUTED })
     end
     if state.repeatLabel ~= "OFF" then
         table.insert(items, { "REPEAT " .. state.repeatLabel, col, col, C.BG })
-    else
-        table.insert(items, { "REPEAT OFF", C.GRID, C.PANEL_HI, C.MUTED })
     end
     if state.variation ~= "OFF" then
         table.insert(items, { "VAR " .. state.variation, C.GRID, C.PANEL_HI, col })
@@ -157,7 +155,9 @@ function Chrome:drawDrumLanes(def, state, track, col)
     if (track.swing or 0.5) > 0.5 then
         table.insert(items, { string.format("SWING %d%%", math_floor(track.swing * 100 + 0.5)), C.GRID, C.PANEL_HI, C.TEXT })
     end
-    self:drawCapsuleRow(320, 274, 18, items)
+    if #items > 0 then
+        self:drawCapsuleRow(320, 274, 18, items)
+    end
 end
 
 end

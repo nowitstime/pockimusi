@@ -125,13 +125,11 @@ end
 function Harp:cycleSetting(state, key, delta)
     if key == "FOLLOW" then
         state.follow = not state.follow
-        Looper:showToast("HARP FOLLOWS CHORDS: " .. (state.follow and "ON - PLAYS TRACK C'S CHORDS" or "OFF"))
         return
     end
     if key ~= "COLOUR" then return end
     local n = #Theory.COLOURS
     state.colour = Theory.COLOURS[((self:colourIndex(state) - 1 + delta) % n) + 1]
-    Looper:showToast("CHORD COLOUR: " .. state.colour)
 end
 
 function Harp:getDpadSubtitle(state)

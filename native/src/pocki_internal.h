@@ -562,6 +562,7 @@ struct PockiEngine {
     float   bpm;
     uint8_t playing;
     float   beat_phase;
+    uint8_t bar_beat;       /* beat inside the 4/4 bar (0..3), for GATE */
     uint8_t live_fx_mask;
     float   lp_env;
     float   half_semis_now; /* smoothed R2+DOWN tape pitch slowdown */

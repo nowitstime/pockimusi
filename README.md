@@ -23,7 +23,7 @@ A gamepad-first 4-track groovebox, chord lane, and song arranger built in [LÖVE
 | **`R2`** (hold) | Live performance FX & quick mutes |
 | **`SELECT + R2`** | Mix page (levels, meters, mutes) |
 | **`L2 + R2`** | Erase / undo |
-| **`SELECT + START`** (tap / hold) | Song page (`S`) / Pattern & settings menu |
+| **`SELECT + START`** (tap / hold) | Song page (`S`) / Pattern & settings menu (patterns, export, display, MY STATS) |
 
 ## Development
 ```bash

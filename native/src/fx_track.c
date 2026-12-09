@@ -417,6 +417,7 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
     float kick_age   = b->kick_age;
     float pump_cur   = b->pump_cur;
     float beat_age   = eng->beat_phase * beat_sec;
+    uint32_t beat_wraps = 0u;   /* beats passed inside this span (bar_beat advances after it) */
     const float inv_beat_sec = (beat_sec > 0.01f) ? (1.0f / beat_sec) : 2.0f;
 
     float tone_wet   = b->tone_wet;
@@ -712,14 +713,18 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
         /* 4F. MOD: GATE (BPM-synced 16-step rhythmic trance gate with smooth edges) */
         if (do_gate) {
             gat_wet += (gat_tgt - gat_wet) * wet_step;
-            /* Derive 16-step position from continuous audio sample_pos + BPM */
-            float beat_pos = beat_age * inv_beat_sec;
-            uint32_t bar_step = (uint32_t)(((uint64_t)(eng->sample_pos + n) * 4u) /
-                                (uint64_t)pocki_maxf(beat_sec * sr, 1.0f)) & 15u;
+            uint32_t bar_step;
             if (eng->playing) {
-                /* Lock phase tightly to transport beat_phase within each beat */
-                uint32_t sub = (uint32_t)(beat_pos * 4.0f) & 3u;
-                bar_step = (bar_step & 12u) | sub;
+                /* Transport-locked: beat in the bar (from the host, plus any
+                 * beat passed inside this span) + the 1/16 inside the beat */
+                uint32_t beat_i = (eng->bar_beat + beat_wraps) & 3u;
+                uint32_t sub    = (uint32_t)(beat_age * inv_beat_sec * 4.0f);
+                if (sub > 3u) sub = 3u;
+                bar_step = (beat_i * 4u + sub) & 15u;
+            } else {
+                /* Stopped: free-run from the engine clock */
+                bar_step = (uint32_t)(((uint64_t)(eng->sample_pos + n) * 4u) /
+                           (uint64_t)pocki_maxf(beat_sec * sr, 1.0f)) & 15u;
             }
             float step_open = ((gate_mask >> bar_step) & 1u) ? 1.0f : 0.0f;
             float tgt_g = 1.0f - gate_depth * (1.0f - step_open);
@@ -761,7 +766,7 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
         /* 6. Audio-rate Sidechain PUMP + smooth volume, mute & constant-power pan */
         kick_age += dt;
         beat_age += dt;
-        if (beat_age >= beat_sec) beat_age -= beat_sec;
+        if (beat_age >= beat_sec) { beat_age -= beat_sec; beat_wraps++; }
         float pump_tgt = 1.0f;
         if (p_lvl != 0u) {
             float age = pump_fallback ? beat_age : kick_age;

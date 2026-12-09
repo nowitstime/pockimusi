@@ -177,16 +177,13 @@ function Drums:cycleSetting(state, key, delta)
     if key == "TUNE" then
         state.padTune[pad] = clamp((state.padTune[pad] or 0) + delta, -self.TUNE_RANGE, self.TUNE_RANGE)
         self:preview(state, pad)
-        Looper:showToast(string.format("PAD %s TUNE: %+d", pad, state.padTune[pad]))
     elseif key == "LEVEL" then
         local steps = math_floor((state.padLevel[pad] or 1.0) / self.LEVEL_STEP + 0.5) + delta
         state.padLevel[pad] = clamp(steps * self.LEVEL_STEP, self.LEVEL_MIN, self.LEVEL_MAX)
         self:preview(state, pad)
-        Looper:showToast(string.format("PAD %s LEVEL: %d%%", pad, math_floor(state.padLevel[pad] * 100 + 0.5)))
     elseif key == "VARIATION" then
         local n = #self.VARIATIONS
         state.variation = self.VARIATIONS[((self:variationIndex(state) - 1 + delta) % n) + 1]
-        Looper:showToast("DRUM VARIATION: " .. state.variation)
     end
 end
 
@@ -209,7 +206,6 @@ function Drums:cycleRowSound(state, rowIdx, delta, quiet)
     if rowIdx <= 1 then
         local n = #self.KITS
         self:applyKit(state, ((state.kitIndex - 1 + delta) % n) + 1)
-        Looper:showToast("KIT: " .. self.KITS[state.kitIndex].name)
     else
         local pad = self.PADS[rowIdx - 1]
         if not pad then return end
@@ -218,7 +214,6 @@ function Drums:cycleRowSound(state, rowIdx, delta, quiet)
         state.padCatalogIndex[pad] = ((cur - 1 + delta) % total) + 1
         state.kitEdited = true
         state.lastPad = pad
-        Looper:showToast("PAD " .. pad .. ": " .. Synth.drumCatalog[state.padCatalogIndex[pad]].full)
     end
     if not quiet then self:previewRowSound(state, rowIdx) end
 end

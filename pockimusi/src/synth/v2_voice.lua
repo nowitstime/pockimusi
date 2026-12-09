@@ -10,6 +10,7 @@ local Catalog = require("src.synth.catalog")
 
 local clamp = Config.clamp
 local math_max = math.max
+local NAN = 0 / 0
 
 local V2Voice = {}
 V2Voice.__index = V2Voice
@@ -26,6 +27,20 @@ V2Voice.LIVE_HALF    = 2
 V2Voice.LIVE_LP      = 4
 V2Voice.LIVE_CRUSH   = 8
 
+-- The live-FX mask's high bits carry the beat inside the bar, so the GATE
+-- pedal's 16-step pattern starts on beat 1 (bit 7 = valid, bits 4-5 = beat).
+-- Older engines read only the low four bits and ignore these.
+V2Voice.MASTER_BAR_VALID = 128
+
+-- The playhead's beat phase (0..1) and the mask bits for its beat in the bar
+function V2Voice.transportPhase(Looper)
+    if not (Looper and Looper.playing) then return 0.0, 0 end
+    local ppqn = Looper.PPQN or 480
+    local tick = Looper.tick or 0.0
+    local beat = math.floor(tick / ppqn) % 4
+    return (tick % ppqn) / ppqn, V2Voice.MASTER_BAR_VALID + beat * 16
+end
+
 V2Voice.FX_SLOT_BUTTONS = { "X", "Y", "A", "B" }
 V2Voice.DEFAULT_FX_SLOTS = { X = "tone", Y = "drive", A = "echo", B = "space" }
 
@@ -41,22 +56,28 @@ function V2Voice.installCatalog(facade)
 end
 
 function V2Voice:noteOff(dampTime)
-    if self.dead then return end
+    if self.dead or self.released then return end
     local dt = (dampTime ~= nil) and math_max(0.0, dampTime) or -1.0
     local at = self._backend:_eventSample(self._facade)
-    local cur = self._backend:getSamplePos()
+    -- `at` and `cur` are both in the engine's own sample space (the web
+    -- worklet may run at 48 kHz while Lua counts at 44.1 kHz)
+    local cur, rate = self._backend:_eventClock()
     if at and at > cur then
-        self._schedRelDelay = (at - cur) / (Config.SAMPLE_RATE or 44100)
-        self._schedRelDamp = dampTime
+        -- Scheduled gate: keep the visual mirror lit until the C note-off
+        -- lands; a second note-off keeps the earliest, as the engine does
+        local delay = (at - cur) / rate
+        if self._schedRelDelay == nil or delay < self._schedRelDelay then
+            self._schedRelDelay = delay
+            self._schedRelDamp = dampTime
+        end
     else
         self._schedRelDelay = nil
-        if not self.released then
-            self.released = true
-            self.releasedAt = self.age
-            self.releaseAge = 0.0
-            self.releaseFrom = self.env
-        end
-        if dampTime ~= nil then
+        self.released = true
+        self.releasedAt = self.age
+        self.releaseAge = 0.0
+        self.releaseFrom = self.env
+        -- The engine only ever shortens a release, so the mirror does too
+        if dampTime ~= nil and dampTime > 0 and dampTime < (self.releaseTime or math.huge) then
             self.releaseTime = math_max(0.005, dampTime)
         end
     end
@@ -103,9 +124,11 @@ function V2Voice:setTone(bright, move)
     if bright ~= nil then self.bright = clamp(bright, 0.0, 1.0) end
     if move   ~= nil then self.move   = clamp(move,   0.0, 1.0) end
     local at = self._backend:_eventSample(self._facade)
+    -- NaN = leave that one unchanged (C and the web bridge both treat a
+    -- non-finite value that way; -1 would clamp to 0)
     self._backend:_sendVoiceTone(at, self.id,
-        bright ~= nil and self.bright or -1.0,
-        move   ~= nil and self.move   or -1.0)
+        bright ~= nil and self.bright or NAN,
+        move   ~= nil and self.move   or NAN)
 end
 
 function V2Voice:setFilterTone(t)
@@ -122,6 +145,7 @@ end
 
 function V2Voice:update(dt)
     if self.dead then return end
+    dt = dt or 0
     self.age = self.age + dt
     if self._schedRelDelay ~= nil then
         self._schedRelDelay = self._schedRelDelay - dt
@@ -129,11 +153,15 @@ function V2Voice:update(dt)
             self._schedRelDelay = nil
             if not self.released then
                 self.released = true
+                self.releasedAt = self.age
                 self.releaseAge = 0.0
+                self.releaseFrom = self.env
             end
-            if self._schedRelDamp ~= nil then
-                self.releaseTime = math_max(0.005, self._schedRelDamp)
+            local d = self._schedRelDamp
+            if d ~= nil and d > 0 and d < (self.releaseTime or math.huge) then
+                self.releaseTime = math_max(0.005, d)
             end
+            self._schedRelDamp = nil
         end
     end
     if self.semis ~= self.targetSemis then
@@ -170,11 +198,13 @@ function V2Voice:getBright()      return self.bright end
 function V2Voice:getMove()        return self.move end
 
 function V2Voice:kill()
-    if not self.dead then
-        self:noteOff(0.005)
-        self.dead = true
-        self.env = 0.0
-    end
+    if self.dead then return end
+    self.dead = true
+    self.released = true
+    self.env = 0.0
+    self._schedRelDelay = nil
+    -- Immediate: sample 0, never the facade's (possibly future) event time
+    self._backend:_sendNoteOff(0, self.id, 0.005)
 end
 
 return V2Voice

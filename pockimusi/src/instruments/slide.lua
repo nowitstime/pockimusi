@@ -193,7 +193,6 @@ end
 function Slide:cycleSetting(state, key, delta)
     if key == "FOLLOW" then
         state.follow = not state.follow
-        Looper:showToast("SLIDE FOLLOWS CHORDS: " .. (state.follow and "ON - STEPS AND SNAP LAND ON CHORD NOTES" or "OFF"))
         return
     end
     local list = (key == "SPEED" and self.SPEEDS) or (key == "SNAP" and self.SNAPS) or nil
@@ -204,7 +203,6 @@ function Slide:cycleSetting(state, key, delta)
         state.pitch = self:nearestNote(state.pitch, state)      -- HARD never rests between notes
         state.travel, state.settle = state.pitch, nil
     end
-    Looper:showToast("SLIDE " .. key .. ": " .. state[field])
 end
 
 -- ---------------------------------------------------------------------------

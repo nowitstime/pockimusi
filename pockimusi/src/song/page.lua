@@ -154,31 +154,31 @@ function Song:updatePage(dt)
     if writing and Input.pressed.B then
         self:writeStep(slot)
     elseif writing and Input.pressed.A then
-        Looper:showToast("THE CLOCK IS STOPPED - B WRITES " .. slot .. " INTO STEP " .. self.cursor)
+        Looper:showToast("CLOCK STOPPED", "warn", require("src.toast").HINT_WRITE)
     elseif Input.pressed.B then
         local queued, err = self:enqueue(slot)
         if queued then
             local order = {}
             for _, q in ipairs(self.queue) do order[#order + 1] = q.slot end
-            Looper:showToast("QUEUED " .. slot .. " - NEXT: " .. table.concat(order, " "))
+            Looper:showToast("QUEUED " .. slot .. " - NEXT: " .. table.concat(order, " "), "blip")
         else
-            Looper:showToast(err)
+            Looper:showToast(err, "warn")
         end
     elseif Input.pressed.A then
         local ok, err = self:cut(slot)
-        Looper:showToast(ok and ("CUT TO " .. slot .. " ON THE NEXT BEAT") or err)
+        Looper:showToast(ok and ("CUT TO " .. slot) or err, ok and "blip" or "warn")
     elseif Input.pressed.Y then
         local sum = self.summaries[slot] or Patterns.summary(slot)
         if slot == Session.patternSlot then
-            Looper:showToast("THAT'S THE PATTERN PLAYING")
+            Looper:showToast("ALREADY PLAYING " .. slot, "warn")
         elseif not sum.empty and self.copyConfirm ~= slot then
             self.copyConfirm = slot
-            Looper:showToast("Y AGAIN TO COPY OVER " .. slot)
+            Looper:showToast("COPY OVER " .. slot .. "?", "warn", require("src.toast").HINT_COPY_Y)
         else
             self.copyConfirm = nil
             local ok, err = Patterns.copyTo(slot)
             self.summaries[slot] = Patterns.summary(slot)
-            Looper:showToast(ok and ("COPIED " .. tostring(Session.patternSlot) .. " TO " .. slot) or err)
+            Looper:showToast(ok and ("COPIED " .. tostring(Session.patternSlot) .. " TO " .. slot) or err, ok and "state" or "warn")
         end
     end
 
@@ -188,7 +188,7 @@ function Song:updatePage(dt)
         if before < self.CLEAR_HOLD and self.clearHold >= self.CLEAR_HOLD then
             local ok, err = Patterns.clear(slot)
             if ok then self:slotCleared(slot) end
-            Looper:showToast(ok and ("CLEARED " .. slot) or err)
+            Looper:showToast(ok and ("CLEARED " .. slot) or err, "warn")
         end
     else
         self.clearHold = 0.0
@@ -238,7 +238,7 @@ function Song:writeStep(slot)
         st = { slot = slot, start = 0, len = patternLoop(self, slot), mutes = mutes, moves = {}, takes = {} }
         steps[#steps + 1] = st
     end
-    Looper:showToast(string.format("STEP %d: %s", self.cursor, slot))
+    Looper:showToast(string.format("STEP %d: %s", self.cursor, slot), "blip")
     self:moveCursor(1)
     self:save()
 end
@@ -247,11 +247,11 @@ end
 function Song:toggleStepMute(slot)
     local st = self.data.steps[self.cursor]
     if not st then
-        Looper:showToast("NO STEP HERE - D-PAD + B WRITES ONE")
+        Looper:showToast("NO STEP HERE", "warn", require("src.toast").HINT_WRITE)
         return
     end
     st.mutes[slot] = not st.mutes[slot]
-    Looper:showToast(string.format("STEP %d: TRACK %d %s", self.cursor, slot, st.mutes[slot] and "OUT" or "IN"))
+    Looper:showToast(string.format("STEP %d: TRACK %d %s", self.cursor, slot, st.mutes[slot] and "OUT" or "IN"), "blip")
     self:save()
 end
 
@@ -262,7 +262,7 @@ function Song:deleteStep()
     table.remove(self.data.steps, self.cursor)
     self:moveCursor(0)
     self:save()
-    Looper:showToast("STEP DELETED - L2 + R2 + LEFT UNDOES")
+    Looper:showToast("STEP DELETED", "warn", require("src.toast").HINT_UNDO)
     return true
 end
 
@@ -340,7 +340,7 @@ function Song:cycleRow(key, delta)
         self.confirmRow = nil
         self:clearSong()
         self.cursor = 1
-        Looper:showToast("SONG CLEARED - L2 + R2 + LEFT UNDOES")
+        Looper:showToast("SONG CLEARED", "warn", require("src.toast").HINT_UNDO)
         return
     end
     self:save()

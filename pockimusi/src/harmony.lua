@@ -80,6 +80,15 @@ function Harmony:overrideAt(song)
     if not st or not Looper.playing then return nil end
     local pv = st.preview
     if pv and song >= pv.start and #pv.chords > 0 then
+        if pv.lens and pv.total and pv.total > 0 then
+            -- in the list's rhythm: each chord its own length
+            local t = (song - pv.start) % pv.total
+            for i, l in ipairs(pv.lens) do
+                if t < l then return pv.chords[i] end
+                t = t - l
+            end
+            return pv.chords[#pv.chords]
+        end
         local i = math.floor((song - pv.start) / pv.len) % #pv.chords + 1
         return pv.chords[i]
     end
@@ -123,7 +132,7 @@ end
 -- The FOLLOW chip on a follower's stage: what it follows
 function Harmony:followChip(on)
     if not on then return "FOLLOW OFF" end
-    if not self:hasChords() then return "FOLLOW - NO CHORDS" end
+    if not self:hasChords() then return "FOLLOW" end
     return "FOLLOW " .. Theory:chordName((self:current()))
 end
 

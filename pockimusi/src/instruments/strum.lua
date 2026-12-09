@@ -147,13 +147,10 @@ end
 function Strum:cycleSetting(state, key, delta)
     if key == "FOLLOW" then
         state.follow = not state.follow
-        Looper:showToast("STRUM FOLLOWS CHORDS: " .. (state.follow and "ON" or "OFF"))
     elseif key == "REGISTER" then
         state.register = self.REGISTERS[((indexOf(self.REGISTERS, state.register) - 1 + delta) % #self.REGISTERS) + 1]
-        Looper:showToast("STRUM REGISTER: " .. state.register)
     elseif key == "STRUM" then
         state.strum = self.STRUMS[((indexOf(self.STRUMS, state.strum) - 1 + delta) % #self.STRUMS) + 1]
-        Looper:showToast("STRUM SPREAD: " .. state.strum)
     end
 end
 

@@ -52,7 +52,7 @@ function Chrome:drawPadView(def, state, track, col, t)
     self:drawCapsuleRow(320, 160, 16, {
         { patch and patch.label or "?", C.GRID, C.PANEL_HI, col },
         { Harmony:followChip(state.follow),
-          C.GRID, C.PANEL_HI, state.follow and C.CYAN or C.DIM },
+          C.GRID, C.PANEL_HI, state.follow and C.MUTED or C.DIM },
     })
 
     -- Note field

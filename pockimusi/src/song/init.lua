@@ -100,7 +100,7 @@ end
 function Song:stepSlotPage(delta)
     self.slotPage = ((self.slotPage - 1 + delta) % Patterns.PAGES) + 1
     Looper:showToast("PATTERNS " .. Patterns.pageLabel(self.slotPage)
-        .. string.format("  (PAGE %d OF %d)", self.slotPage, Patterns.PAGES))
+        .. string.format(" (%d/%d)", self.slotPage, Patterns.PAGES), "blip")
 end
 local FACE_TRACK = { B = 1, A = 2, Y = 3, X = 4 }
 
@@ -201,7 +201,7 @@ function Song:switchTo(slot, data, writes)
         if not called then ok, err = false, ok end
         if not ok then
             log("switch to " .. slot .. " failed: " .. tostring(err))
-            Looper:showToast("PATTERN " .. slot .. " COULDN'T BE LOADED")
+            Looper:showToast("PATTERN " .. slot .. " COULDN'T BE LOADED", "warn")
             return false
         end
     elseif slot ~= Session.patternSlot then
@@ -210,7 +210,7 @@ function Song:switchTo(slot, data, writes)
     Session.patternSlot = slot
     self.switches = self.switches + 1
     self.summaries[slot] = Patterns.summary(slot)
-    Looper:showToast("PATTERN " .. slot)
+    Looper:showToast("PATTERN " .. slot, "blip")
     return true
 end
 
@@ -236,7 +236,7 @@ function Song:setOn(on)
         -- every slot's sounds ready before the first switch
         for _, s in ipairs(Patterns.SLOTS) do prepare(s) end
         self:refreshSummaries()
-        Looper:showToast("SONG MODE ON - SELECT TAPS REACH S")
+        Looper:showToast("SONG MODE ON", "state")
     else
         if self.playing or self.recording or self.armed then self:stop() end
         self.page, self.pointing = false, nil
@@ -244,7 +244,7 @@ function Song:setOn(on)
         self.pendingMutes = {}
         self.playFx = { s = false, h = false, d = false, c = false }
         Synth:setFadeGain(1.0)
-        Looper:showToast("SONG MODE OFF")
+        Looper:showToast("SONG MODE OFF", "state")
     end
 end
 
@@ -257,7 +257,6 @@ function Song:goToPage()
         if Session.patternSlot then self.slotPage = Patterns.pageOf(Session.patternSlot) end
     end
     self.page = true
-    Looper:showToast("S: SONG - HOLD THE D-PAD FOR PATTERNS")
     return true
 end
 
@@ -265,12 +264,6 @@ function Song:leavePage(trackSlot)
     self.page, self.pointing = false, nil
     if trackSlot then
         Looper.activeTrack = trackSlot
-        local t = Looper.tracks[trackSlot]
-        if t and t.isLane then
-            Looper:showToast("TRACK C: CHORDS - SELECT GOES BACK TO S")
-        else
-            Looper:showToast(string.format("TRACK %d: %s", trackSlot, t and t.name or ""))
-        end
     end
 end
 

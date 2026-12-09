@@ -37,10 +37,12 @@ local FILES = {
     "test_autosave",
     "test_migrate",
     "test_perf",
+    "test_stats",
     "test_menu",
     "test_song",
     "test_catalog",
     "test_display",
+    "test_corners",
     "test_regressions",
     "test_smoke",
 }

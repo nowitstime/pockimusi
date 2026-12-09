@@ -264,14 +264,14 @@ function Patterns.goTo(slot)
     if exists then
         local ok, err = Patterns.load(slot)
         if not ok then return false, err end
-        Looper:showToast("PATTERN " .. slot)
+        Looper:showToast("PATTERN " .. slot, "blip")
         return true
     end
     -- empty: same setup, no notes, no chords
     Patterns.blank()
     Session.patternSlot = slot
     Patterns.flush()
-    Looper:showToast("NEW PATTERN " .. slot)
+    Looper:showToast("NEW PATTERN " .. slot, "blip")
     return true
 end
 
@@ -291,7 +291,7 @@ function Patterns.load(slot)
         return false, "PATTERN " .. slot .. " COULDN'T BE LOADED"
     end
     Session.patternSlot = slot
-    Looper:showToast("LOADED PATTERN " .. slot)
+    Looper:showToast("LOADED PATTERN " .. slot, "blip")
     return true
 end
 

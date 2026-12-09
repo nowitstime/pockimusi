@@ -139,13 +139,10 @@ end
 function Pad:cycleSetting(state, key, delta)
     if key == "FOLLOW" then
         state.follow = not state.follow
-        Looper:showToast("PAD FOLLOWS CHORDS: " .. (state.follow and "ON" or "OFF"))
     elseif key == "ATTACK" then
         state.attack = step(self.ATTACKS, state.attack, delta)
-        Looper:showToast("PAD ATTACK: " .. state.attack)
     elseif key == "RELEASE" then
         state.release = step(self.RELEASES, state.release, delta)
-        Looper:showToast("PAD RELEASE: " .. state.release)
     end
 end
 

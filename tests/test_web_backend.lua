@@ -205,4 +205,73 @@ return {
         if not ok then error(err, 0) end
         H.eq(#missingReads, 0, "no read() of a missing file: " .. table.concat(missingReads, ", "))
     end },
+    { "v2 voice review fixes: tone keeps the untouched value, 48 kHz note-off timing, immediate kill", function()
+        local M = H.fresh({ realSynth = true })
+        local S, L = M.Synth, M.Looper
+        local BW = require("src.synth.backend_web")
+        BW._forceAvailable = true
+        S:selectBackend("web")
+        local emitted = {}
+        S.backend:init(S, { emit = function(line) emitted[#emitted + 1] = line end })
+        -- Worklet at 48 kHz, ten minutes in (sample_pos in worklet samples)
+        local wpos = 48000 * 600
+        H.files["_pockidsp_telem.txt"] = "1,48000," .. wpos ..
+            ",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1.0"
+        S:update(1 / 60)
+        local trk = L.tracks[3]
+        local v = S:noteOn("bass_saw", 0, 0.9, { track = trk })
+        S:update(1 / 60)
+
+        -- Brightness alone: MOVE goes as "_" (unchanged), never -1 or 0
+        local before = #emitted
+        v:setTone(0.4, nil)
+        S:update(1 / 60)
+        local line = table.concat(emitted, "\n", before + 1)
+        H.truthy(line:find(";?T,0," .. v.id .. ",0.4,_", 1) ~= nil, "T command leaves MOVE unchanged: " .. line)
+
+        -- A note-off scheduled 0.1 s ahead (in Lua samples) waits ~0.1 s, not ~53 s
+        local luaNow = S:getSamplePos()
+        S:withTimestamp(luaNow + 4410, function() v:noteOff(0.05) end)
+        H.truthy(v._schedRelDelay ~= nil, "release scheduled")
+        H.near(v._schedRelDelay, 0.1, "scheduled delay in seconds at 48 kHz", 0.005)
+        for _ = 1, 9 do v:update(1 / 60) end
+        H.truthy(v:isReleased(), "released once the scheduled time passes")
+
+        -- kill() inside a future timestamp scope still goes at sample 0
+        local v2 = S:noteOn("bass_saw", 0, 0.9, { track = trk })
+        before = #emitted
+        S:withTimestamp(luaNow + 44100, function() v2:kill() end)
+        S:update(1 / 60)
+        line = table.concat(emitted, "\n", before + 1)
+        H.truthy(line:find("F,0," .. v2.id .. ",", 1, true) ~= nil, "kill sends note-off at sample 0: " .. line)
+        H.truthy(v2:isDead(), "killed voice is dead")
+    end },
+
+    { "CUSTOM synth: FX edits resend the patch only when it changed; live edits mirror to aux", function()
+        local M = H.fresh({ realSynth = true })
+        local S, L = M.Synth, M.Looper
+        local BW = require("src.synth.backend_web")
+        BW._forceAvailable = true
+        S:selectBackend("web")
+        local emitted = {}
+        S.backend:init(S, { emit = function(line) emitted[#emitted + 1] = line end })
+        H.files["_pockidsp_telem.txt"] =
+            "1,44100,1024,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1.0"
+        S:update(1 / 60)
+        local function count(pat)
+            local n = 0
+            for _, l in ipairs(emitted) do for _ in l:gmatch(pat) do n = n + 1 end end
+            return n
+        end
+        local trk = L.tracks[2]
+        local base = count("CP,")
+        S:configureTrackFx(trk); S:update(1 / 60)
+        local first = count("CP,") - base
+        H.truthy(first <= 13, "first FX sync sends the track's 13 values at most, no aux mirror (" .. first .. ")")
+        S:configureTrackFx(trk); S:configureTrackFx(trk); S:update(1 / 60)
+        H.eq(count("CP,") - base, first, "unchanged CUSTOM patch is not resent")
+        L:adjustTrackCustomParam(2, "bite", 1); S:update(1 / 60)
+        H.eq(count("CP,") - base, first + 26, "a live edit sends 13 values and mirrors them to aux")
+        H.truthy(count("CP,0,") >= 13, "aux bus mirror present")
+    end },
 }

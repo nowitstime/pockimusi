@@ -83,7 +83,7 @@ function Patches.step(def, state, delta)
     state.patch = ids[((Patches.indexOf(def, state.patch) - 1 + delta) % #ids) + 1]
     local patch = Synth.patches[state.patch]
     Synth:preparePatch(state.patch, def.VOICES)       -- generated now, not on the first note
-    Looper:showToast(def.shortName .. " PATCH: " .. (patch.full or patch.label))
+    Looper:showToast(def.shortName .. " PATCH: " .. (patch.full or patch.label), "blip")
     return patch
 end
 
@@ -106,7 +106,7 @@ end
 
 -- A short note to hear the patch (Track page). Stops any prior preview so
 -- stepping waveforms/patches is crisp and always routes through the active
--- track's custom synth & FX (falling back to aux bus if the track is muted).
+-- track's custom synth & FX (even when the track's recorded loop is muted).
 function Patches.preview(def, state, semis, vel, opts, length)
     if Patches._lastPreview then
         local prev = Patches._lastPreview
@@ -119,7 +119,7 @@ function Patches.preview(def, state, semis, vel, opts, length)
     end
     if not pOpts.track then
         local trk = Looper.tracks and Looper.tracks[Looper.activeTrack]
-        if trk and not trk.isLane and not trk.muted then
+        if trk and not trk.isLane then
             pOpts.track = trk
         end
     end

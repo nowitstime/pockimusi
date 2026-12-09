@@ -348,7 +348,8 @@ return {
         H.truthy(seen["SLIDE"], "its name as the title")
         H.hold("L1", "R1")
         seen = frame()
-        H.truthy((seen["L1+R1"] and seen["WIDE"]), "the label for both shoulders")
+        -- CLASSIC writes "L1+R1"; CORNERS draws the two caps
+        H.truthy(seen["WIDE"] and (seen["L1+R1"] or (seen["L1"] and seen["R1"])), "the label for both shoulders")
         H.release("L1", "R1")
     end },
 
@@ -394,7 +395,11 @@ return {
         H.truthy(seen["DOWN STROKE"], "the small line")
         H.truthy(seen["FIRST LINE"] and seen["SECOND LINE"], "further lines")
         H.truthy(seen["LEAD"], "its group in the capsule row")
-        H.truthy((seen["L1"] and seen["-"]) and (seen["R1"] and seen["-"]), "no shoulder labels of its own")
+        if require("src.ui.chrome").mockOpt.LAYOUT == "CORNERS" then
+            H.falsy(seen["L1"] or seen["R1"], "no shoulder labels of its own: the corners leave them out")
+        else
+            H.truthy((seen["L1"] and seen["-"]) and (seen["R1"] and seen["-"]), "no shoulder labels of its own")
+        end
         H.truthy(seen["B"] and seen["X"], "plain face labels")
     end },
 
@@ -421,7 +426,9 @@ return {
         H.tap("L2"); H.tap("B"); H.tap("L2")
         local seen = frame()
         H.truthy(seen["1 HIT"], "the lanes count the hit")
-        H.truthy(seen["REPEAT OFF"], "the drum view's capsules")
+        H.falsy(seen["0 HITS"], "empty drum lanes hide 0 HITS")
+        H.falsy(seen["NORMAL"], "at-rest NORMAL capsule hidden")
+        H.falsy(seen["REPEAT OFF"], "at-rest REPEAT OFF capsule hidden")
         H.truthy(seen["PAD X"] and seen["PAD A"], "its own D-pad labels")
         H.falsy(seen["FLAM"], "not the Drums' labels")
         H.truthy((seen["L1"] and seen["SOFT"]) and (seen["R1"] and seen["LOUD"]), "its own shoulder labels")
@@ -430,11 +437,11 @@ return {
     { "the five library instruments keep their views and labels", function()
         local M, frame = bootCapturing()
         local expect = {
-            drums = { "ACCENT", "RATCHET", "1/4", "1/8", "REPEAT OFF" },
-            harp  = { "bVI", "IVm", "OCT -", "OCT +" },
+            drums = { "ACCENT", "RATCHET", "1/4", "1/8" },
+            harp  = { "bVI", "IVm", "OCT -1", "OCT +1" },
             bass  = { "L5", "LEGATO", "STAC", "OCT -1", "PITCH TRACE", "GLIDE MEDIUM" },
             pad   = { "BRIGHT +", "SWELL", "OCT -1", "MOVE" },
-            lead  = { "NOTE", "UP-DN", "OCT -1", "PITCH TRACE" },
+            lead  = { "NOTE", "PEDAL", "OCT -1", "PITCH TRACE" },
         }
         for id, labels in pairs(expect) do
             playOn(M, 3, id)
@@ -443,9 +450,14 @@ return {
                 H.truthy(seen[label], id .. " shows " .. label)
             end
         end
+        playOn(M, 3, "drums")
+        H.hold("L1")
+        H.truthy(frame()["REPEAT 1/4"], "drums shows active repeat capsule when held")
+        H.release("L1")
         playOn(M, 3, "lead")
         H.hold("L1", "R1")
-        H.truthy((function(f) return f["L1+R1"] and f["RATE x2"] end)(frame()), "the Lead's both-shoulders label")
+        H.truthy((function(f) return f["RATE x2"] and (f["L1+R1"] or (f["L1"] and f["R1"])) end)(frame()),
+            "the Lead's both-shoulders label")
         H.release("L1", "R1")
     end },
 

@@ -22,7 +22,18 @@
 --     L1 / R1 tap      step back / on a box (the chord carries on)
 --     A held + D-pad   colour the chord behind the playhead
 --     Y                clear the box under the playhead (it doesn't move)
---   Both
+--   Both, X = LIST (TESTING > CHORDS: X, the default since 2026-12-06)
+--     X tap            opens the progression list, which stays open:
+--       D-pad          point at one (by mood): the other tracks play it, the
+--                      lane shows it as ghosts
+--       L1 / R1        the rhythm: ONE A BAR, TWO A BAR, LONG-SHORT, SLOW
+--       A              more progressions (the next page)
+--       B              stamp it (and close the list). An empty lane gets it
+--                      from bar 1, repeated to fill, and grows when one pass
+--                      needs more bars; else one pass from the box under the
+--                      playhead. The rhythm sets GRID (half bars or bars).
+--       X              close
+--   Both, X = WHEEL (as before)
 --     X held           the progression wheel: point at one to hear it on the
 --                      other tracks; L1 / R1 flip the page; let go = picked
 --     X tap            stamp the picked progression from the box under the
@@ -74,6 +85,32 @@ local Lane = {
     WHEEL_SHORT = { ["JAZZ ii-V-I"] = "JAZZ", ["ROYAL ROAD"] = "ROYAL", ["BITTERSWEET"] = "BITTER",
                     ["SAD POP"] = "SAD POP", ["BLUES 8"] = "BLUES" },
 
+    -- The progression list (X = LIST): rhythms, in bars a chord (the
+    -- pattern repeats through the progression), and mood names
+    RHYTHMS = { "ONE A BAR", "TWO A BAR", "LONG-SHORT", "SLOW" },
+    RHYTHM_BARS = { ["ONE A BAR"] = { 1 }, ["TWO A BAR"] = { 0.5 }, ["LONG-SHORT"] = { 1.5, 0.5 }, SLOW = { 2 } },
+    RHYTHM_LABELS = { SLOW = "SLOW: 2 BARS EACH" },
+    MOODS = { POP = "BRIGHT", ["50S"] = "SWEET", ["SAD POP"] = "WISTFUL", ROCK = "DRIVING",
+              ["JAZZ ii-V-I"] = "SMOOTH", ["ROYAL ROAD"] = "LONGING", MIXO = "ANTHEM", CANON = "GRAND",
+              DESCEND = "FALLING", HEROIC = "EPIC", BITTERSWEET = "TENDER", ["BLUES 8"] = "BLUESY" },
+
+    -- How often one chord goes to the next (fit glow): a rough table, by ear
+    MOVES = {
+        I    = { IV = .9, V = .9, vi = .8, ii = .6, iii = .4, bVII = .5, bVI = .4, iv = .4, I = .3 },
+        ii   = { V = .95, IV = .4, vi = .3, I = .3, bVII = .3, iii = .2, iv = .3, bVI = .2, ii = .2 },
+        iii  = { vi = .9, IV = .8, ii = .5, I = .3, V = .3 },
+        IV   = { V = .9, I = .8, ii = .5, vi = .5, iv = .6, bVII = .5, iii = .3, bVI = .3, IV = .2 },
+        V    = { I = .95, vi = .8, IV = .5, iii = .3, ii = .2, bVI = .4, V = .2 },
+        vi   = { IV = .9, ii = .7, V = .6, iii = .4, I = .5, bVII = .4, bVI = .4 },
+        bVI  = { bVII = .9, V = .6, I = .6, IV = .4, iv = .5 },
+        bVII = { I = .9, IV = .7, bVI = .4, V = .3 },
+        iv   = { I = .9, V = .6, bVII = .5, bVI = .4 },
+    },
+
+    -- TESTING switches (src/ui/chrome/modeplate.lua sets these)
+    X_MODE = "LIST",              -- CHORDS: X   "LIST" | "WHEEL"
+    DPAD_NAMES = true,            -- CHORDS: D-PAD   chord names (else numerals)
+
     ERASE = { B = { actions = { "B" }, label = "CHORDS" } },
 
     VIEW = {
@@ -98,6 +135,7 @@ function Lane:newState()
         patch = self.DEFAULT_PATCH,
         previewStyle = "STRUM",    -- PREVIEW row
         picked = "POP",            -- the progression a tap of X puts down
+        rhythm = "ONE A BAR",      -- the list's rhythm (X = LIST)
         wheelOpen = false,
         wheelPage = 1,
         hover = nil,               -- the progression the wheel points at
@@ -307,7 +345,7 @@ function Lane:setBars(state, track, bars)
         track.events = out
         Looper:touch(track)
     end
-    Looper:showToast(string.format("TRACK C: %d BARS%s", bars, newT > oldT and " (REPEATS WHAT IS THERE)" or ""))
+    Looper:showToast(string.format("TRACK C: %d BARS%s", bars, newT > oldT and " (REPEATED)" or ""), "state")
 end
 
 -- ---------------------------------------------------------------------------
@@ -360,7 +398,7 @@ function Lane:liveChange(state, track)
     state.flash.B = 1.0
     local soon = at > Looper:songTick()
     Looper:showToast(string.format("%s%s - %s%s", soon and "NEXT: " or "", Theory:chordName(chord), label,
-        rec and "" or " - LIVE, NOT RECORDED"))
+        rec and "" or " (LIVE)"), "blip")
 end
 
 -- ---------------------------------------------------------------------------
@@ -376,7 +414,7 @@ function Lane:stepWrite(state, track)
     Looper:seekLane(pos + len)
     state.flash.B = 1.0
     self:previewChord(state, track, chord)
-    Looper:showToast(string.format("%s: %s (%s)", self:posLabel(pos), Theory:chordName(chord), self:numeral(chord)))
+    Looper:showToast(string.format("%s: %s (%s)", self:posLabel(pos), Theory:chordName(chord), self:numeral(chord)), "blip")
 end
 
 -- L1 / R1 tap: back / on a box
@@ -397,7 +435,7 @@ function Lane:step(state, dir)
     end
     Looper:seekLane(target)
     local _, _, i = self:boxAt(state, Looper:lanePos())
-    Looper:showToast(string.format("BOX %d OF %d - %s", i + 1, self:boxCount(state), self:posLabel(Looper:lanePos())))
+    Looper:showToast(string.format("BOX %d OF %d - %s", i + 1, self:boxCount(state), self:posLabel(Looper:lanePos())), "blip")
 end
 
 -- Y: clear box `b` (from 0): the chords that start in it go. A chord
@@ -418,7 +456,7 @@ function Lane:clearBox(state, track, b, fresh)
         if fresh then
             local carried = self:activeAt(track, from)
             Looper:showToast(string.format("%s: NOTHING TO CLEAR%s", self:posLabel(from),
-                carried and (" (" .. Theory:chordName(carried.chord) .. " CARRIES ON)") or ""))
+                carried and (" (" .. Theory:chordName(carried.chord) .. " CARRIES ON)") or ""), "warn")
         end
         return
     end
@@ -429,7 +467,7 @@ function Lane:clearBox(state, track, b, fresh)
     self:setEvents(track, out)
     local names = {}
     for i, ev in ipairs(gone) do names[i] = Theory:chordName(ev.chord) end
-    Looper:showToast(string.format("%s CLEARED (%s)", self:posLabel(from), table.concat(names, " ")))
+    Looper:showToast(string.format("%s CLEARED (%s)", self:posLabel(from), table.concat(names, " ")), "warn")
 end
 
 -- ---------------------------------------------------------------------------
@@ -448,7 +486,7 @@ function Lane:applyColour(state, track, colour, fresh)
     local ev, i = self:targetChord(track)
     if not ev then
         state.colour = colour
-        Looper:showToast("NO CHORD HERE - NEW CHORDS: " .. colour)
+        Looper:showToast("NO CHORD HERE - NEW CHORDS: " .. colour, "warn")
         return
     end
     local chord = ChordKit:recolour(ev.chord, colour)
@@ -463,7 +501,7 @@ function Lane:applyColour(state, track, colour, fresh)
     self:setEvents(track, out)
     state.flash.A = 1.0
     if not Looper.playing then self:previewChord(state, track, chord) end
-    Looper:showToast(string.format("%s -> %s (%s)", Theory:chordName(ev.chord), Theory:chordName(chord), self:numeral(chord)))
+    Looper:showToast(string.format("%s -> %s (%s)", Theory:chordName(ev.chord), Theory:chordName(chord), self:numeral(chord)), "blip")
 end
 
 -- ---------------------------------------------------------------------------
@@ -474,8 +512,10 @@ function Lane:wheelPick(state, dir)
     return page[dir]
 end
 
-function Lane:setHover(state, track, name)
-    if name == state.hover then return end
+-- Point at a progression: the other tracks play it from the bar line (in
+-- the list's rhythm with X = LIST). `force` = again, for a new rhythm.
+function Lane:setHover(state, track, name, force)
+    if name == state.hover and not force then return end
     state.hover = name
     if not name then
         state.preview = nil
@@ -484,9 +524,11 @@ function Lane:setHover(state, track, name)
     local chords = self:progressionChords(state, name)
     local bar = Looper.BAR_TICKS
     state.preview = { chords = chords, start = math_floor(Looper:songTick() / bar) * bar, len = bar }
-    if not Looper.playing then self:previewChord(state, track, chords[1]) end
-    local p = self:progression(name)
-    Looper:showToast(string.format("%s: %s - LET GO OF X TO PICK", p.name, table.concat(p.romans, " ")))
+    if self.X_MODE == "LIST" then
+        local lens, total = self:rhythmLens(name, state.rhythm)
+        state.preview.lens, state.preview.total = lens, total
+    end
+    if not Looper.playing and not force then self:previewChord(state, track, chords[1]) end
 end
 
 function Lane:closeWheel(state)
@@ -517,8 +559,219 @@ function Lane:stamp(state, track)
         self:previewChord(state, track, ChordKit:chordData(self:chordFor(state, p.dirs[1])))
     end
     local cut = (n < #p.dirs) and string.format(" (%d OF %d FIT)", n, #p.dirs) or ""
-    Looper:showToast(string.format("STAMPED %s: BARS %d-%d - %s A CHORD%s", p.name, barOf(start),
-        barOf(math_max(start, pos - 1)), label, cut))
+    Looper:showToast(string.format("STAMPED %s: BARS %d-%d%s", p.name, barOf(start),
+        barOf(math_max(start, pos - 1)), cut), "state")
+end
+
+-- ---------------------------------------------------------------------------
+-- The progression list (X = LIST): tap X, point, pick a rhythm, B stamps
+-- ---------------------------------------------------------------------------
+-- Each chord's length (ticks) through progression `name` in `rhythm`, and
+-- one pass's length
+function Lane:rhythmLens(name, rhythm)
+    local p = self:progression(name)
+    local pat = self.RHYTHM_BARS[rhythm] or self.RHYTHM_BARS["ONE A BAR"]
+    local lens, total = {}, 0
+    for i = 1, #p.dirs do
+        lens[i] = math_floor(pat[((i - 1) % #pat) + 1] * Looper.BAR_TICKS + 0.5)
+        total = total + lens[i]
+    end
+    return lens, total
+end
+
+-- The GRID a rhythm sets: half bars when it has them, else a bar
+function Lane:rhythmGrid(rhythm)
+    for _, v in ipairs(self.RHYTHM_BARS[rhythm] or {}) do
+        if v % 1 ~= 0 then return 0.5 end
+    end
+    return 1
+end
+
+function Lane:rhythmLabel(rhythm)
+    return self.RHYTHM_LABELS[rhythm] or rhythm
+end
+
+function Lane:isEmpty(track)
+    return #chordEvents(track) == 0
+end
+
+-- Where a stamp of `name` in `rhythm` goes: { { pos, len, dir } }, the bars
+-- the lane grows to (or nil), and how many of the progression's chords fit.
+-- An empty lane: from bar 1, repeated to fill the lane, which grows to the
+-- smallest BARS one pass fits. Else one pass from the box under the
+-- playhead (boxes of the GRID the rhythm sets), cut at the lane's end.
+function Lane:stampPlan(state, track, name, rhythm)
+    local p = self:progression(name)
+    local lens, pass = self:rhythmLens(name, rhythm)
+    local BAR = Looper.BAR_TICKS
+    local laneT = Looper:getLaneTicks()
+    local empty = self:isEmpty(track)
+    local unit = math_floor(self:rhythmGrid(rhythm) * BAR + 0.5)
+    local start = empty and 0 or math_floor(Looper:lanePos() / unit) * unit
+    local grow
+    if empty and pass > laneT then
+        for _, b in ipairs(self.BARS) do
+            if b * BAR >= pass then grow = b; break end
+        end
+        grow = grow or self.BARS[#self.BARS]
+    end
+    local endT = grow and grow * BAR or laneT
+    local out, pos, i = {}, start, 1
+    while pos < endT do
+        local k = ((i - 1) % #p.dirs) + 1
+        out[#out + 1] = { pos = pos, len = math_min(lens[k], endT - pos), dir = p.dirs[k] }
+        pos = pos + lens[k]
+        i = i + 1
+        if not empty and i > #p.dirs then break end
+    end
+    return out, grow, math_min(#out, #p.dirs)
+end
+
+function Lane:openList(state, track)
+    state.wheelOpen = true
+    state.hover = nil
+    state.preview = nil
+    state.flash.X = 1.0
+end
+
+-- B in the list: stamp what it points at, then close
+function Lane:stampList(state, track)
+    local name = state.hover
+    if not name then
+        Looper:showToast("POINT AT ONE WITH THE D-PAD FIRST", "warn")
+        return
+    end
+    local p = self:progression(name)
+    local rhythm = state.rhythm
+    local plan, grow, fit = self:stampPlan(state, track, name, rhythm)
+    local running = Looper.playing
+    local entry = self:pushEdit(track, "STAMP")
+    entry.laneBars, entry.laneGrid = state.bars, state.grid
+    if grow then state.bars = grow end           -- an empty lane: nothing to repeat
+    state.grid = self:rhythmGrid(rhythm)
+    Looper:beginRecordingTake()
+    local laneT = Looper:getLaneTicks()
+    local last = 0
+    for _, st in ipairs(plan) do
+        self:write(track, ChordKit:chordData(self:chordFor(state, st.dir)), st.pos, st.len, "X")
+        last = st.pos + st.len
+    end
+    state.picked = name
+    state.flash.B = 1.0
+    state.spice, state.spiceKey = {}, nil
+    self:closeWheel(state)
+    if not running then
+        Looper:seekLane(last % laneT)
+        self:previewChord(state, track, ChordKit:chordData(self:chordFor(state, p.dirs[1])))
+    end
+    local first = plan[1] and plan[1].pos or 0
+    local cut = (fit < #p.dirs) and string.format(" (%d OF %d FIT)", fit, #p.dirs) or ""
+    Looper:showToast(string.format("STAMPED %s: BARS %d-%d%s%s", self.MOODS[name] or name, barOf(first),
+        barOf(math_max(first, last - 1)), cut, grow and (" - LANE NOW " .. grow .. " BARS") or ""), "state")
+end
+
+function Lane:updateList(state, track)
+    if Input.pressed.X then
+        self:closeWheel(state)
+        return
+    end
+    if Input.pressed.L1 or Input.pressed.R1 then
+        local i = 1
+        for k, r in ipairs(self.RHYTHMS) do if r == state.rhythm then i = k end end
+        i = ((i - 1 + (Input.pressed.L1 and -1 or 1)) % #self.RHYTHMS) + 1
+        state.rhythm = self.RHYTHMS[i]
+        if state.hover then self:setHover(state, track, state.hover, true) end
+        Looper:showToast("RHYTHM: " .. self:rhythmLabel(state.rhythm), "blip")
+    end
+    if Input.pressed.A then
+        state.wheelPage = (state.wheelPage % #self.WHEEL) + 1
+        self:setHover(state, track, nil)
+        Looper:showToast(string.format("MORE: PAGE %d OF %d", state.wheelPage, #self.WHEEL), "blip")
+    end
+    local dir = Input:get8WayDirection()
+    local name = dir ~= "NEUTRAL" and self:wheelPick(state, dir) or nil
+    if name then self:setHover(state, track, name) end
+    if Input.pressed.B then self:stampList(state, track) end
+end
+
+-- ---------------------------------------------------------------------------
+-- What the page shows (the ORBIT and GRID views, the compass)
+-- ---------------------------------------------------------------------------
+-- The box B lands on: running, the next line (Lane:landing); stopped, the
+-- box under the playhead. Its index (from 1) and start.
+function Lane:target(state)
+    local pos = Looper:lanePos()
+    if Looper.playing then pos = Looper:lanePos((self:landing(state))) end
+    local s, _, i = self:boxAt(state, pos)
+    return i + 1, s
+end
+
+local function romanOf(chord)
+    return chord and ((chord.dirKey and ChordKit.ROMAN_LABELS[chord.dirKey]) or chord.roman)
+end
+
+function Lane:move(a, b)
+    return (self.MOVES[a] and self.MOVES[a][b]) or 0.1
+end
+
+-- Fit glow: how well each D-pad chord sits between the chord before the box
+-- B writes and the one after it: { [dirKey] = "hi" | "mid" | "lo" }, or nil
+-- on an empty lane
+function Lane:fitScores(state, track)
+    local list = chordEvents(track)
+    if #list == 0 then return nil end
+    local tb = self:target(state)
+    local unit = self:unit(state)
+    local laneT = Looper:getLaneTicks()
+    local from = (tb - 1) * unit
+    local to = math_min(from + unit, laneT)
+    local prev, nxt
+    for i = #list, 1, -1 do
+        if list[i].tick < from then prev = list[i]; break end
+    end
+    prev = prev or list[#list]              -- before the first, the last carries round
+    if prev.tick >= from and prev.tick < to then prev = nil end
+    for _, ev in ipairs(list) do
+        if ev.tick >= to then nxt = ev; break end
+    end
+    nxt = nxt or list[1]
+    if nxt.tick >= from and nxt.tick < to then nxt = nil end
+    local p, n = romanOf(prev and prev.chord), romanOf(nxt and nxt.chord)
+    local out = {}
+    for _, d in ipairs(DIRS) do
+        local r = ChordKit.ROMAN_LABELS[d]
+        local sc = (p and self:move(p, r) or 0.5) * (n and self:move(r, n) or 0.5)
+        out[d] = (sc >= 0.4) and "hi" or ((sc >= 0.15) and "mid" or "lo")
+    end
+    return out
+end
+
+-- The lane's chords as a path through the compass: their directions, the
+-- one playing (index), and how far through it the playhead is (0..1)
+function Lane:lanePath(state, track)
+    local list = chordEvents(track)
+    local dirs, idx = {}, {}
+    for _, ev in ipairs(list) do
+        if ev.chord.dirKey then
+            dirs[#dirs + 1] = ev.chord.dirKey
+            idx[ev] = #dirs
+        end
+    end
+    local pos = Looper:lanePos()
+    local ev = self:activeAt(track, pos)
+    local cur = ev and idx[ev]
+    local frac = 0
+    if ev then
+        local laneT = Looper:getLaneTicks()
+        local nxt
+        for i, e in ipairs(list) do
+            if e == ev then nxt = list[(i % #list) + 1] end
+        end
+        local len = nxt and ((nxt.tick - ev.tick) % laneT) or laneT
+        if len == 0 then len = laneT end
+        frac = ((pos - ev.tick) % laneT) / len
+    end
+    return dirs, cur, frac
 end
 
 -- ---------------------------------------------------------------------------
@@ -542,20 +795,33 @@ end
 function Lane:updateInput(dt, state, track)
     shoulderTaps(state)
 
-    -- X: hold for the wheel, tap to stamp
-    if Input.pressed.X then state.xOwned = true end
+    -- X = LIST: a tap opens the progression list, which has the buttons
+    -- while it is open
+    if self.X_MODE == "LIST" then
+        state.xOwned, state.xHeld = false, 0.0
+        if state.wheelOpen then
+            self:updateList(state, track)
+            return
+        end
+        if Input.pressed.X then
+            self:openList(state, track)
+            return
+        end
+    end
+
+    -- X = WHEEL: hold for the wheel, tap to stamp
+    if self.X_MODE ~= "LIST" and Input.pressed.X then state.xOwned = true end
     if Input.down.X and state.xOwned then
         state.xHeld = state.xHeld + dt
         if not state.wheelOpen and state.xHeld >= self.TAP then
             state.wheelOpen = true
             state.hover = nil
-            Looper:showToast("WHEEL: POINT AT A PROGRESSION - L1 / R1: MORE")
         end
         if state.wheelOpen then
             if Input.pressed.L1 or Input.pressed.R1 then
                 state.wheelPage = (state.wheelPage % #self.WHEEL) + 1
                 self:setHover(state, track, nil)
-                Looper:showToast(string.format("WHEEL PAGE %d OF %d", state.wheelPage, #self.WHEEL))
+                Looper:showToast(string.format("WHEEL PAGE %d OF %d", state.wheelPage, #self.WHEEL), "blip")
             end
             local dir = Input:get8WayDirection()
             local name = dir ~= "NEUTRAL" and self:wheelPick(state, dir) or nil
@@ -568,9 +834,7 @@ function Lane:updateInput(dt, state, track)
             if state.wheelOpen then
                 if state.hover then
                     state.picked = state.hover
-                    Looper:showToast(string.format("PICKED %s - TAP X TO PUT IT DOWN", state.picked))
-                else
-                    Looper:showToast("WHEEL CLOSED - " .. state.picked .. " STAYS PICKED")
+                    Looper:showToast("PICKED " .. state.picked, "blip", require("src.toast").HINT_STAMP)
                 end
                 self:closeWheel(state)
             else
@@ -638,17 +902,33 @@ function Lane:updateVisuals(dt, state, controlsBlocked, isActive)
     wheel = state.wheelOpen
 
     local dpad = self.VIEW.dpad
+    local list = self.X_MODE == "LIST"
     for _, d in ipairs(DIRS) do dpad[d] = nil end
-    if wheel then
+    if wheel and list then
+        local page = self.WHEEL[state.wheelPage] or self.WHEEL[1]
+        for d, name in pairs(page) do dpad[d] = self.MOODS[name] or name end
+    elseif wheel then
         local page = self.WHEEL[state.wheelPage] or self.WHEEL[1]
         for d, name in pairs(page) do dpad[d] = self.WHEEL_SHORT[name] or name end
         dpad.NEUTRAL = "P" .. state.wheelPage
+    elseif colouring then
+        for k, v in pairs(WHEEL_LABELS) do dpad[k] = v end
+    elseif self.DPAD_NAMES then
+        for _, d in ipairs(DIRS) do dpad[d] = Theory:chordName(self:chordFor(state, d)) end
     else
-        for k, v in pairs(colouring and WHEEL_LABELS or ROMAN_LABELS) do dpad[k] = v end
+        for k, v in pairs(ROMAN_LABELS) do dpad[k] = v end
     end
     local face = self.VIEW.face
-    face.Y = "CLEAR"
-    face.X = "STAMP"
+    if list then
+        if wheel then
+            face.B, face.A, face.Y, face.X = "STAMP", "MORE", "", "CLOSE"
+            self.VIEW.l1, self.VIEW.r1, self.VIEW.both = "< RHYTHM", "RHYTHM >", nil
+            return
+        end
+        face.B, face.A, face.Y, face.X = "CHORD", "COLOUR", "CLEAR", "PROGS"
+    else
+        face.B, face.A, face.Y, face.X = "WRITE", "COLOUR", "CLEAR", "STAMP"
+    end
     if wheel then
         self.VIEW.l1, self.VIEW.r1, self.VIEW.both = "PAGE", "PAGE", nil
     elseif Looper.playing then
@@ -737,19 +1017,14 @@ function Lane:cycleSetting(state, key, delta)
         self:setBars(state, Looper:getLane(), step(self.BARS, state.bars, delta))
     elseif key == "GRID" then
         state.grid = step(self.GRIDS, state.grid, delta)
-        local _, label = self:unit(state)
-        Looper:showToast("ONE BOX = " .. label .. " - B AND STAMPS WRITE " .. label .. " A CHORD")
     elseif key == "PREVIEW" then
         state.previewStyle = step(self.PREVIEWS, state.previewStyle, delta)
-        Looper:showToast("PREVIEW: " .. state.previewStyle .. (state.previewStyle ~= "OFF" and " - WHEN WRITING WITH THE CLOCK STOPPED" or ""))
         self:previewChord(state, Looper:getLane(), ChordKit:chordData(self:chordFor(state, "NEUTRAL")), 0.7)
     elseif key == "COLOUR" then
         state.colour = step(Theory.COLOURS, state.colour, delta)
-        Looper:showToast("NEW CHORDS: " .. state.colour)
     elseif key == "SPICE" then
         state.spiceLevel = step(ChordKit.SPICES, state.spiceLevel, delta)
         state.spice, state.spiceKey = {}, nil
-        Looper:showToast("SPICE: " .. state.spiceLevel .. (state.spiceLevel ~= "OFF" and " - RANDOM COLOURS ON PLAYBACK" or ""))
     end
 end
 
@@ -802,7 +1077,7 @@ function Lane:spans(state, track)
 end
 
 function Lane:getDpadSubtitle(state)
-    if state.wheelOpen then return "PROGRESSION" end
+    if state.wheelOpen then return self.X_MODE == "LIST" and "PROGRESSIONS" or "PROGRESSION" end
     if Input.down.A then return "COLOUR" end
     return Looper.playing and "CHORD" or "CHORD (B WRITES)"
 end
@@ -812,7 +1087,7 @@ end
 -- ---------------------------------------------------------------------------
 function Lane:saveState(state)
     return { bars = state.bars, grid = state.grid, colour = state.colour, spice = state.spiceLevel, patch = state.patch,
-             preview = state.previewStyle, picked = state.picked }
+             preview = state.previewStyle, picked = state.picked, rhythm = state.rhythm }
 end
 
 function Lane:loadState(state, data)
@@ -834,6 +1109,9 @@ function Lane:loadState(state, data)
     end
     for _, p in ipairs(ChordKit.PROGRESSIONS) do
         if data.picked == p.name then state.picked = p.name end
+    end
+    for _, r in ipairs(self.RHYTHMS) do
+        if data.rhythm == r then state.rhythm = r end
     end
     Patches.load(self, state, data.patch)
 end

@@ -51,23 +51,25 @@ function Chrome:drawCenterStage()
     -- Frame: the instrument's dark stage, sky and halo while playing; the
     -- chamfered moonlit plate on settings pages
     local mockD = self.MOCK_PAGES[mode] and not songPage
+    local G = self:geom()
+    local SH = G.stageH                -- the stage's height (CORNERS: no strip inside)
     local borderCol = (mode == "NORMAL") and Config.shade(instCol, 0.45) or (Config.MODE_COLORS[mode] or C.GRID)
     if Song.recording and playMode then borderCol = C.RED end
     if mockD then
         self:mockModeBackdrop(def, instCol, mode)
     else
-    self:drawFrame(8, 50, 624, 306, borderCol, 1)
+    self:drawFrame(8, 50, 624, SH, borderCol, 1)
     self.haloDrawn = false
     if playMode and not songPage then
-        self.haloDrawn = self:drawStageMood(def, instCol, 102, 188, 538, 188)
+        self.haloDrawn = self:drawPlayStage(def, instCol, 102, 188, 538, 188)
     end
     if mode == "ERASE" or mode == "NEW" then
         self:setColor(C.RED, 0.07)
-        love.graphics.rectangle("fill", 9, 51, 622, 304, 6, 6)
+        love.graphics.rectangle("fill", 9, 51, 622, SH - 2, 6, 6)
     end
     self:setColor(borderCol)
     love.graphics.setLineWidth((mode == "NORMAL" and not Song.recording) and 1 or 2)
-    love.graphics.rectangle("line", 8, 50, 624, 306, 6, 6)
+    love.graphics.rectangle("line", 8, 50, 624, SH, 6, 6)
     love.graphics.setLineWidth(1)
     if self.drawStageOrnament and playMode then
         self:drawStageOrnament(8, 50, 624, 272, Config.shade(instCol, 0.75), false)
@@ -88,46 +90,9 @@ function Chrome:drawCenterStage()
     end
     end -- mockD
 
-    -- Shoulder capsules
+    -- Shoulder capsules (CORNERS: the top bar's corners have them instead)
     local lOn, rOn = Input.down.L1, Input.down.R1
-    local l1Label, r1Label = "L1: -", "R1: +"
-    if songPage and Song:writing() then
-        l1Label, r1Label = "L1: < STEP", "R1: STEP >"
-    elseif songRows then
-        l1Label, r1Label = "L1: < STEP", "R1: STEP >"
-    elseif songPage then
-        l1Label, r1Label = "L1: FADE OUT", "R1: FADE IN"
-    elseif mode == "TRACK" and track.isLane then
-        l1Label, r1Label = "L1: -", "R1: -"
-    elseif mode == "TRACK" then
-        l1Label, r1Label = "L1: < INSTRUMENT", "R1: INSTRUMENT >"
-    elseif mode == "TRANSPORT" then
-        l1Label, r1Label = "L1: BPM -", "R1: BPM +"
-    elseif mode == "MIX" then
-        l1Label, r1Label = "L1: MST -", "R1: MST +"
-    elseif mode == "ERASE" then
-        l1Label, r1Label = "L1: UNDO", "R1: -"
-    elseif mode == "NEW" then
-        l1Label, r1Label = "L1: -", "R1: -"
-    else
-        -- playing: the view's own labels, then the instrument's VIEW over them
-        if kind == "drums" then
-            l1Label, r1Label = "L1: 1/4", "R1: 1/8"
-        elseif kind == "harp" then
-            l1Label, r1Label = "L1: OCT -", "R1: OCT +"
-        elseif kind == "lead" and lOn and rOn then
-            l1Label, r1Label = "L1+R1: RATE x2", "L1+R1: RATE x2"
-        elseif kind == "lab" then
-            l1Label, r1Label = "L1: -", "R1: -"
-        else
-            l1Label, r1Label = "L1: OCT -1", "R1: OCT +1"
-        end
-        if view.l1 then l1Label = "L1: " .. view.l1 end
-        if view.r1 then r1Label = "R1: " .. view.r1 end
-        if view.both and lOn and rOn then
-            l1Label, r1Label = "L1+R1: " .. view.both, "L1+R1: " .. view.both
-        end
-    end
+    local l1Label, r1Label = self:shoulderLabels(def, state, track, mode)
     -- Shoulder tabs: the button as a keycap, then what it does; a held
     -- shoulder fills solid and its word goes bold
     local function shoulder(x, label, on, right)
@@ -162,7 +127,7 @@ function Chrome:drawCenterStage()
         self:setColor(on and C.BG or C.TEXT)
         if on then self:printBold(text, math_floor(tx), ty) else love.graphics.print(text, math_floor(tx), ty) end
     end
-    if not (mode == "TRACK" and not songRows) then
+    if not (mode == "TRACK" and not songRows) and not G.floor then
         shoulder(18, l1Label, lOn)
         shoulder(510, r1Label, rOn, true)
     end
@@ -223,7 +188,8 @@ function Chrome:drawCenterStage()
     if mockD then
         self:mockDpad(102, 188, dpadLabels, instCol, false)
     else
-    self:drawStarDpad(102, 188, dpadLabels, accent, activeDir, guideDir)
+    local deco = playMode and def.isLane and not songPage and self:laneCompassDeco(def, state, track) or nil
+    self:drawStarDpad(102, 188, dpadLabels, accent, activeDir, guideDir, deco)
     end
     -- a PLATE page leaves out a face ring with nothing on it (Fresh)
     local faceEmpty = true
@@ -314,8 +280,57 @@ function Chrome:drawCenterStage()
         self:drawInstrumentVisualizer(def, state, track, instCol, t)
     end
 
-    -- Bottom Integrated Footer Strip (y: 322..355)
+    -- Bottom Integrated Footer Strip (y: 322..355; CORNERS: none, the floor has it)
     self:drawFooterStrip(def)
+end
+
+-- What L1 and R1 do on this page, as "L1: WORD" / "R1: WORD" ("-" = nothing)
+function Chrome:shoulderLabels(def, state, track, mode)
+    local lOn, rOn = Input.down.L1, Input.down.R1
+    local playMode = self:isPlayMode(mode)
+    local songPage = Song.page and playMode
+    local songRows = Song.page and mode == "TRACK"
+    local kind = self:viewKind(def)
+    local view = def.VIEW or {}
+    local l1Label, r1Label = "L1: -", "R1: +"
+    if songPage and Song:writing() then
+        l1Label, r1Label = "L1: < STEP", "R1: STEP >"
+    elseif songRows then
+        l1Label, r1Label = "L1: < STEP", "R1: STEP >"
+    elseif songPage then
+        l1Label, r1Label = "L1: FADE OUT", "R1: FADE IN"
+    elseif mode == "TRACK" and track.isLane then
+        l1Label, r1Label = "L1: -", "R1: -"
+    elseif mode == "TRACK" then
+        l1Label, r1Label = "L1: < INSTRUMENT", "R1: INSTRUMENT >"
+    elseif mode == "TRANSPORT" then
+        l1Label, r1Label = "L1: BPM -", "R1: BPM +"
+    elseif mode == "MIX" then
+        l1Label, r1Label = "L1: MST -", "R1: MST +"
+    elseif mode == "ERASE" then
+        l1Label, r1Label = "L1: UNDO", "R1: -"
+    elseif mode == "NEW" then
+        l1Label, r1Label = "L1: -", "R1: -"
+    else
+        -- playing: the view's own labels, then the instrument's VIEW over them
+        if kind == "drums" then
+            l1Label, r1Label = "L1: 1/4", "R1: 1/8"
+        elseif kind == "harp" then
+            l1Label, r1Label = "L1: OCT -1", "R1: OCT +1"
+        elseif kind == "lead" and lOn and rOn then
+            l1Label, r1Label = "L1+R1: RATE x2", "L1+R1: RATE x2"
+        elseif kind == "lab" then
+            l1Label, r1Label = "L1: -", "R1: -"
+        else
+            l1Label, r1Label = "L1: OCT -1", "R1: OCT +1"
+        end
+        if view.l1 then l1Label = "L1: " .. view.l1 end
+        if view.r1 then r1Label = "R1: " .. view.r1 end
+        if view.both and lOn and rOn then
+            l1Label, r1Label = "L1+R1: " .. view.both, "L1+R1: " .. view.both
+        end
+    end
+    return l1Label, r1Label
 end
 
 function Chrome:getControlLabels(def, state, mode)
@@ -325,19 +340,22 @@ function Chrome:getControlLabels(def, state, mode)
     local flashMap = {}
     local activeMap = {}
 
-    -- The face buttons mute tracks 1-4 (Mix page and live FX): a muted one is lit
-    -- (song mode: a mute waiting for the next bar shows as it will be, with a ">")
+    -- The face buttons mute tracks 1-4 (Mix page and live FX): each names its track
+    -- ("2 HARP"), and activeMap says which are muted. drawCircleFaceButtons colours
+    -- them by track. Song mode: a mute waiting for the next bar shows as it will be,
+    -- with a ">" after the number.
     local function muteLabels()
         local labels = {}
-        for btn, slot in pairs({ B = 1, A = 2, Y = 3, X = 4 }) do
-            local muted = Looper.tracks[slot].muted
+        for btn, slot in pairs(self.MUTE_SLOTS) do
+            local t = Looper.tracks[slot]
+            local name = t.shortName or t.name or "TRK"
             local pending = Song.pendingMutes[slot]
             if pending ~= nil then
-                labels[btn] = pending and ("M" .. slot .. " >M") or ("M" .. slot .. " >ON")
+                labels[btn] = slot .. "> " .. name
                 activeMap[btn] = pending
             else
-                labels[btn] = muted and ("M" .. slot .. " [M]") or ("M" .. slot)
-                activeMap[btn] = muted
+                labels[btn] = slot .. " " .. name
+                activeMap[btn] = t.muted
             end
         end
         return labels
@@ -421,7 +439,7 @@ function Chrome:getInstrumentLabels(def, state)
         faceLabels = { B = "HOLD", A = "LEGATO", Y = "STAC", X = "ACCENT" }
     elseif kind == "lead" then
         dpadLabels = { NEUTRAL = "1", DOWN = "L5", DOWN_LEFT = "2", LEFT = "3", UP_LEFT = "4", UP = "5", UP_RIGHT = "6", RIGHT = "7", DOWN_RIGHT = "8" }
-        faceLabels = { B = "NOTE", A = "ARP UP", Y = "ARP DOWN", X = "UP DOWN" }
+        faceLabels = def.getFaceLabels and def:getFaceLabels(state) or { B = "NOTE", A = "ARP UP", Y = "ARP DOWN", X = "PEDAL" }
         if state.arpBtn then activeMap[state.arpBtn] = true end
     elseif kind == "pad" then
         dpadLabels = { UP = "BRIGHT +", DOWN = "BRIGHT -", LEFT = "MOVE -", RIGHT = "MOVE +" }

@@ -26,7 +26,7 @@ return function(Chrome)
 
 -- ============================================================================
 -- LEAD VIEW: sounding note, the arp's ladder (one dot per step of a pass,
--- the playing one lit), pitch trace of the last 1.2 s
+-- showing rests, accents, octave jumps, and slides), pitch trace of the last 1.2 s
 -- ============================================================================
 function Chrome:drawLeadView(def, state, track, col)
     local C = Config.COLORS
@@ -48,12 +48,15 @@ function Chrome:drawLeadView(def, state, track, col)
 
     local patch = def:getPatch(state)
     local rate = state.rate .. (state.arpDouble and " x2" or "")
-    self:drawCapsuleRow(320, 166, 16, {
+    local caps = {
         { patch and patch.label or "?", C.GRID, C.PANEL_HI, col },
-        { "ARP " .. rate, state.arpBtn and col or C.GRID, state.arpBtn and col or C.PANEL_HI, state.arpBtn and C.BG or C.MUTED },
-        { Harmony:followChip(state.follow),
-          C.GRID, C.PANEL_HI, state.follow and C.CYAN or C.DIM },
-    })
+    }
+    if state.register and state.register ~= "MID" then
+        caps[#caps + 1] = { state.register, C.GRID, C.PANEL_HI, C.TEXT }
+    end
+    caps[#caps + 1] = { "ARP " .. rate, state.arpBtn and col or C.GRID, state.arpBtn and col or C.PANEL_HI, state.arpBtn and C.BG or C.MUTED }
+    caps[#caps + 1] = { Harmony:followChip(state.follow), C.GRID, C.PANEL_HI, state.follow and C.MUTED or C.DIM }
+    self:drawCapsuleRow(320, 166, 16, caps)
 
     -- Arp ladder: one pass of the sequence a press would play (or is playing)
     local ox, oy, ow, oh = 212, 188, 216, 50
@@ -61,30 +64,70 @@ function Chrome:drawLeadView(def, state, track, col)
     love.graphics.rectangle("fill", ox, oy, ow, oh, 4, 4)
     self:setColor(C.GRID)
     love.graphics.rectangle("line", ox, oy, ow, oh, 4, 4)
-    local mode = def.ARP_MODES[state.arpBtn or "A"]
-    local seq = def:arpSequence(state, mode, state.activeDegree or 1)
-    local lo, hi = seq[1], seq[1]
-    for _, r in ipairs(seq) do lo, hi = math_min(lo, r), math_max(hi, r) end
-    local n = #seq
-    local px, py = {}, {}
-    for i, r in ipairs(seq) do
-        px[i] = ox + 12 + (i - 0.5) / n * (ow - 24)
-        py[i] = oy + oh - 9 - ((hi > lo) and ((r - lo) / (hi - lo)) or 0.5) * (oh - 18)
-    end
-    self:setColor(col, state.arpBtn and 0.45 or 0.2)
-    for i = 2, n do love.graphics.line(px[i - 1], py[i - 1], px[i], py[i]) end
-    for i = 1, n do
-        local lit = state.arpBtn and state.arpPos == i - 1
-        if lit then
-            self:drawStarGlint(px[i], py[i], 6.5, C.TEXT, 1.0)
-        else
-            self:setColor(col, state.arpBtn and 0.9 or 0.45)
-            love.graphics.circle("fill", px[i], py[i], 2.4)
+
+    local steps = def:arpPreviewSteps(state, state.arpBtn or "A", state.activeDegree or 1)
+    local degCount = #(def:getPattern(state).degrees)
+    local lo, hi
+    local vals = {}
+    for i, s in ipairs(steps) do
+        if not s.rest then
+            local v = s.rung + (s.oct or 0) * degCount
+            vals[i] = v
+            lo = lo and math_min(lo, v) or v
+            hi = hi and math_max(hi, v) or v
         end
     end
+    lo, hi = lo or 0, hi or 0
+
+    local n = #steps
+    local px, py = {}, {}
+    local baseY = oy + oh - 9
+    for i, s in ipairs(steps) do
+        px[i] = ox + 12 + (i - 0.5) / n * (ow - 24)
+        if s.rest then
+            py[i] = baseY
+        else
+            local norm = (hi > lo) and ((vals[i] - lo) / (hi - lo)) or 0.5
+            py[i] = baseY - norm * (oh - 20)
+        end
+    end
+
+    -- Connecting lines between consecutive active steps (slide segments drawn bold)
+    for i = 2, n do
+        if not steps[i - 1].rest and not steps[i].rest then
+            if steps[i - 1].slide then
+                love.graphics.setLineWidth(2.0)
+                self:setColor(col, state.arpBtn and 0.9 or 0.55)
+            else
+                love.graphics.setLineWidth(1.0)
+                self:setColor(col, state.arpBtn and 0.45 or 0.22)
+            end
+            love.graphics.line(px[i - 1], py[i - 1], px[i], py[i])
+        end
+    end
+    love.graphics.setLineWidth(1.0)
+
+    -- Step markers: rests = faint hollow rings, accents = brighter/larger dots
+    for i, s in ipairs(steps) do
+        local lit = state.arpBtn and state.arpPos == i - 1
+        if s.rest then
+            self:setColor(col, lit and 0.55 or 0.22)
+            love.graphics.circle("line", px[i], py[i], 1.8)
+        elseif lit then
+            self:drawStarGlint(px[i], py[i], s.accent and 7.5 or 6.5, C.TEXT, 1.0)
+        elseif s.accent then
+            self:setColor(col, state.arpBtn and 1.0 or 0.65)
+            love.graphics.circle("fill", px[i], py[i], 3.0)
+        else
+            self:setColor(col, state.arpBtn and 0.85 or 0.42)
+            love.graphics.circle("fill", px[i], py[i], 2.1)
+        end
+    end
+
     love.graphics.setFont(self.fontTiny)
     self:setColor(C.DIM)
-    love.graphics.print(state.pattern, ox + 5, oy + 3)
+    local header = state.pattern .. " - " .. (state.style or "CLASSIC")
+    love.graphics.print(header, ox + 5, oy + 3)
 
     self:drawPitchTrace(def, state, col, 244, 34)
 end

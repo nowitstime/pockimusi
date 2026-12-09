@@ -71,6 +71,10 @@ end
 function BackendNative:_eventSample(facade, explicit)
     return eventSampleOf(facade, explicit)
 end
+-- The engine's current sample and rate, in the same space as _eventSample
+function BackendNative:_eventClock()
+    return self:getSamplePos(), Config.SAMPLE_RATE or 44100
+end
 function BackendNative:_sendNoteOff(at, vid, dt)
     if self._lib and self._eng then self._lib.pocki_cmd_note_off(self._eng, at, vid, dt) end
 end
@@ -165,6 +169,8 @@ end
 function BackendNative:init(facade, opts)
     opts = opts or {}
     self:shutdown()
+    self._customSent = nil
+    self._hasCustomCmd = nil
 
     local lib, path = loadNativeLib()
     if not lib then
@@ -324,7 +330,6 @@ function BackendNative:trigger(facade, soundName, pitchSemis, volume, decayMod, 
             local offAt = base + math.floor(Config.SAMPLE_RATE * 0.025)
             self._lib.pocki_cmd_note_off(self._eng, offAt, v.id, v.releaseTime)
             v._schedRelDelay = 0.025
-            v._schedDamp = v.releaseTime
         end
         return v
     end
@@ -404,20 +409,44 @@ function BackendNative:configureTrackFx(_facade, track)
             self._lib.pocki_cmd_track_fx(self._eng, track.slot, s - 1, fxIdx, on, p0)
         end
     end
+    -- The track's CUSTOM synth only when it changed since last sent (this runs
+    -- on every FX edit, session restore and pattern switch, for all tracks)
     if track.custom then
-        self:syncCustomPatch(_facade, track.slot, track.custom)
+        self:_sendCustomPatch(track.slot, track.custom, false, false)
     end
 end
 
+-- A live CUSTOM edit: always sent, and mirrored to the aux bus (0) so a
+-- preview of the patch there hears it too
 function BackendNative:syncCustomPatch(_facade, trackSlot, custom)
+    self:_sendCustomPatch(trackSlot, custom, true, true)
+end
+
+function BackendNative:_sendCustomPatch(trackSlot, custom, force, mirror)
     if not (self._eng and trackSlot and custom) then return end
-    if not pcall(function() return self._lib.pocki_cmd_custom_param end) then return end
+    if self._hasCustomCmd == nil then
+        self._hasCustomCmd = pcall(function() return self._lib.pocki_cmd_custom_param end)
+    end
+    if not self._hasCustomCmd then return end
     local resolved = Catalog.resolveCustomCParams(custom)
+    self._customSent = self._customSent or {}
+    local sent = self._customSent[trackSlot]
+    if not force and sent then
+        local same = true
+        for cIdx = 0, 12 do
+            if sent[cIdx] ~= (resolved[cIdx] or 0.0) then same = false; break end
+        end
+        if same then return end
+    end
+    sent = sent or {}
+    self._customSent[trackSlot] = sent
     for cIdx = 0, 12 do
         local val = resolved[cIdx] or 0.0
+        sent[cIdx] = val
         self._lib.pocki_cmd_custom_param(self._eng, trackSlot, cIdx, val)
-        -- Mirror to aux bus (0 -> bus 4) so muted-track/aux previews always hear live edits
-        self._lib.pocki_cmd_custom_param(self._eng, 0, cIdx, val)
+        if mirror and trackSlot ~= 0 then
+            self._lib.pocki_cmd_custom_param(self._eng, 0, cIdx, val)
+        end
     end
 end
 
@@ -429,12 +458,8 @@ function BackendNative:syncMix(_facade, state)
     if state.fxLowPass    then mask = mask + LIVE_LP end
     if state.fxBitcrush   then mask = mask + LIVE_CRUSH end
 
-    local Looper = package.loaded["src.looper"]
-    local beatPhase = 0.0
-    if Looper and Looper.playing then
-        local ppqn = Looper.PPQN or 480
-        beatPhase = ((Looper.tick or 0.0) % ppqn) / ppqn
-    end
+    local beatPhase, barBits = V2Voice.transportPhase(package.loaded["src.looper"])
+    mask = mask + barBits
 
     self._lib.pocki_cmd_master(
         self._eng,
@@ -518,6 +543,7 @@ end
 
 function BackendNative:panic(_facade)
     self._voices = {}
+    self._customSent = nil
     if self._eng then
         self._lib.pocki_reset(self._eng)
     end

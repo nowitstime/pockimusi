@@ -111,6 +111,7 @@ for _, part in ipairs({
     "drums",
     "trackpage",
     "modeplate",
+    "moonstage",
     "ornament",
     "motion",
     "boot",
@@ -118,18 +119,22 @@ for _, part in ipairs({
     "starrack",
     "transport",
     "footer",
+    "corners",
     "tapedeck",
     "bass",
     "panels",
     "strum",
     "lead",
     "lane",
+    "laneorbit",
     "pad",
     "electronic",
     "song",
     "menu",
     "menu_bench",
     "menu_export",
+    "menu_stats",
+    "menu_help",
     "soundcheck",
     "stats",
 }) do
@@ -140,7 +145,8 @@ function Chrome:drawScreen()
     if self.motionUpdate then self:motionUpdate() end
     -- while the boot screen hides everything, draw only it (TEST: BOOT SCREEN)
     if self.bootCovering and self:bootCovering() then return self:drawBoot() end
-    self:drawTopBar()
+    local floor = self:geom().floor
+    if floor then self:drawCornersTopBar() else self:drawTopBar() end
     -- a page that just opened rises and fades in (TEST: MOTION)
     local rise, dark = 0, 0
     if self.transitionState then rise, dark = self:transitionState() end
@@ -152,12 +158,13 @@ function Chrome:drawScreen()
     if rise ~= 0 then love.graphics.pop() end
     if dark > 0 then
         self:setColor(Config.COLORS.BG, dark)
-        love.graphics.rectangle("fill", 8, 50, 624, 306)
+        love.graphics.rectangle("fill", 8, 50, 624, self:geom().stageH)
     end
     if self.drawMotionOverlay then self:drawMotionOverlay() end
     self:drawTapeDeck()
     self:drawStarRackShelf()
     self:drawPickerShelf()
+    if floor then self:drawFloor() end
     self:drawMenu()
     self:drawStats()
     if self.drawBoot then self:drawBoot() end

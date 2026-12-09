@@ -284,7 +284,7 @@ Each patch could also carry a **default articulation** (plucky sounds re-strike 
 2. **Slur vs re-strike on Dial:** a row, a default per patch, a per-note gesture, or all three.
 3. **Pad latch:** yes or no.
 4. **Which shared expression piece first:** articulation per note looks like the one that unblocks the most.
-5. **Roles in the default slots:** today 1 Drums · 2 Chord Harp · 3 Bass · 4 Pad (no lead). Is a lead in the default four more useful than the pad?
+5. **Roles in the default slots:** 1 Drums · 2 Bass · 3 Lead/Arp · 4 Pad (since 2026-12-08; the Chord Harp left the defaults, as track C sets the chords).
 
 ---
 

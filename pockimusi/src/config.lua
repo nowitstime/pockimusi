@@ -13,6 +13,10 @@ local Config = {
     NATIVE_BLOCK_FRAMES = 256,       -- render block size in frames (~5.8 ms @ 44.1 kHz)
     NATIVE_BUFFER_COUNT = 4,         -- QueueableSource ring buffers for Shim A
     DEFAULT_BPM = 115,
+    -- The instrument each of the 4 track slots starts on (a new loop, and a
+    -- slot whose saved instrument can't be loaded): rhythm, low end, melody,
+    -- then the wash on top. Track C (the chord lane) is always there.
+    DEFAULT_INSTRUMENTS = { "drums", "bass", "lead", "pad" },
     MIN_BPM = 60,
     MAX_BPM = 240,
     TWO_PI = math_pi * 2.0,

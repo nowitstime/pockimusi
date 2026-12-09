@@ -214,9 +214,17 @@ function Theory:keyShift(recordedRoot)
 end
 
 -- A chord's display name in the current key, from its key-relative data
+-- A chord a flat step above the key (b2, b3, b6, b7: Db Eb Ab Bb in C) is
+-- spelled with a flat (bVI in C is Ab, not G#), and so is IV in F (Bb)
+Theory.FLAT_NAMES = { "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B" }
+local FLAT_STEPS = { [1] = true, [3] = true, [8] = true, [10] = true }
+
 function Theory:chordName(chord)
-    local abs = (self:getRootSemis() + (chord.root or 0)) % 12
-    return self.NOTE_NAMES[abs + 1] .. (chord.suffix or "")
+    local key = self:getRootSemis() % 12
+    local rel = (chord.root or 0) % 12
+    local abs = (key + rel) % 12
+    local flat = FLAT_STEPS[rel] or (key == 5 and rel == 5)
+    return (flat and self.FLAT_NAMES or self.NOTE_NAMES)[abs + 1] .. (chord.suffix or "")
 end
 
 -- Chord-follow (SPEC §5): the pitch of a D-pad degree played over `chord`

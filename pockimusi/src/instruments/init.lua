@@ -6,6 +6,7 @@ local Config = require("src.config")
 local Input  = require("src.input")
 local Looper = require("src.looper")
 local Util   = require("src.instruments.util")
+local Stats  = require("src.stats")
 
 local Lane  = require("src.instruments.lane")    -- track C, never in a slot
 
@@ -111,7 +112,7 @@ function Instruments:previewCustom(def, state, track)
     local Patches = require("src.instruments.patches")
     local Theory  = require("src.theory")
     local opts = {}
-    if track and not track.isLane and not track.muted then
+    if track and not track.isLane then
         opts.track = track
     end
     -- Scale preview hold length with SHAPE (0.32s crisp pluck -> 0.95s blooming pad)
@@ -130,9 +131,6 @@ function Instruments:getSoundRows(def, state, track)
     end
     for _, row in ipairs(rows) do
         row.section = row.section or "SOUND"
-        if row.key == "FOLLOW" and row.value == "ON" and not require("src.harmony"):hasChords() then
-            row.note = "NO CHORDS YET"          -- drawn after the value; ON plays as OFF until then
-        end
     end
 
     if track and not def.NO_FX then
@@ -259,13 +257,12 @@ function Instruments:cycleRow(def, state, rowIdx, delta, track, quiet)
     elseif row.key == "PUMP" and track then
         local n = #require("src.synth").PUMP_LEVELS
         track.pump = (((track.pump or 1) - 1 + delta) % n) + 1
-        Looper:showToast("PUMP: " .. require("src.synth").PUMP_LEVELS[track.pump].label)
     elseif row.kind == "setting" then
         if def.cycleSetting then def:cycleSetting(state, row.key, delta) end
     elseif def.cycleRowSound then
         def:cycleRowSound(state, rowIdx, delta, quiet)
     else
-        Looper:showToast(def.name .. ": ONE PATCH FOR NOW")
+        Looper:showToast(def.name .. ": ONE PATCH", "warn")
     end
 end
 
@@ -317,7 +314,7 @@ function Instruments:swapTrackInstrument(trackSlot, instrumentId)
         end
         track.gridIndex = oldGrid
         Looper:showToast(string.format("TRACK %d -> %s (%d NOTES KEPT)", trackSlot,
-            newDef.name, #track.events))
+            newDef.name, #track.events), "state")
     end
 end
 
@@ -348,7 +345,9 @@ end
 
 -- One-shot from a live press
 function Instruments:playNote(track, ev)
-    defOf(self, track):noteOn(ev, track.state, track, false)
+    local def = defOf(self, track)
+    def:noteOn(ev, track.state, track, false)
+    Stats:note(track, ev, def)
     if Input:isRecording() then
         Looper:recordEvent(track.slot, copyEvent(ev))
     end
@@ -423,7 +422,9 @@ end
 -- opts.manual = true: the button going up does not end the note; the
 -- instrument ends it with h:release().
 function Instruments:holdNote(track, ev, opts)
-    defOf(self, track):noteOn(ev, track.state, track, false)
+    local def = defOf(self, track)
+    def:noteOn(ev, track.state, track, false)
+    Stats:note(track, ev, def)
     local h = setmetatable({ ev = ev, track = track, held = true, elapsed = 0.0, lastTick = Looper.tick,
                              ageSec = 0.0, fixedLen = opts and opts.fixedLen or nil,
                              recLen = opts and opts.recLen or nil,

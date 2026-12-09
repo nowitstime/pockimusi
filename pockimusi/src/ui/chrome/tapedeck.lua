@@ -44,7 +44,8 @@ end
 -- Geometry for the consolidated DIVIDER deck (active lane opens on SOFT/FOCUS)
 function Chrome:deckGeom()
     local o = self.mockOpt or {}
-    local g = { div = 124, lx = 134, lw = 486, top = 381, bot = 469 }
+    local dy = self:geom().deckDy        -- CORNERS: the deck sits higher, the floor under it
+    local g = { div = 124, lx = 134, lw = 486, top = 381 + dy, bot = 469 + dy, dy = dy }
     local a = Looper.activeTrack
     local mode = (o.LANES == "FOCUS" or o.LANES == "SOFT") and a >= 1 and a <= 4 and o.LANES or nil
     local focus = mode and a or nil
@@ -315,9 +316,9 @@ function Chrome:drawTapeDeck()
     -- Chord Strip above the deck + CHAMFER frame
     self:drawLaneStrip(lx, lw, { hdr = g.div })
     self:setColor(C.PANEL)
-    love.graphics.polygon("fill", self.mockChamfer(8, 376, 624, 98, 7))
+    love.graphics.polygon("fill", self.mockChamfer(8, 376 + g.dy, 624, 98, 7))
     self:setColor(C.GRID)
-    love.graphics.polygon("line", self.mockChamfer(8.5, 376.5, 623, 97, 7))
+    love.graphics.polygon("line", self.mockChamfer(8.5, 376.5 + g.dy, 623, 97, 7))
     love.graphics.line(g.div, g.top, g.div, g.bot)
 
     -- Bar shading and beat/bar grid
@@ -463,7 +464,7 @@ function Chrome:drawTapeDeck()
 
     -- BAR playhead
     local px = lx + Looper.phase * lw
-    local y0 = 380
+    local y0 = 380 + g.dy
     local wakeW = math_min(14, px - lx)
     if wakeW > 1 then
         self:setColor(playCol, 0.08)
@@ -473,23 +474,26 @@ function Chrome:drawTapeDeck()
     end
     self:setColor(playCol)
     love.graphics.setLineWidth(1.5)
-    love.graphics.line(px, y0, px, 471)
+    love.graphics.line(px, y0, px, 471 + g.dy)
     love.graphics.setLineWidth(1)
     self:drawStarGlint(px, y0, 6.0, playCol, 1.0)
-    self:drawStarGlint(px, 471, 5.0, playCol, 0.9)
+    self:drawStarGlint(px, 471 + g.dy, 5.0, playCol, 0.9)
     self:drawDiamond(px, y0, 2.5, C.TEXT)
 
     -- Dim the deck while a settings page has focus
     local mode = Modes.current or "NORMAL"
     if mode == "TRACK" or mode == "TRANSPORT" or mode == "MIX" then
+        local ly = self:geom().laneY
         self:setColor(C.BG, 0.55)
-        love.graphics.rectangle("fill", 7, 358, 626, 117)
+        love.graphics.rectangle("fill", 7, ly - 1, 626, 476 + g.dy - ly)
     end
 end
 
 -- ============================================================================
 -- THE CHORD STRIP: track C's whole lane at once, above the tape deck
 -- ============================================================================
+local _laneMuted = { 0, 0, 0, 1 }
+
 function Chrome:drawLaneStrip(lx, lw, opt)
     local Song = package.loaded["src.song"]
     if Song and Song:isOn() then return self:drawSongStrip(lx, lw) end
@@ -500,7 +504,18 @@ function Chrome:drawLaneStrip(lx, lw, opt)
     local def = Instruments:getDefinition("lane")
     local col = self:trackColor(Looper.LANE)
     local isSel = (Looper.activeTrack == Looper.LANE)
-    local y, h = 359, 14
+    local spans = def:spans(lane.state, lane)
+    local empty = (#spans == 0)
+    local hdrCol = col
+    if empty and not isSel then
+        _laneMuted[1] = C.MUTED[1] * 0.72 + col[1] * 0.28
+        _laneMuted[2] = C.MUTED[2] * 0.72 + col[2] * 0.28
+        _laneMuted[3] = C.MUTED[3] * 0.72 + col[3] * 0.28
+        _laneMuted[4] = 1.0
+        hdrCol = _laneMuted
+    end
+    local G = self:geom()
+    local y, h = G.laneY, G.laneH
     local cy = y + h * 0.5
 
     self:setColor(C.BG)
@@ -508,42 +523,49 @@ function Chrome:drawLaneStrip(lx, lw, opt)
     self:setColor(isSel and Config.shade(col, 0.85) or C.GRID)
     love.graphics.rectangle("line", 8, y, 624, h, 4, 4)
 
+    -- TEST: TRACK C MARK = TRIAD: the mark in place of the star and the letter
+    local triad = self:triadMark()
     if isSel then
         self:setColor(Config.shade(col, 0.24))
         love.graphics.rectangle("fill", 11, y + 2, hdr - 14, h - 4, 3, 3)
+    end
+    if triad then
+        self:drawTriadMark(19, cy, hdrCol, 0.85)
+    elseif isSel then
         self:drawStarGlint(19, cy, 4.0, col, 1.0)
     else
-        self:drawDiamond(19, cy, 2.0, col)
+        self:drawDiamond(19, cy, 2.0, hdrCol)
     end
-    love.graphics.setFont(self.fontTiny)
     local fh = self:lineHeight(self.fontTiny)
     local ty = math_floor(cy - fh * 0.5)
-    self:setColor(isSel and C.TEXT or Config.shade(col, 0.8))
-    love.graphics.print("C CHORDS", 28, ty)
-    self:setColor(col)
-    love.graphics.print(Looper:getLaneBars() .. "B", 81, ty)
+    love.graphics.setFont(self.fontTiny)
+    local label = triad and "CHORDS" or "C CHORDS"
+    self:setColor(isSel and C.TEXT or (empty and hdrCol or Config.shade(col, 0.8)))
+    love.graphics.print(label, 28, ty)
+    self:setColor(hdrCol)
+    love.graphics.print(Looper:getLaneBars() .. "B", triad and (28 + self.fontTiny:getWidth(label) + 5) or 81, ty)
+    love.graphics.setFont(self.fontTiny)
     local laneT, loopT = Looper:getLaneTicks(), Looper:getLoopTicks()
     local passes = math.max(1, math_floor(laneT / loopT))
     local pass = (Looper.pass % passes) + 1
     if passes > 4 then
         local txt = pass .. "/" .. passes
-        self:setColor(col)
+        self:setColor(hdrCol)
         love.graphics.print(txt, hdr - 5 - self.fontTiny:getWidth(txt), ty)
     elseif passes > 1 then
         for i = 1, passes do
             local px = hdr - 5 - (passes - i) * 6 - 4
-            self:setColor(i == pass and col or C.DIM)
+            self:setColor(i == pass and hdrCol or C.DIM)
             love.graphics.rectangle("fill", px, cy - 2, 4, 4, 1, 1)
         end
     end
     self:setColor(C.GRID)
     love.graphics.line(hdr, y + 3, hdr, y + h - 3)
 
-    local spans = def:spans(lane.state, lane)
     local nowPos = Looper:lanePos() / laneT
-    if #spans == 0 then
-        local msg = "EMPTY  -  PLAYS IN " .. Theory:getKeyLabel() .. "  (SELECT TO ADD)"
-        self:setColor(C.MUTED, 0.65)
+    if empty then
+        local msg = Theory:getKeyLabel() .. "  ·  SELECT TO ADD CHORDS"
+        self:setColor(C.MUTED, 0.55)
         love.graphics.print(msg, math_floor(lx + (lw - self.fontTiny:getWidth(msg)) * 0.5), ty)
     else
         local carry = nowPos < spans[1].from

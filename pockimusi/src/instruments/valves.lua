@@ -166,13 +166,10 @@ end
 function Valves:cycleSetting(state, key, delta)
     if key == "VALVES" then
         state.mode = self.MODES[((indexOf(self.MODES, state.mode) - 1 + delta) % #self.MODES) + 1]
-        Looper:showToast("VALVE STEP: " .. (state.mode == "CHROMATIC" and "SEMITONE" or "SCALE NOTE"))
     elseif key == "REGISTER" then
         state.register = self.REGISTERS[((indexOf(self.REGISTERS, state.register) - 1 + delta) % #self.REGISTERS) + 1]
-        Looper:showToast("VALVES REGISTER: " .. state.register)
     elseif key == "FOLLOW" then
         state.follow = not state.follow
-        Looper:showToast("VALVES FOLLOW CHORDS: " .. (state.follow and "ON" or "OFF"))
     end
 end
 

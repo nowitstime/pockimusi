@@ -46,13 +46,22 @@ local Menu = {
         { id = "FONTS",      label = "FONTS",           hint = "LEFT / RIGHT TO CHANGE" },
         { id = "OPT", key = "MOTION", label = "MOTION",      hint = "PAGE TRANSITIONS, RIPPLES AND BEAT PULSE" },
         { id = "OPT", key = "BOOT",   label = "BOOT SCREEN", hint = "SHOW CONSTELLATION INTRO ON LAUNCH" },
-        { id = "OPT", key = "STATS",  label = "STATS",       hint = "FPS, CPU AND BATTERY IN THE CORNER" },
+        { id = "OPT", key = "STATS",  label = "PERF METER",  hint = "FPS, CPU AND BATTERY IN THE CORNER" },
+        { id = "HELP",       label = "HELP",            hint = "EVERY CONTROL, AND WHAT THIS DEVICE HAS FOUND" },
+        { id = "MY_STATS",   label = "MY STATS",        hint = "NOTES, JAMS AND FAVOURITES SO FAR" },
         { id = "TESTING",    label = "TESTING",         hint = "VISUAL & AUDIO TEST OPTIONS" },
         { id = "QUIT",       label = "QUIT",            hint = "SAVE AND EXIT POCKIMUSI" },
     },
 
+    HELP_ITEMS = {
+        { id = "CONTROLS",   label = "CONTROLS",        hint = "EVERY CONTROL ON ONE PAGE" },
+        { id = "FOUND",      label = "FOUND",           hint = "A STAR MAP OF WHAT THIS DEVICE HAS DONE" },
+    },
+
     TEST_ITEMS = {
         { id = "OPT", key = "ORNAMENT", label = "ORNAMENT",       hint = "ENGRAVED CORNERS AND TITLE PLAQUE" },
+        { id = "OPT", key = "PAGES",    label = "PAGES: STAGE",   hint = "SETTINGS PAGES: SILVER OUTLINES, GREYED, OR FULL COLOUR" },
+        { id = "OPT", key = "DRUMS",    label = "DRUMS: COLOUR",  hint = "TRY A COLOUR FOR DRUMS SO RED MEANS RECORD" },
         { id = "BOOT_PREVIEW",          label = "BOOT PREVIEW",   hint = "PLAY THE BOOT SCREEN ANIMATION NOW" },
         { id = "OPT", key = "LANES",    label = "DECK: LANES",    hint = "EVEN LANES, OR THE SELECTED ONE OPENS UP" },
         { id = "OPT", key = "ROWS",     label = "DECK: ROWS",     hint = "HITS ON THE CENTRE LINE OR ON THEIR BUTTON'S ROW" },
@@ -60,6 +69,21 @@ local Menu = {
         { id = "OPT", key = "BEND",     label = "DECK: BENDS",    hint = "HOW BENDS DRAW ON HELD NOTES" },
         { id = "OPT", key = "LIFE",     label = "DECK: LIFE",     hint = "NOTES FLARE, RING OR GLOW AS THEY PLAY" },
         { id = "OPT", key = "HINTS",    label = "FOOTER: HINTS",  hint = "FOOTER HINT STRIP STYLE" },
+        { id = "OPT", key = "LAYOUT",   label = "SCREEN: LAYOUT", hint = "SHOULDERS IN THE TOP CORNERS, HINTS ON THE FLOOR" },
+        { id = "OPT", key = "FILL",     label = "HOLDS: FILL",    hint = "A HELD KEY'S CAP FILLS; START PAUSE SAYS CLOCK WHILE HELD" },
+        { id = "OPT", key = "DOOR",     label = "TEMPO: DOOR",    hint = "CORNERS: THE TEMPO LIGHTS WHILE START IS HELD; ON ALSO SHOWS A START CAP" },
+        { id = "OPT", key = "TOASTS",   label = "TOASTS",         hint = "CORNERS: QUIET LETS THE CORNERS SAY WHAT TOASTS REPEATED" },
+        { id = "OPT", key = "TRACKC",   label = "TRACK C: MARK",  hint = "CORNERS: TRACK C AS ITS LETTER OR THREE STARS" },
+        { id = "OPT", key = "TOPBAR",   label = "TOP BAR: MIDDLE", hint = "CORNERS: NO CHORD PILL; PULSE = ONE LINE AND A BEAT STAR; BARE = TEMPO AND KEY" },
+        { id = "OPT", key = "STAR",     label = "TOP BAR: STAR",  hint = "PULSE: ONE SWELLS ON THE BAR'S FIRST BEAT; BEAT ON EVERY BEAT" },
+        { id = "OPT", key = "LINE",     label = "TOP BAR: LINE",  hint = "PULSE AND BARE: A FAINT LINE UNDER THE TEMPO THAT START'S HOLD FILLS" },
+        { id = "OPT", key = "CLOCKHINT", label = "CLOCK HINT",    hint = "CORNERS: WHEN NOTHING IS PRESSED, HOLD SELECT SOUND TAKES TURNS WITH HOLD START CLOCK" },
+        { id = "OPT", key = "UNDOHINT", label = "UNDO HINT",      hint = "CORNERS: FOR A FEW SECONDS AFTER A TAKE, THE FLOOR SAYS HOW TO UNDO IT" },
+        { id = "OPT", key = "CHVIEW",   label = "CHORDS: VIEW",   hint = "TRACK C: THE LANE AS A RING, A GRID OF BARS, OR THE CLASSIC CHART" },
+        { id = "OPT", key = "CHX",      label = "CHORDS: X",      hint = "TRACK C: LIST = TAP X FOR PROGRESSIONS; WHEEL = HOLD X, TAP STAMPS" },
+        { id = "OPT", key = "CHSTARS",  label = "CHORDS: STARS",  hint = "TRACK C: THE LANE'S CHORDS DRAWN AS A CONSTELLATION ON THE D-PAD" },
+        { id = "OPT", key = "CHFIT",    label = "CHORDS: FIT",    hint = "TRACK C: THE D-PAD LIGHTS THE CHORDS THAT FIT WHERE B WRITES" },
+        { id = "OPT", key = "CHDPAD",   label = "CHORDS: D-PAD",  hint = "TRACK C: THE D-PAD SHOWS CHORD NAMES OR NUMERALS" },
         { id = "AUDIO_BENCH",           label = "AUDIO BENCH",    hint = "V2 C99 DSP BENCHMARK & DIAGNOSTICS" },
         { id = "SOUND_CHECK",           label = "SOUND CHECK",    hint = "A/B EVERY SOUND, V1 VS V2" },
         { id = "AUDIO_ENGINE",          label = "AUDIO ENGINE",   hint = "V2 (DEFAULT) OR V1 ON NEXT BOOT" },
@@ -69,9 +93,14 @@ local Menu = {
     open = false,
     closing = false,         -- closed; waiting for every button to be let go
     waitRelease = false,     -- just opened; waiting for every button to be let go
-    page = "ROOT",           -- ROOT, TESTING, GOTO, COPY, CLEAR, BENCH, EXPORT, SOUND_CHECK
+    page = "ROOT",           -- ROOT, TESTING, GOTO, COPY, CLEAR, BENCH, EXPORT, SOUND_CHECK, MY_STATS,
+                             -- HELP, CONTROLS, FOUND
     row = 1,                 -- cursor on the top list
     testRow = 1,             -- cursor on the Testing submenu
+    helpRow = 1,             -- cursor on the Help list
+    foundRow = 1,            -- the star under the cursor on FOUND (Chrome.FOUND_STARS)
+    statsView = "RACE",      -- MY STATS: RACE (instruments by notes) or TALLIES
+    statsAge = 0.0,          -- seconds since the race (re)started
     slotRow = 1,             -- cursor on the slot list
     confirm = nil,           -- the slot waiting for a second B
     slots = {},              -- slot -> Patterns.summary, read when a slot list opens
@@ -160,8 +189,18 @@ function Menu:openSlots(page)
     self.slotRow = startRow(self, page)
 end
 
+function Menu:openStats()
+    self.page, self.confirm = "MY_STATS", nil
+    self.statsView, self.statsAge = "RACE", 0.0
+    self.statsPatterns = require("src.stats"):patternsSaved()
+end
+
 function Menu:openTesting()
     self.page, self.confirm = "TESTING", nil
+end
+
+function Menu:openHelp()
+    self.page, self.confirm = "HELP", nil
 end
 
 function Menu:changeFonts(dir)
@@ -250,6 +289,10 @@ local function updateRoot(menu)
         menu:openExport()
     elseif item.id == "TESTING" then
         menu:openTesting()
+    elseif item.id == "MY_STATS" then
+        menu:openStats()
+    elseif item.id == "HELP" then
+        menu:openHelp()
     elseif item.id == "FONTS" then
         menu:changeFonts(1)
     elseif item.id == "OPT" then
@@ -308,6 +351,50 @@ local function updateTesting(menu)
     elseif item.id == "OPT" then
         menu:say(require("src.ui.chrome"):cycleMockOpt(item.key, 1))
     end
+end
+
+local function updateHelp(menu)
+    local n = #menu.HELP_ITEMS
+    if Input.repeated.UP then menu.helpRow = wrap(menu.helpRow - 1, n) end
+    if Input.repeated.DOWN then menu.helpRow = wrap(menu.helpRow + 1, n) end
+    if Input.pressed.A then
+        menu.page = "ROOT"
+        return
+    end
+    if Input.pressed.B then
+        local item = menu.HELP_ITEMS[menu.helpRow]
+        menu.page = item.id
+        if item.id == "FOUND" then menu.foundRow = 1 end
+    end
+end
+
+-- CONTROLS and FOUND: A goes back to the Help list; on FOUND the D-pad moves
+-- between stars
+local function updateHelpPage(menu)
+    if Input.pressed.A then
+        menu.page = "HELP"
+        return
+    end
+    if menu.page == "FOUND" then
+        for _, dir in ipairs({ "UP", "DOWN", "LEFT", "RIGHT" }) do
+            if Input.repeated[dir] then
+                menu.foundRow = require("src.ui.chrome"):foundMove(menu.foundRow, dir)
+            end
+        end
+    end
+end
+
+local function updateStats(menu, dt)
+    menu.statsAge = menu.statsAge + (dt or 0)
+    if Input.pressed.A then
+        menu.page, menu.confirm = "ROOT", nil
+        return
+    end
+    if Input.pressed.LEFT or Input.pressed.RIGHT or Input.pressed.L1 or Input.pressed.R1 then
+        menu.statsView = (menu.statsView == "RACE") and "TALLIES" or "RACE"
+        menu.statsAge = 0.0
+    end
+    if Input.pressed.B then menu.statsAge = 0.0 end   -- run the race again
 end
 
 local function updateSlots(menu)
@@ -458,6 +545,12 @@ function Menu:update(dt)
         updateRoot(self)
     elseif self.page == "TESTING" then
         updateTesting(self)
+    elseif self.page == "MY_STATS" then
+        updateStats(self, dt)
+    elseif self.page == "HELP" then
+        updateHelp(self)
+    elseif self.page == "CONTROLS" or self.page == "FOUND" then
+        updateHelpPage(self)
     elseif self.page == "BENCH" then
         updateBench(self)
     elseif self.page == "EXPORT" then

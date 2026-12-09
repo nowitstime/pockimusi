@@ -77,11 +77,71 @@ Chrome.FACE_ICONS = {
         lw(1)
     end,
     HOLD   = function(self, x, y) love.graphics.rectangle("fill", x - 10, y - 1.5, 20, 3, 1, 1) end,
-    -- Lead: arp directions
+    -- Lead: arp directions & style patterns
     ["ARP UP"]   = function(self, x, y) lw(2.2); love.graphics.line(x - 6, y + 3, x, y - 5, x + 6, y + 3); lw(1) end,
     ["ARP DOWN"] = function(self, x, y) lw(2.2); love.graphics.line(x - 6, y - 3, x, y + 5, x + 6, y - 3); lw(1) end,
     ["UP DOWN"]  = function(self, x, y)
         lw(2); love.graphics.line(x - 9, y + 1, x - 4, y - 5, x + 1, y + 1); love.graphics.line(x - 1, y - 1, x + 4, y + 5, x + 9, y - 1); lw(1)
+    end,
+    PEDAL = function(self, x, y)
+        lw(1.8); love.graphics.line(x - 8, y + 4, x - 3, y - 3, x + 1, y + 4, x + 7, y - 6); lw(1)
+        love.graphics.circle("fill", x - 8, y + 4, 2.2)
+        love.graphics.circle("fill", x + 1, y + 4, 2.2)
+    end,
+    DRIVE = function(self, x, y)
+        love.graphics.rectangle("fill", x - 9, y - 4, 3.5, 9, 1, 1)
+        love.graphics.rectangle("fill", x - 2.5, y + 0, 3.5, 5, 1, 1)
+        love.graphics.rectangle("fill", x + 4, y - 6, 3.5, 11, 1, 1)
+    end,
+    SLIDE = function(self, x, y)
+        lw(2.2)
+        local pts = {}
+        for i = 0, 8 do
+            local t = i / 8
+            pts[#pts + 1] = x - 8 + 16 * t
+            pts[#pts + 1] = y + 4 - 9 * (t * t * (3 - 2 * t))
+        end
+        love.graphics.line(pts); lw(1)
+        love.graphics.circle("fill", x - 8, y + 4, 2.2)
+        love.graphics.circle("fill", x + 8, y - 5, 2.2)
+    end,
+    BOUNCE = function(self, x, y)
+        lw(1.8); love.graphics.line(x - 8, y + 4, x - 2, y - 5, x + 3, y + 4, x + 8, y - 5); lw(1)
+        love.graphics.circle("fill", x - 2, y - 5, 2.0)
+        love.graphics.circle("fill", x + 8, y - 5, 2.0)
+    end,
+    OCTAVE = function(self, x, y)
+        love.graphics.rectangle("fill", x - 8, y + 3, 7, 2.5, 1, 1)
+        love.graphics.rectangle("fill", x + 1, y - 5, 7, 2.5, 1, 1)
+        lw(1.8); love.graphics.line(x - 1, y + 3, x + 1, y - 4); lw(1)
+    end,
+    SKIP = function(self, x, y)
+        love.graphics.rectangle("fill", x - 9, y - 1, 5, 3, 1, 1)
+        love.graphics.rectangle("fill", x - 1, y - 1, 4, 3, 1, 1)
+        love.graphics.rectangle("fill", x + 5, y - 1, 4, 3, 1, 1)
+        love.graphics.circle("fill", x - 6.5, y - 4.5, 1.6)
+        love.graphics.circle("fill", x + 7, y - 4.5, 1.6)
+    end,
+    WEAVE = function(self, x, y)
+        lw(1.8); love.graphics.line(x - 8, y + 5, x - 4, y - 5, x, y + 3, x + 4, y - 3, x + 8, y); lw(1)
+    end,
+    WALK = function(self, x, y)
+        lw(1.8); love.graphics.line(x - 8, y + 3, x - 3, y - 1, x + 1, y + 2, x + 5, y - 4, x + 8, y - 2); lw(1)
+        love.graphics.circle("fill", x - 8, y + 3, 1.8)
+        love.graphics.circle("fill", x + 8, y - 2, 1.8)
+    end,
+    DOUBLE = function(self, x, y)
+        lw(2.0)
+        love.graphics.line(x - 6, y + 5, x, y - 1, x + 6, y + 5)
+        love.graphics.line(x - 6, y, x, y - 6, x + 6, y)
+        lw(1)
+    end,
+    CHAOS = function(self, x, y, c)
+        self:drawStarGlint(x, y - 1, 5.5, c)
+        self:setColor(c)
+        love.graphics.circle("fill", x - 7, y + 4, 1.8)
+        love.graphics.circle("fill", x + 7, y - 5, 1.8)
+        love.graphics.circle("fill", x + 6, y + 4, 1.5)
     end,
     NOTE = function(self, x, y)
         love.graphics.circle("fill", x - 2, y + 3, 3.5)
@@ -97,6 +157,21 @@ Chrome.FACE_ICONS = {
         love.graphics.circle("fill", x - 6, y + 2, 3); love.graphics.circle("fill", x, y - 5, 3); love.graphics.circle("fill", x + 6, y + 2, 3)
     end,
     WRITE  = function(self, x, y) love.graphics.polygon("fill", x - 8, y + 6, x - 6, y + 1, x + 4, y - 8, x + 8, y - 4, x - 2, y + 4) end,
+    -- (CHORDS: X = LIST) B puts a chord down; X opens the progressions, a little constellation
+    CHORD  = function(self, x, y)
+        for _, d in ipairs({ { -6, 4 }, { 0, -1 }, { 6, -6 } }) do
+            local px, py, r = x + d[1], y + d[2], 3
+            love.graphics.polygon("fill", px, py - r, px + r, py, px, py + r, px - r, py)
+        end
+    end,
+    PROGS  = function(self, x, y)
+        local pts = { x - 8, y + 3, x - 3, y - 4, x + 3, y + 1, x + 8, y - 6 }
+        lw(1.2); love.graphics.line(pts); lw(1)
+        for i = 1, #pts, 2 do
+            local px, py, r = pts[i], pts[i + 1], 2.2
+            love.graphics.polygon("fill", px, py - r, px + r, py, px, py + r, px - r, py)
+        end
+    end,
     -- Drums: the kind of sound on the pad
     KICK  = function(self, x, y) lw(2); love.graphics.circle("line", x, y, 6); lw(1); love.graphics.circle("fill", x, y, 2) end,
     TOM   = function(self, x, y)
@@ -119,6 +194,47 @@ Chrome.FACE_ICONS = {
 }
 -- The word under an icon, where it differs from the label
 Chrome.FACE_ICON_WORDS = { ["ARP UP"] = "UP", ["ARP DOWN"] = "DOWN", ["UP DOWN"] = "UP-DN" }
+
+-- Which track each face button mutes (live FX and the Mix page)
+Chrome.MUTE_SLOTS = { B = 1, A = 2, Y = 3, X = 4 }
+
+-- A mute pad: the track's colour while it plays; dark with a dashed ring when muted.
+-- label is "2 HARP" (or "2> HARP" while a song-mode mute waits for the bar).
+function Chrome:drawMutePad(p, r, slot, label, muted, fl)
+    local C = Config.COLORS
+    local shade = Config.shade
+    local tc = self:trackColor(slot)
+    if fl > 0.05 then
+        self:setColor(tc, fl * 0.75)
+        love.graphics.circle("line", p.x, p.y, r + 7)
+    end
+    if muted then
+        self:setColor(shade(tc, 0.06))
+        love.graphics.circle("fill", p.x, p.y, r)
+        self:setColor(shade(tc, 0.8))
+        love.graphics.setLineWidth(1.5)
+        self:drawDashedCircle(p.x, p.y, r, 4, 3)
+        love.graphics.setLineWidth(1)
+    else
+        self:setColor(shade(tc, 0.5))
+        love.graphics.circle("line", p.x, p.y, r + 3)
+        self:setColor(shade(tc, 0.2))
+        love.graphics.circle("fill", p.x, p.y, r)
+        self:setColor(tc)
+        love.graphics.setLineWidth(1.8)
+        love.graphics.circle("line", p.x, p.y, r)
+        love.graphics.setLineWidth(1)
+    end
+    local s1, s2 = tostring(label or slot):match("^(%S+)%s+(%S+)$")
+    s1, s2 = s1 or tostring(slot), s2 or ""
+    love.graphics.setFont(self.fontTiny)
+    self:setColor(muted and shade(tc, 0.55) or tc)
+    love.graphics.print(s1, math_floor(p.x - self.fontTiny:getWidth(s1) * 0.5), p.y - 9)
+    local font = (self.fontSmall:getWidth(s2) <= 2 * r - 6) and self.fontSmall or self.fontTiny
+    love.graphics.setFont(font)
+    self:setColor(muted and C.DIM or C.TEXT)
+    love.graphics.print(s2, math_floor(p.x - font:getWidth(s2) * 0.5), p.y + 2)
+end
 
 function Chrome:drawCircleFaceButtons(cx, cy, faceLabels, col, flashMap, activeMap)
     local C = Config.COLORS
@@ -173,9 +289,15 @@ function Chrome:drawCircleFaceButtons(cx, cy, faceLabels, col, flashMap, activeM
         if cur and (cur.kind == "fx" or cur.kind == "fx_type") then selFxBtn = cur.button end
     end
 
+    local isMutePads = (Modes.current == "FX" or Modes.current == "MIX") and not Song.page
+
     for _, btn in ipairs(btnOrder) do
         local p = pos[btn]
-        if isTrackFx then
+        if isMutePads then
+            local slot = self.MUTE_SLOTS[btn]
+            self:drawMutePad(p, r, slot, faceLabels and faceLabels[btn], activeMap and activeMap[btn],
+                (flashMap and flashMap[btn]) or 0.0)
+        elseif isTrackFx then
             local track = Looper.tracks[Looper.activeTrack]
             local fxId = Looper:getTrackFxId(Looper.activeTrack, btn)
             local fxDef = Synth.FX_BY_ID[fxId]
@@ -228,12 +350,6 @@ function Chrome:drawCircleFaceButtons(cx, cy, faceLabels, col, flashMap, activeM
         local fl = (flashMap and flashMap[btn]) or 0.0
         local isActive = (activeMap and activeMap[btn]) or (Input.down[btn] and not Input.down.R2)
         local btnCol = col
-        if Modes.current == "MIX" then
-            local slot = btn == "B" and 1 or (btn == "A" and 2 or (btn == "Y" and 3 or 4))
-            local pending = Song.pendingMutes[slot]
-            local muted = (pending ~= nil) and pending or Looper.tracks[slot].muted
-            if muted then btnCol = C.RED end
-        end
         local lit = isActive or fl > 0.5
 
         -- Press burst

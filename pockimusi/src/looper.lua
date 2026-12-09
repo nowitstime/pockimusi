@@ -64,8 +64,8 @@ local Looper = {
     clickOn = false,   -- metronome click on every beat
     countIn = false,   -- a record tap counts in to the next bar line (SPEC §3.5)
     counting = false,  -- a count-in is running (set by Modes): clicks even if clickOn is off
-    toastText = "READY - TAP [SELECT] TO SWITCH TRACKS",
-    toastTimer = 2.5,
+    toastText = "",
+    toastTimer = 0,
 
     -- Quantize grids per track. stepTicks at PPQN 480; FREE rounds to 1 tick.
     GRID_MODES = {
@@ -80,7 +80,7 @@ local Looper = {
 -- Each of the 4 tracks has an assigned instrumentId and its own per-track state,
 -- so tracks can later switch instruments or share instrument types independently!
 function Looper:init(Instruments)
-    local defaultInstruments = { "drums", "harp", "bass", "pad" }
+    local defaultInstruments = Config.DEFAULT_INSTRUMENTS
     self.tracks = {}
     for slot = 1, 4 do
         local instId = defaultInstruments[slot]
@@ -218,7 +218,7 @@ function Looper:setTrackInstrument(trackIdx, instrumentId, Instruments)
     track.gridIndex = instDef.defaultGridIndex or track.gridIndex
     track.state = instDef:newState()
     track.events = {}
-    self:showToast(string.format("TRACK %d -> %s", trackIdx, instDef.name))
+    self:showToast(string.format("TRACK %d -> %s", trackIdx, instDef.name), "state")
 end
 
 -- Swing pushes events on odd 8th/16th grid positions late, at playback only.
@@ -246,7 +246,6 @@ function Looper:adjustSwing(trackIdx, delta)
     local track = self.tracks[trackIdx]
     if not track then return end
     track.swing = math_max(0.50, math.min(0.75, (track.swing or 0.5) + delta))
-    self:showToast(string.format("TRACK %d SWING: %d%%", trackIdx, math_floor(track.swing * 100 + 0.5)))
 end
 
 -- Per-track 4-slot FX rack & Custom Synth controller (src/track_fx.lua)
@@ -289,8 +288,8 @@ function Looper:removeEventAt(track, i)
     return ev
 end
 
-function Looper:showToast(msg)
-    Toast:show(msg, 2.4)
+function Looper:showToast(msg, kindOrDuration, hint)
+    Toast:show(msg, kindOrDuration, hint)
     self.toastText = Toast.text
     self.toastTimer = Toast.timer
 end
@@ -353,6 +352,17 @@ end
 
 function Looper:beginRecordingTake()
     self.currentTakeId = self.currentTakeId + 1
+end
+
+-- Notes still on the tracks from take `from` on (RECORD STOPPED's count)
+function Looper:countTakeNotes(from)
+    local n = 0
+    for _, track in ipairs(self.tracks) do
+        for _, ev in ipairs(track.events or {}) do
+            if (ev.takeId or 0) >= from then n = n + 1 end
+        end
+    end
+    return n
 end
 
 -- Record `ev` (event format v2, SPEC §8.2) on a track at the playhead.
@@ -446,7 +456,7 @@ function Looper:undo()
             end
             self.prevTick = self.tick
             self:syncPhase()
-            self:showToast(string.format("UNDO: LOOP LENGTH BACK TO %d BARS", entry.bars))
+            self:showToast(string.format("UNDO: LOOP LENGTH BACK TO %d BARS", entry.bars), "state")
             return
         elseif entry.kind == "fresh" then
             self:silenceAll()
@@ -461,7 +471,7 @@ function Looper:undo()
                 t.muted = saved.muted
                 total = total + #saved.events
             end
-            self:showToast(string.format("UNDO: SESSION BACK (%d NOTES)", total))
+            self:showToast(string.format("UNDO: SESSION BACK (%d NOTES)", total), "state")
             return
         elseif entry.kind == "swap" and track then
             self:silenceTrack(entry.trackSlot)
@@ -471,14 +481,15 @@ function Looper:undo()
             track.gridIndex = entry.gridIndex
             track.state = entry.state
             track.events = entry.events
-            self:showToast(string.format("UNDO: TRACK %d BACK TO %s (%d EVENTS)", entry.trackSlot, entry.name, #entry.events))
+            self:showToast(string.format("UNDO: TRACK %d BACK TO %s (%d EVENTS)", entry.trackSlot, entry.name, #entry.events), "state")
             return
         elseif entry.kind == "events" and track then
             -- an edit that replaced a track's events (track C: write, stamp, clear, colour)
             self:silenceTrack(entry.trackSlot)
             track.events = entry.events
             if entry.laneBars then track.state.bars = entry.laneBars end   -- track C's BARS row
-            self:showToast(string.format("UNDO %s ON TRACK %s", entry.label or "EDIT", self:slotLabel(entry.trackSlot)))
+            if entry.laneGrid then track.state.grid = entry.laneGrid end   -- and its GRID row
+            self:showToast(string.format("UNDO %s ON TRACK %s", entry.label or "EDIT", self:slotLabel(entry.trackSlot)), "state")
             return
         elseif entry.kind == "take" and track then
             local removed = 0
@@ -489,12 +500,12 @@ function Looper:undo()
                 end
             end
             if removed > 0 then
-                self:showToast(string.format("UNDO TAKE #%d (%d HITS REMOVED)", entry.takeId, removed))
+                self:showToast(string.format("UNDO TAKE #%d (%d HITS REMOVED)", entry.takeId, removed), "state")
                 return
             end
         end
     end
-    self:showToast("NOTHING TO UNDO")
+    self:showToast("NOTHING TO UNDO", "warn")
 end
 
 -- Per-Drum / Per-Button Clear: delete only the events on `trackIdx` whose
@@ -512,7 +523,7 @@ function Looper:clearTrackAction(trackIdx, actions, label)
             removed = removed + 1
         end
     end
-    self:showToast(string.format("ERASED %s (%d HITS)", label or table.concat(actions, " + "), removed))
+    self:showToast(string.format("ERASED %s (%d HITS)", label or table.concat(actions, " + "), removed), "warn")
 end
 
 function Looper:countTrackAction(trackIdx, action)
@@ -540,7 +551,7 @@ function Looper:freshSession()
         track.muted = false
     end
     self:pushUndo({ kind = "fresh", tracks = saved })
-    self:showToast(string.format("FRESH: %d NOTES CLEARED - L2+R2+LEFT UNDOES", total))
+    self:showToast(string.format("FRESH: %d NOTES CLEARED", total), "warn", Toast.HINT_UNDO)
 end
 
 function Looper:clearTrack(trackIdx)
@@ -549,7 +560,7 @@ function Looper:clearTrack(trackIdx)
         self:silenceTrack(trackIdx)
         track.events = {}
         self:touch(track)
-        self:showToast("CLEARED ALL ON TRACK " .. self:slotLabel(trackIdx) .. " (" .. track.name .. ")")
+        self:showToast("CLEARED TRACK " .. self:slotLabel(trackIdx) .. " (" .. track.name .. ")", "warn")
     end
 end
 
@@ -557,8 +568,6 @@ function Looper:cycleGridMode(trackIdx)
     local track = self.tracks[trackIdx]
     if track then
         track.gridIndex = (track.gridIndex % #self.GRID_MODES) + 1
-        local g = self.GRID_MODES[track.gridIndex]
-        self:showToast("TRACK " .. trackIdx .. " QUANTIZE GRID: " .. g.label)
     end
 end
 
@@ -582,7 +591,7 @@ function Looper:toggleBars()
             end
             self:touch(track)
         end
-        self:showToast("LOOP LENGTH: 4 BARS (AUTO-DOUBLED BARS 1-2 -> 3-4)")
+        self:showToast("LOOP LENGTH: 4 BARS (DOUBLED)", "state")
     else
         -- 4 -> 2 bars: keep bars 1-2. Bars 3-4 (and the lengths cut at the
         -- new end) go on the undo stack.
@@ -615,7 +624,7 @@ function Looper:toggleBars()
             end
             self:touch(track)
         end
-        self:showToast("LOOP LENGTH: 2 BARS (UNDO BRINGS BARS 3-4 BACK)")
+        self:showToast("LOOP LENGTH: 2 BARS", "state", Toast.HINT_UNDO)
     end
     self:keepSongPos(song)
     self.prevTick = self.tick
@@ -627,7 +636,7 @@ function Looper:toggleMute(trackIdx)
     if track then
         track.muted = not track.muted
         if track.muted then self:silenceTrack(trackIdx) end
-        self:showToast("TRACK " .. trackIdx .. " " .. (track.muted and "MUTED" or "UNMUTED"))
+        self:showToast("TRACK " .. trackIdx .. " " .. (track.muted and "MUTED" or "UNMUTED"), "blip")
     end
 end
 
@@ -641,7 +650,6 @@ function Looper:cycleClickMode()
     local i = (self.clickOn and 1 or 0) + (self.countIn and 2 or 0)
     i = (i + 1) % 4
     self.clickOn, self.countIn = (i % 2 == 1), (i >= 2)
-    self:showToast("CLICK: " .. self:getClickMode())
 end
 
 function Looper:setPlaying(on)
