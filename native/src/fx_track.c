@@ -204,17 +204,22 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
     const float inv_n   = 1.0f / (float)frames;
     const float fall    = pocki_maxf(0.0f, 1.0f - span_dt * 6.0f);
 
-    /* Detect active or non-finite track input before entering per-sample FX */
-    int in_active = 0;
+    /* Detect active or non-finite track input before entering per-sample FX.
+     * Branch-free so it vectorizes: OR of the magnitudes' bits (non-zero means
+     * a non-zero sample; -0.0 counts as silent, as before) and of an all-ones
+     * exponent (Inf or NaN). */
+    uint32_t any_bits = 0u, bad = 0u;
     for (uint32_t n = 0; n < frames; n++) {
-        float l = in_l[n], r = in_r[n];
-        if (!pocki_isfinite(l) || !pocki_isfinite(r)) {
-            pocki_fx_track_reset_one(eng, t);
-            atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
-            return;
-        }
-        if (l != 0.0f || r != 0.0f) in_active = 1;
+        union { float f; uint32_t u; } a = { in_l[n] }, c = { in_r[n] };
+        any_bits |= (a.u | c.u) & 0x7fffffffu;
+        bad |= ((a.u & 0x7f800000u) == 0x7f800000u) | ((c.u & 0x7f800000u) == 0x7f800000u);
     }
+    if (bad) {
+        pocki_fx_track_reset_one(eng, t);
+        atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
+        return;
+    }
+    const int in_active = (any_bits != 0u);
 
     const int wipe_pending_top =
         (!(b->chorus_on || b->chorus_wet > 1e-4f) && md->chorus_clean_rem > 0u) ||

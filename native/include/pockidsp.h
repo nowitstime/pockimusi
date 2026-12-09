@@ -134,6 +134,18 @@ POCKI_API uint32_t pocki_fx_count(void);
 POCKI_API int      pocki_init(PockiEngine *eng, float sample_rate, uint32_t seed);
 POCKI_API void     pocki_reset(PockiEngine *eng);
 
+/* The pre-rendered drum bank as one blob, kept between launches so pocki_init
+ * needn't render it again (most of its time). After a first pocki_init:
+ * pocki_pcm_bank_blob_size() bytes from pocki_pcm_bank_export(). Next launch,
+ * on a fresh arena BEFORE pocki_init: pocki_pcm_bank_import() returns 1 if
+ * the blob is whole and for this sample rate (pocki_init then keeps it), 0
+ * otherwise (pocki_init renders the bank as usual). Only hand a blob back to
+ * the same library build that made it. */
+POCKI_API uint32_t pocki_pcm_bank_blob_size(const PockiEngine *eng);
+POCKI_API uint32_t pocki_pcm_bank_export(const PockiEngine *eng, void *out, uint32_t cap);
+POCKI_API int      pocki_pcm_bank_import(PockiEngine *eng, const void *blob, uint32_t len,
+                                         float sample_rate);
+
 /* Lock-free command queue (at_sample == 0 means ASAP / next block offset 0).
  * Returns 1 on success, 0 if queue full. */
 POCKI_API int pocki_cmd_note_on(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,

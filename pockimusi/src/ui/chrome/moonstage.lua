@@ -319,7 +319,9 @@ function Chrome:drawFaded(alpha, fn)
     g.setCanvas(fadeCanvas)
     g.clear(0, 0, 0, 0)
     if sx then g.setScissor(sx, sy, sw, sh) end
+    Chrome._inFade = true
     local ok, err = pcall(fn)
+    Chrome._inFade = false
     g.setCanvas(prev)
     if sx then g.setScissor(sx, sy, sw, sh) else g.setScissor() end
     if not ok then error(err, 0) end
@@ -356,16 +358,8 @@ function Chrome:drawModeStage(def, instCol, lx, ly, rx, ry)
     return self:drawMoonStage(def, instCol, lx, ly, rx, ry)
 end
 
--- The settings-page stage in the chosen style (TEST: PAGES)
-function Chrome:drawMoonStage(def, instCol, lx, ly, rx, ry)
-    local style = self.mockOpt.PAGES or "MOON"
-    if style == "COLOUR" then
-        return self:drawStageMood(def, instCol, lx, ly, rx, ry)
-    end
-    if style == "TINT" then
-        return self:drawStageMood(def, moonColor(instCol, 0.22), lx, ly, rx, ry)
-    end
-    -- MOON: a ground with a trace of the instrument's colour, then line art
+-- MOON: a ground with a trace of the instrument's colour, then line art
+local function drawMoonLineArt(self, def, instCol, lx, ly, rx, ry)
     local ground = Config.shade(moonColor(instCol, 0.4), Chrome.STAGE_SHADE * 0.8)
     self:setColor(ground)
     love.graphics.rectangle("fill", SX, SY, SW, self:geom().stageH - 2, 6, 6)
@@ -378,6 +372,166 @@ function Chrome:drawMoonStage(def, instCol, lx, ly, rx, ry)
     end, ground, line)
     love.graphics.setColor(1, 1, 1, 1)
     return drawn
+end
+
+-- ---------------------------------------------------------------------------
+-- The MOON stage kept as a picture. It only changes with the instrument, its
+-- colour and the screen, but building the line art takes ~100 KB of tables
+-- and most of a settings page's drawing time, so it is drawn once into a
+-- canvas the size of the stage, at the screen's own pixels and smoothing,
+-- and laid down each frame. It is drawn directly, as before, while anything
+-- moves it (a page rising in, a fade: the picture is made once it has held
+-- still for a frame), and wherever a canvas can't match the screen.
+-- ---------------------------------------------------------------------------
+local stageCache = { gen = 0, key = {}, lastKey = {}, curKey = {}, noMSAA = {} }
+local KEY_N = 22
+
+-- Throw the picture away (the window changed, or the app came back and the
+-- GPU may have dropped it)
+function Chrome:invalidateStageCache()
+    stageCache.gen = stageCache.gen + 1
+end
+
+local function sameKey(a, b)
+    for i = 1, KEY_N do
+        if a[i] ~= b[i] then return false end
+    end
+    return true
+end
+
+local function copyKey(dst, src)
+    for i = 1, KEY_N do dst[i] = src[i] end
+end
+
+-- Everything the picture depends on, or nil when it can't be kept (no
+-- canvases or transforms here, a turned or skewed transform, a fade)
+local function stageKey(self, def, col, lx, ly, rx, ry)
+    if Chrome._inFade then return nil end
+    local g = love.graphics
+    if not (g.transformPoint and g.getCanvas and g.setCanvas and g.newCanvas) then return nil end
+    local ox, oy = g.transformPoint(0, 0)
+    if not oy then return nil end
+    local ax, ay = g.transformPoint(1, 0)
+    local bx, by = g.transformPoint(0, 1)
+    if not (ay and by) or ay ~= oy or bx ~= ox then return nil end
+    local target = g.getCanvas()
+    local msaa, dpi, tw, th
+    if target then
+        msaa = target.getMSAA and target:getMSAA() or 0
+        dpi = target.getDPIScale and target:getDPIScale() or 1
+        tw, th = target:getWidth(), target:getHeight()
+    else
+        if stageCache.winGen ~= stageCache.gen then    -- asked once per window
+            local win, flags = love.window, nil
+            if win and win.getMode then flags = select(3, win.getMode()) end
+            stageCache.winMSAA, stageCache.winGen = (flags and flags.msaa) or 0, stageCache.gen
+        end
+        msaa = stageCache.winMSAA
+        dpi = g.getDPIScale and g.getDPIScale() or 1
+        tw, th = g.getWidth and g.getWidth(), g.getHeight and g.getHeight()
+    end
+    if not (tw and th) or stageCache.noMSAA[msaa] then return nil end
+    local s = Config.COLORS.SILVER
+    local k = stageCache.curKey
+    k[1] = def and def.id or false
+    k[2], k[3], k[4] = col[1], col[2], col[3]
+    k[5], k[6] = self:geom().stageH, Chrome.STAGE_SHADE
+    k[7], k[8], k[9], k[10] = ox, oy, ax - ox, by - oy
+    k[11], k[12], k[13], k[14] = msaa, dpi, tw, th
+    k[15], k[16], k[17], k[18] = lx, ly, rx, ry
+    k[19], k[20], k[21] = s[1], s[2], s[3]
+    k[22] = stageCache.gen
+    return k, target
+end
+
+-- Draw the MOON stage into the picture, exactly as it would go on screen
+local function buildStage(self, key, def, instCol, lx, ly, rx, ry)
+    local g = love.graphics
+    local ox, oy, scx, scy, msaa, dpi = key[7], key[8], key[9], key[10], key[11], key[12]
+    -- the stage's box on the target (its lines and the ground's soft edge
+    -- included), out to whole pixels so the picture lands pixel for pixel
+    local bottom = SY + math_max(self:geom().stageH - 2, 271)
+    local x0, y0 = g.transformPoint(SX - 2, SY - 2)
+    local x1, y1 = g.transformPoint(SX + SW + 2, bottom + 2)
+    local px0 = math_floor(math_min(x0, x1) * dpi)
+    local py0 = math_floor(math_min(y0, y1) * dpi)
+    local pw = math.ceil(math_max(x0, x1) * dpi) - px0
+    local ph = math.ceil(math_max(y0, y1) * dpi) - py0
+    if pw <= 0 or ph <= 0 then return false end
+    local c = stageCache.canvas
+    if not (c and c:getPixelWidth() == pw and c:getPixelHeight() == ph
+            and c:getMSAA() == msaa and c:getDPIScale() == dpi) then
+        if c then c:release() end
+        stageCache.canvas = nil
+        local ok
+        ok, c = pcall(g.newCanvas, pw / dpi, ph / dpi, { dpiscale = dpi, msaa = msaa })
+        if not ok or not c or c:getMSAA() ~= msaa then
+            -- this GPU can't smooth a canvas like the screen: draw directly
+            if ok and c then c:release() end
+            stageCache.noMSAA[msaa] = true
+            return false
+        end
+        c:setFilter("nearest", "nearest")
+        stageCache.canvas = c
+    end
+    local cx, cy = px0 / dpi, py0 / dpi
+    -- Display:pushClip works out screen rectangles itself: aim it at the
+    -- picture, where the stage's clip lands on the same pixels as on screen
+    local onCanvas, dox, doy, dscale = Display.onCanvas, Display.offsetX, Display.offsetY, Display.scale
+    Display.offsetX = (onCanvas and 0 or (dox or 0)) - cx
+    Display.offsetY = (onCanvas and 0 or (doy or 0)) - cy
+    Display.scale = onCanvas and 1 or (dscale or 1)
+    Display.onCanvas = false
+    g.push("all")
+    g.setCanvas(c)
+    g.clear(0, 0, 0, 0)
+    g.setScissor()
+    g.origin()
+    g.translate(ox - cx, oy - cy)
+    g.scale(scx, scy)
+    local ok, res = pcall(drawMoonLineArt, self, def, instCol, lx, ly, rx, ry)
+    g.pop()
+    Display.onCanvas, Display.offsetX, Display.offsetY, Display.scale = onCanvas, dox, doy, dscale
+    if not ok then error(res, 0) end
+    stageCache.x, stageCache.y, stageCache.drawn = cx, cy, res
+    copyKey(stageCache.key, key)
+    return true
+end
+
+local function blitStage()
+    local g = love.graphics
+    local mode, alphaMode = g.getBlendMode()
+    g.push()
+    g.origin()
+    g.setColor(1, 1, 1, 1)
+    g.setBlendMode("alpha", "premultiplied")
+    g.draw(stageCache.canvas, stageCache.x, stageCache.y)
+    g.setBlendMode(mode, alphaMode)
+    g.pop()
+    return stageCache.drawn
+end
+
+local function drawMoonCached(self, def, instCol, lx, ly, rx, ry)
+    local key = stageKey(self, def, instCol, lx, ly, rx, ry)
+    if not key then return drawMoonLineArt(self, def, instCol, lx, ly, rx, ry) end
+    if stageCache.canvas and sameKey(key, stageCache.key) then return blitStage() end
+    local still = sameKey(key, stageCache.lastKey)
+    copyKey(stageCache.lastKey, key)
+    if still and buildStage(self, key, def, instCol, lx, ly, rx, ry) then return blitStage() end
+    return drawMoonLineArt(self, def, instCol, lx, ly, rx, ry)
+end
+
+-- The settings-page stage in the chosen style (TEST: PAGES)
+function Chrome:drawMoonStage(def, instCol, lx, ly, rx, ry)
+    local style = self.mockOpt.PAGES or "MOON"
+    if style == "COLOUR" then
+        return self:drawStageMood(def, instCol, lx, ly, rx, ry)
+    end
+    if style == "TINT" then
+        return self:drawStageMood(def, moonColor(instCol, 0.22), lx, ly, rx, ry)
+    end
+    if self.stageCacheOff then return drawMoonLineArt(self, def, instCol, lx, ly, rx, ry) end
+    return drawMoonCached(self, def, instCol, lx, ly, rx, ry)
 end
 
 end

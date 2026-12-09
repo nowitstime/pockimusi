@@ -318,27 +318,57 @@ function Synth:cancelFuture(afterSample)
     end
 end
 
+-- How far ahead of the audio a held (cancellable) job goes to the engine:
+-- one block plus two frames, at least 24 ms, so it lands before its sample
+function Synth:scheduleLead()
+    local dt = self._frameDt or (1 / 60)
+    return (Config.NATIVE_BLOCK_FRAMES or 256)
+        + math.floor(math.max(0.024, 2 * dt) * (Config.SAMPLE_RATE or 44100) + 0.5)
+end
+
 function Synth:schedule(delay, fn, cancellable)
-    if not cancellable and self:supportsSampleTimestamps() then
+    delay = math.max(0.0, delay or 0.0)
+    if self:supportsSampleTimestamps() then
         local base = (self._eventSample and self._eventSample > 0)
             and self._eventSample
             or (self:getSamplePos() + (Config.NATIVE_BLOCK_FRAMES or 256))
-        local target = base + math.floor(math.max(0.0, delay or 0.0) * Config.SAMPLE_RATE + 0.5)
-        return self:withTimestamp(target, fn)
+        local target = base + math.floor(delay * Config.SAMPLE_RATE + 0.5)
+        if not cancellable then return self:withTimestamp(target, fn) end
+        -- Cancellable (a strum's later strings): held here so a damp can still
+        -- drop it, then run shortly before it is due with its exact sample, so
+        -- it sounds in time, after a first string that was timestamped ahead
+        table.insert(self.scheduled, { at = self.clock + delay, sample = target, fn = fn })
+        return
     end
     table.insert(self.scheduled, { at = self.clock + delay, fn = fn })
 end
 
 function Synth:runScheduled()
-    if #self.scheduled == 0 then return end
-    local due = {}
-    for i = #self.scheduled, 1, -1 do
-        if self.scheduled[i].at <= self.clock then
-            table.insert(due, 1, self.scheduled[i])
-            table.remove(self.scheduled, i)
+    local list = self.scheduled
+    local n = #list
+    if n == 0 then return end
+    local due, keep, horizon = nil, 0, nil
+    for i = 1, n do
+        local job = list[i]
+        local ready = job.at <= self.clock
+        if not ready and job.sample then
+            horizon = horizon or (self:getSamplePos() + self:scheduleLead())
+            ready = job.sample <= horizon
+        end
+        if ready then
+            due = due or {}
+            due[#due + 1] = job
+        else
+            keep = keep + 1
+            list[keep] = job
         end
     end
-    for _, job in ipairs(due) do job.fn() end
+    if not due then return end
+    for i = keep + 1, n do list[i] = nil end
+    -- in the order they were scheduled; jobs they schedule wait for next time
+    for _, job in ipairs(due) do
+        if job.sample then self:withTimestamp(job.sample, job.fn) else job.fn() end
+    end
 end
 
 -- ============================================================================
@@ -350,6 +380,7 @@ end
 
 function Synth:update(dt, looper)
     self.clock = self.clock + dt
+    self._frameDt = dt
     self:syncState(looper)
     return self.backend:update(self, dt)
 end

@@ -9,6 +9,7 @@ local Config       = require("src.config")
 local Catalog      = require("src.synth.catalog")
 local NativeLoader = require("src.synth.native_loader")
 local NativeBench  = require("src.synth.native_bench")
+local DrumBankCache = require("src.synth.drum_bank_cache")
 local V2Voice      = require("src.synth.v2_voice")
 
 local clamp    = Config.clamp
@@ -194,11 +195,20 @@ function BackendNative:init(facade, opts)
     local getTime = love and love.timer and love.timer.getTime
     local ti0 = getTime and getTime() or nil
     local ci0 = os and os.clock and os.clock() or 0
-    lib.pocki_init(self._eng, Config.SAMPLE_RATE, opts.seed or 0x504F434B)
+    -- The drum bank comes from the save folder when this library build saved
+    -- one before; otherwise pocki_init renders it (and it is saved below)
+    local sr = Config.SAMPLE_RATE
+    local bankSource = DrumBankCache.prefill(lib, self._eng, sr, { disk = true })
+    lib.pocki_init(self._eng, sr, opts.seed or 0x504F434B)
     local initSec = (ti0 and (getTime() - ti0)) or 0
     if initSec <= 0 and os and os.clock then initSec = os.clock() - ci0 end
     self._initMs = initSec * 1000.0
+    self._bankSource = bankSource
     self._lastNanResets = 0
+    DrumBankCache.setDonor(lib, self._eng, self._arena, sr)
+    local bankSaved = false
+    if bankSource == "render" then bankSaved = DrumBankCache.save(lib, self._eng, sr) end
+    self._bankSaved = bankSaved
 
     local wantShim = opts.shim or Config.NATIVE_AUDIO_SHIM or "queueable"
     local blockFrames = opts.blockFrames or Config.NATIVE_BLOCK_FRAMES or 256
@@ -223,7 +233,8 @@ function BackendNative:init(facade, opts)
     end
 
     if print then
-        print(string.format("[Pockimusi] native init %.1f ms", self._initMs or 0.0))
+        print(string.format("[Pockimusi] native init %.1f ms (drum bank: %s%s)", self._initMs or 0.0,
+            tostring(self._bankSource), self._bankSaved and ", saved for next launch" or ""))
         print(string.format("[Pockimusi] native audio core ready (%s, shim=%s, arena=%d bytes)",
             tostring(path), self._shimActive, sz))
     end
@@ -570,6 +581,8 @@ function BackendNative.createOfflineEngine(seed)
     if not lib then return nil, nil, nil, NativeLoader.getLastError() or "libpockidsp not found" end
     local sz = tonumber(lib.pocki_mem_size())
     local arena, eng = allocAlignedEngine(sz)
+    -- Borrow the live engine's drum bank rather than render another copy
+    DrumBankCache.prefill(lib, eng, Config.SAMPLE_RATE, { disk = true })
     lib.pocki_init(eng, Config.SAMPLE_RATE, seed or 1337)
     return lib, eng, arena, path
 end
