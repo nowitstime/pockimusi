@@ -69,10 +69,10 @@ info_mode() {
   run boot.txt "dmesg | tail -n 5"
   run boot.txt "ps -o pid,etime,args 2>/dev/null || ps"
   run boot.txt "ls -la /etc/init.d /opt/muos 2>/dev/null | head -n 80"
-  # The Pockimusi launcher logs 'uptime at launch' and the app logs
-  # 'uptime at first frame': both are seconds since the kernel started
+  # The app logs a 'boot timeline' line that ends with how long after
+  # power-on (kernel start) it became playable
   for log in /mnt/*/ports/pockimusi/log.txt /roms/ports/pockimusi/log.txt; do
-    [ -f "$log" ] && run boot.txt "grep -E 'uptime|loaded in' '$log'"
+    [ -f "$log" ] && run boot.txt "grep -E 'boot timeline|loaded in' '$log'"
   done
 
   # ---- System ---------------------------------------------------------

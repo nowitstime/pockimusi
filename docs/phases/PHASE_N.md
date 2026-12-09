@@ -185,6 +185,11 @@ typedef struct {
 size_t   pocki_mem_size(void);
 int      pocki_init(PockiEngine *eng, float sample_rate, uint32_t seed);
 void     pocki_reset(PockiEngine *eng);   // panic: silences voices + clears FX tails
+// Drum bank kept between launches (pocki_init then skips rendering it):
+// export after a first init; import on a fresh arena BEFORE pocki_init
+uint32_t pocki_pcm_bank_blob_size(const PockiEngine *eng);
+uint32_t pocki_pcm_bank_export(const PockiEngine *eng, void *out, uint32_t cap);
+int      pocki_pcm_bank_import(PockiEngine *eng, const void *blob, uint32_t len, float sample_rate);
 
 // Lock-free command queue (at_sample == 0 means ASAP / next block offset 0)
 int pocki_cmd_note_on(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,

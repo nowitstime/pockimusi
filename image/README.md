@@ -7,19 +7,16 @@ For now this folder only holds the Step 1 measuring tools. The Buildroot tree co
 
 ### A. Time the boot (stopwatch, 3 runs)
 
-Use a Pockimusi build from `main` that has the boot timing lines (any build after this folder was added).
+Use a Pockimusi build from `main` from PR 69 on (the `latest-build` release has it): it logs a `boot timeline` line to `ports/pockimusi/log.txt`.
 Set muOS to start Pockimusi without menus if you can (muOS can auto-launch a content item at boot). If not, go through the menus as fast as you can, and say so in the notes.
 
 For each run, from fully off:
 
 1. Start the stopwatch when you press power.
-2. Write down the time when the first logo appears, when the muOS menu appears, and when Pockimusi's screen appears.
-3. Open `ports/pockimusi/log.txt` and note the two lines:
-   - `uptime at launch: N`: seconds from kernel start to the launcher starting
-   - `uptime at first frame: N`: seconds from kernel start to Pockimusi's first frame
-   (`log.txt` is overwritten on every launch, so read it after each run.)
+2. Write down the time when the first logo appears, when the muOS menu appears, and when Pockimusi becomes playable.
+3. Copy the `[Pockimusi] boot timeline: ...` line from `ports/pockimusi/log.txt`. It ends with how many seconds after power-on (kernel start, really) the app became playable. `log.txt` is overwritten on every launch, so copy it after each run.
 
-The stopwatch time to Pockimusi minus `uptime at first frame` is roughly what the boot ROM and boot loader take.
+The stopwatch time minus that number is roughly what the boot ROM and boot loader take.
 
 ### B. Take stock of the hardware (over SSH, ~1 minute)
 

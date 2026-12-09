@@ -40,6 +40,81 @@ end
 
 local function lastFontDpi(log) return log.fonts[#log.fonts].dpi end
 
+-- A love.graphics with transforms and canvases, enough for the settings-page
+-- stage picture (src/ui/chrome/moonstage.lua). Counts the shapes drawn and
+-- the canvases made and laid down.
+local function stageGraphics(opts)
+    opts = opts or {}
+    local log = { shapes = 0, made = 0, blits = 0, onCanvas = 0 }
+    local tf = { s = 1, x = 0, y = 0 }
+    local stack, target = {}, nil
+    local function canvas(w, h, settings)
+        settings = settings or {}
+        local dpi = settings.dpiscale or 1
+        local msaa = settings.msaa or 0
+        if opts.maxMSAA and msaa > opts.maxMSAA then msaa = opts.maxMSAA end
+        return { stage = true, w = w, h = h, msaa = msaa, dpi = dpi,
+                 getMSAA = function(c) return c.msaa end, getDPIScale = function(c) return c.dpi end,
+                 getWidth = function(c) return c.w end, getHeight = function(c) return c.h end,
+                 getPixelWidth = function(c) return math.floor(c.w * c.dpi + 0.5) end,
+                 getPixelHeight = function(c) return math.floor(c.h * c.dpi + 0.5) end,
+                 setFilter = function() end, release = function() end }
+    end
+    local shape = function() log.shapes = log.shapes + 1; if target then log.onCanvas = log.onCanvas + 1 end end
+    local noop = function() end
+    local g = setmetatable({
+        getDimensions = function() return 1280, 960 end,
+        getWidth = function() return 1280 end, getHeight = function() return 960 end,
+        getDPIScale = function() return 1 end,
+        newFont = function(a, b)
+            local size = (type(a) == "string" and b or a) or 12
+            return { getHeight = function() return size end,
+                     getWidth = function(_, t) return #tostring(t) * math.floor(size * 0.6) end }
+        end,
+        newCanvas = function(w, h, settings)
+            log.made = log.made + 1
+            log.msaa = settings and settings.msaa
+            return canvas(w, h, settings)
+        end,
+        getCanvas = function() return target end,
+        setCanvas = function(c) target = c end,
+        push = function(kind) stack[#stack + 1] = { tf.s, tf.x, tf.y, kind == "all" and target or false, kind } end,
+        pop = function()
+            local t = table.remove(stack)
+            tf.s, tf.x, tf.y = t[1], t[2], t[3]
+            if t[5] == "all" then target = t[4] or nil end
+        end,
+        origin = function() tf.s, tf.x, tf.y = 1, 0, 0 end,
+        translate = function(x, y) tf.x, tf.y = tf.x + x * tf.s, tf.y + y * tf.s end,
+        scale = function(k) tf.s = tf.s * k end,
+        transformPoint = function(x, y) return tf.x + x * tf.s, tf.y + y * tf.s end,
+        getBlendMode = function() return "alpha", "alphamultiply" end,
+        polygon = shape, circle = shape, arc = shape, ellipse = shape, line = shape,
+        draw = function(obj) if type(obj) == "table" and obj.stage then log.blits = log.blits + 1 end end,
+    }, { __index = function() return noop end })
+    return g, log
+end
+
+-- The track page (a settings page) of slot 1, its stage drawn on its own
+local function stageBoot(opts)
+    local g, log = stageGraphics(opts)
+    H.graphicsOverride = g
+    local M = H.loadMain()
+    H.graphicsOverride = nil
+    love.window.getMode = function() return 1280, 960, { msaa = (opts and opts.windowMSAA) or 4 } end
+    local C = require("src.ui.chrome")
+    C:invalidateStageCache()                 -- read the window just given
+    local def = M.Instruments:getTrackInstrument(1)
+    local col = C:trackColor(1)
+    local function draw(c)
+        love.graphics.origin(); love.graphics.translate(0, 0); love.graphics.scale(2)
+        local s0, b0, m0 = log.shapes, log.blits, log.made
+        local drawn = C:drawMoonStage(def, c or col, 102, 188, 538, 188)
+        return { shapes = log.shapes - s0, blits = log.blits - b0, made = log.made - m0, drawn = drawn }
+    end
+    return M, C, log, draw, col
+end
+
 return {
     { "fits 640x480 into a Steam Deck screen with bars left and right", function()
         local M, log = boot(1280, 800)
@@ -198,5 +273,56 @@ return {
         H.eq(require("src.ui.chrome").mockOpt.TOPBAR, "FULL", "a choice made since is kept")
         H.keepFiles = false
         require("src.ui.chrome"):setMockOpt("TOPBAR", "PULSE")
+    end },
+
+    { "the moonlit stage is drawn once into a picture and laid down after that", function()
+        local M, C, log, draw, col = stageBoot()
+        C:setMockOpt("PAGES", "MOON")
+        C.stageCacheOff = true
+        local direct = draw()
+        C.stageCacheOff = nil
+        H.truthy(direct.shapes > 20 and direct.blits == 0, "drawn shape by shape without the picture")
+        local f1 = draw()
+        H.truthy(f1.shapes > 20 and f1.blits == 0 and f1.made == 0, "a new stage: drawn directly the first time")
+        local f2 = draw()
+        H.eq(f2.made, 1, "held still a frame: the picture is made")
+        H.eq(f2.blits, 1, "and laid down")
+        H.eq(log.msaa, 4, "smoothed like the window (4x MSAA)")
+        H.eq(f2.drawn, direct.drawn, "says whether a sky was drawn, as before")
+        for _ = 1, 3 do
+            local f = draw()
+            H.eq(f.shapes .. " " .. f.blits .. " " .. f.made, "0 1 0", "then only laid down")
+        end
+        -- another colour: drawn directly while it changes, then a new picture
+        local other = { 0.2, 0.6, 0.9, 1 }
+        local c1, c2 = draw(other), draw(other)
+        H.truthy(c1.shapes > 20 and c1.blits == 0, "a changed colour is drawn directly at once")
+        H.truthy(c2.blits == 1 and c2.made == 0, "then the picture is redrawn (same size, same canvas)")
+        -- the window changed (or the app came back): drawn again
+        C:invalidateStageCache()
+        local i1, i2 = draw(other), draw(other)
+        H.truthy(i1.shapes > 20 and i1.blits == 0 and i2.blits == 1, "redrawn after the window changes")
+        -- inside a fade the stage is part of another sheet: drawn directly
+        C._inFade = true
+        local fd = draw(other)
+        C._inFade = false
+        H.truthy(fd.shapes > 20 and fd.blits == 0, "not used inside a fade")
+        -- TINT and COLOUR are drawn as they were
+        C:setMockOpt("PAGES", "TINT")
+        local t = draw()
+        H.truthy(t.shapes > 0 and t.blits == 0, "TINT drawn directly")
+        C:setMockOpt("PAGES", "MOON")
+    end },
+
+    { "the moonlit stage stays drawn directly where a canvas can't smooth like the screen", function()
+        local M, C, log, draw = stageBoot({ maxMSAA = 0, windowMSAA = 4 })
+        C:setMockOpt("PAGES", "MOON")
+        draw(); draw()
+        local made = log.made
+        for _ = 1, 3 do
+            local f = draw()
+            H.truthy(f.shapes > 20 and f.blits == 0, "drawn directly (" .. f.shapes .. " shapes, " .. f.blits .. " blits)")
+        end
+        H.eq(log.made, made, "and not asked again every frame")
     end },
 }
