@@ -121,6 +121,15 @@ function H.installLove()
     }
 end
 
+-- The slots the suite was written against (drums, harp, bass, pad). The app's
+-- own defaults (Config.DEFAULT_INSTRUMENTS) are checked in test_session; set
+-- H.realDefaults = true to boot with them instead.
+H.TEST_SLOTS = { "drums", "harp", "bass", "pad" }
+local function useTestSlots()
+    if H.realDefaults then return end
+    require("src.config").DEFAULT_INSTRUMENTS = H.TEST_SLOTS
+end
+
 -- ---------------------------------------------------------------------------
 -- Fresh modules: every test gets new Looper / Synth / Input / ... singletons
 -- ---------------------------------------------------------------------------
@@ -132,6 +141,7 @@ function H.fresh(opts)
         end
     end
     H.installLove()
+    useTestSlots()
 
     local M = {
         Config      = require("src.config"),
@@ -198,6 +208,7 @@ function H.loadMain()
     -- (headless, no audio device) unless a test saved its own display.txt
     local seeded = not H.files["display.txt"]
     if seeded then H.files["display.txt"] = "audio_v2=0\n" end
+    useTestSlots()
     require("main")
     love.load()
     if seeded and H.files["display.txt"] == "audio_v2=0\n" then H.files["display.txt"] = nil end

@@ -80,7 +80,7 @@ local Looper = {
 -- Each of the 4 tracks has an assigned instrumentId and its own per-track state,
 -- so tracks can later switch instruments or share instrument types independently!
 function Looper:init(Instruments)
-    local defaultInstruments = { "drums", "harp", "bass", "pad" }
+    local defaultInstruments = Config.DEFAULT_INSTRUMENTS
     self.tracks = {}
     for slot = 1, 4 do
         local instId = defaultInstruments[slot]

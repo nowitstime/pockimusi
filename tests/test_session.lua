@@ -231,4 +231,18 @@ return {
         H.eq(L2.tracks[4].instrumentId, "harp", "slot 4")
         H.eq(L2.tracks[1].name, "BASS", "name follows")
     end },
+
+    { "a new loop starts on drums, bass, lead and pad", function()
+        H.realDefaults = true
+        local ok, err = pcall(function()
+            local M, L = boot()
+            local want = { "drums", "bass", "lead", "pad" }
+            for slot = 1, 4 do
+                H.eq(L.tracks[slot].instrumentId, want[slot], "slot " .. slot)
+            end
+            H.eq(M.Session.DEFAULT_INSTRUMENTS[3], "lead", "a slot that can't load falls back to the same list")
+        end)
+        H.realDefaults = nil
+        if not ok then error(err, 0) end
+    end },
 }

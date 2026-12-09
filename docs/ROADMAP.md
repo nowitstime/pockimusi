@@ -35,7 +35,7 @@ Played on the RG35XX Plus and a laptop with a controller throughout; every phase
 | Workflow | **One instrument at a time**; each pass includes its stage visuals in the shared template |
 | Look | Base look set early; refined per instrument, not finalised up front |
 | Page colours | Colour belongs to the instruments; settings pages are set apart by a non-colour treatment (frame, material, glow), not page colours. The PLATE look is the default and still being worked out (SPEC §11) |
-| Default slots | Today Drums · Chord Harp · Bass · Pad. Decided: **Drums · Bass · Lead/Arp · Pad** (pending quality pass on those four / O7). Not changed in code yet |
+| Default slots | **Drums · Bass · Lead/Arp · Pad** (`Config.DEFAULT_INSTRUMENTS`, changed 2026-12-08; was Drums · Chord Harp · Bass · Pad). Quality pass on those four next / O7 |
 | Saving | Autosave keeps the loop on screen; pattern slots A–H in the menu (`SELECT + START`); song mode (Phase M) |
 | Latency | Fine on device. Revisit only if it gets worse |
 

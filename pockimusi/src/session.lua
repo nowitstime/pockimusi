@@ -22,7 +22,7 @@ local clamp = Config.clamp
 
 local Session = {
     FORMAT = 1,
-    DEFAULT_INSTRUMENTS = { "drums", "harp", "bass", "pad" },
+    DEFAULT_INSTRUMENTS = Config.DEFAULT_INSTRUMENTS,   -- the slots' first instruments
     -- Instruments that no longer exist load as their replacement (notes kept)
     REPLACED = { grain = "pad" },
     -- The pattern slot (A–Z, src/patterns.lua) this loop was last saved to or

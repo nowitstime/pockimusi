@@ -270,7 +270,7 @@ Goal: swapping the patch changes how the part sits with the drums **without chan
 
 ## 7. Instruments
 
-Four slots, default **1 Drums · 2 Chord Harp · 3 Bass · 4 Pad**. One catalogue, in group order (`Instruments.ORDER`): RHYTHM Drums, Hand Drums, Breaks · BASS Bass, Roller, Wobble · CHORDS Chord Harp, Strum · TEXTURE Pad · LEAD Lead/Arp, Dial, Slide, Valves (§7.6, §7.7). There is no lab split any more; only test screens (FINGERS) sit behind `Config.DEV_TOOLS`. Each must be a *different way of playing*, not a different sound.
+Four slots, default **1 Drums · 2 Bass · 3 Lead/Arp · 4 Pad** (`Config.DEFAULT_INSTRUMENTS`). One catalogue, in group order (`Instruments.ORDER`): RHYTHM Drums, Hand Drums, Breaks · BASS Bass, Roller, Wobble · CHORDS Chord Harp, Strum · TEXTURE Pad · LEAD Lead/Arp, Dial, Slide, Valves (§7.6, §7.7). There is no lab split any more; only test screens (FINGERS) sit behind `Config.DEV_TOOLS`. Each must be a *different way of playing*, not a different sound.
 
 ### 7.1 Drums ✅ / 📐
 
