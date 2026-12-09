@@ -8,6 +8,14 @@
 -- device, and the runtime may not flush a buffer when it exits)
 if io and io.stdout and io.stdout.setvbuf then io.stdout:setvbuf("line") end
 
+-- Room for LuaJIT's compiled code. At the defaults (512 KB, 1000 traces) the
+-- app's UI fills it, and LuaJIT throws away everything it compiled and starts
+-- again, dozens of times while paging around, which costs whole frames. Up
+-- to 4 MB of RAM; does nothing where the JIT is off or there is no LuaJIT
+if jit and jit.opt and jit.opt.start then
+    pcall(jit.opt.start, "maxmcode=4096", "maxtrace=4000")
+end
+
 local Input       = require("src.input")
 local Synth       = require("src.synth")
 local Looper      = require("src.looper")
