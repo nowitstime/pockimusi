@@ -63,6 +63,9 @@ local Pad = {
     TONE_STEP = 0.04,         -- a recorded sweep gets a keyframe per this much change
     LEVEL = 0.9,              -- a chord's level, shared between its notes
     FACE = { "B", "A", "Y", "X" },
+    -- PROTOTYPE (2026-12-09): stage looks to compare on the device; the LOOK
+    -- row goes once one is picked
+    LOOKS = { "CORNER", "SIDE", "BACKDROP", "BANDS", "CLASSIC" },
     LEAD_DRIFT = 2.5,         -- voice leading: cost per semitone the chord's centre drifts past LEAD_SLACK from home
     LEAD_SLACK = 2,
     LEAD_SPREAD = 1.0,        -- ...and per semitone it spreads wider than home (+ LEAD_SLACK)
@@ -72,6 +75,7 @@ function Pad:newState()
     return {
         patch = "pad_warm",        -- Track page PATCH row
         latch = true,              -- Track page LATCH row
+        look = "CORNER",           -- Track page LOOK row (prototype)
         follow = true,             -- Track page FOLLOW row
         attack = "MEDIUM",         -- Track page ATTACK row
         release = "MEDIUM",        -- Track page RELEASE row
@@ -118,6 +122,8 @@ function Pad:getSoundRows(state)
           items = itemsOf(self.ATTACKS), index = indexOf(self.ATTACKS, state.attack) },
         { key = "RELEASE", label = "RELEASE", value = state.release, kind = "setting",
           items = itemsOf(self.RELEASES), index = indexOf(self.RELEASES, state.release) },
+        { key = "LOOK", label = "LOOK (TEST)", value = state.look, kind = "setting",
+          items = itemsOf(self.LOOKS), index = indexOf(self.LOOKS, state.look) },
     }
 end
 
@@ -143,6 +149,8 @@ function Pad:cycleSetting(state, key, delta)
         state.attack = step(self.ATTACKS, state.attack, delta)
     elseif key == "RELEASE" then
         state.release = step(self.RELEASES, state.release, delta)
+    elseif key == "LOOK" then
+        state.look = step(self.LOOKS, state.look, delta)
     end
 end
 
@@ -461,7 +469,8 @@ function Pad:getSounding(state)
     local out = {}
     local function add(v, held)
         if v:isSounding() then
-            out[#out + 1] = { semis = v:getPitch(), level = clamp(v:getLevel() * 3.0, 0.0, 1.0),
+            out[#out + 1] = { semis = v:getPitch(), target = v.getTargetPitch and v:getTargetPitch() or v:getPitch(),
+                              level = clamp(v:getLevel() * 3.0, 0.0, 1.0),
                               bright = v:getBright(), move = v:getMove(), held = held }
         end
     end
@@ -487,7 +496,7 @@ end
 -- Save / load (Phase C)
 -- ---------------------------------------------------------------------------
 function Pad:saveState(state)
-    return { patch = state.patch, latch = state.latch, follow = state.follow, attack = state.attack, release = state.release,
+    return { patch = state.patch, latch = state.latch, look = state.look, follow = state.follow, attack = state.attack, release = state.release,
              bright = state.bright, move = state.move }
 end
 
@@ -502,6 +511,9 @@ function Pad:loadState(state, data)
     end
     if type(data.follow) == "boolean" then state.follow = data.follow end
     if type(data.latch) == "boolean" then state.latch = data.latch end
+    for _, l in ipairs(self.LOOKS) do
+        if data.look == l then state.look = l end
+    end
     state.bright = unit(data.bright, state.bright)
     state.move = unit(data.move, state.move)
 end
