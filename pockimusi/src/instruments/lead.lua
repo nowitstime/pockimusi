@@ -83,6 +83,63 @@ local GROOVE_MASKS = {
         { anchor = false, oct = 1, acc = true,  gate = 0.55 }, -- 15
         { anchor = false, oct = 0, acc = false, gate = 0.42 }, -- 16
     },
+    -- POP PLUCK: a syncopated, short pluck rising through the chord
+    PLUCK = {
+        { anchor = true,  acc = true,  gate = 0.40 }, -- 1
+        false,                                        -- 2
+        false,                                        -- 3
+        { anchor = false, acc = false, gate = 0.35 }, -- 4
+        false,                                        -- 5
+        false,                                        -- 6
+        { anchor = false, acc = true,  gate = 0.40 }, -- 7
+        false,                                        -- 8
+        false,                                        -- 9
+        { anchor = false, acc = false, gate = 0.35 }, -- 10
+        { anchor = false, acc = true,  gate = 0.40 }, -- 11
+        false,                                        -- 12
+        { anchor = true,  acc = false, gate = 0.35 }, -- 13
+        false,                                        -- 14
+        { anchor = false, acc = true,  gate = 0.40 }, -- 15
+        false,                                        -- 16
+    },
+    -- DNB ROLL: two-step roller, accents on the kick spots, ghost notes between
+    ROLL = {
+        { anchor = true,  acc = true,  gate = 0.55 }, -- 1  (kick)
+        { ghost = true,                gate = 0.30 }, -- 2
+        { anchor = false, acc = false, gate = 0.45 }, -- 3
+        { ghost = true,                gate = 0.30 }, -- 4
+        false,                                        -- 5  (snare: leave room)
+        { ghost = true,                gate = 0.30 }, -- 6
+        { anchor = false, acc = true,  gate = 0.50 }, -- 7
+        { ghost = true,                gate = 0.30 }, -- 8
+        false,                                        -- 9
+        { ghost = true,                gate = 0.30 }, -- 10
+        { anchor = true,  acc = true,  gate = 0.55 }, -- 11 (kick)
+        { anchor = false, acc = false, gate = 0.45 }, -- 12
+        false,                                        -- 13 (snare)
+        { ghost = true,                gate = 0.30 }, -- 14
+        { anchor = false, acc = true,  gate = 0.45 }, -- 15
+        { ghost = true,                gate = 0.30 }, -- 16
+    },
+    -- DNB STAB: jungle / reggae skank: short stabs on the off-beats
+    STAB = {
+        false,                                        -- 1
+        false,                                        -- 2
+        { anchor = true,  acc = true,  gate = 0.30 }, -- 3
+        false,                                        -- 4
+        false,                                        -- 5
+        false,                                        -- 6
+        { anchor = false, acc = true,  gate = 0.30 }, -- 7
+        { ghost = true,                gate = 0.22 }, -- 8
+        false,                                        -- 9
+        false,                                        -- 10
+        { anchor = true,  acc = true,  gate = 0.30 }, -- 11
+        false,                                        -- 12
+        false,                                        -- 13
+        false,                                        -- 14
+        { anchor = false, acc = true,  gate = 0.30 }, -- 15
+        { ghost = true,                gate = 0.22 }, -- 16
+    },
     SKIP = {
         { acc = true,  gate = 0.65 }, -- 1  (3)
         false,                        -- 2
@@ -136,12 +193,22 @@ local Lead = setmetatable({
     },
 
     -- Track page ARP STYLE row: curated A / Y / X button sets (B is always NOTE)
-    STYLES = { "CLASSIC", "ACID", "GROOVE", "WILD" },
+    STYLES = { "CLASSIC", "POP", "DNB", "ACID", "GROOVE", "WILD" },
     STYLE_DEFS = {
         CLASSIC = {
             A = { mode = "UP",     face = "ARP UP",   action = "ARP UP" },
             Y = { mode = "DOWN",   face = "ARP DOWN", action = "ARP DOWN" },
             X = { mode = "PEDAL",  face = "PEDAL",    action = "PEDAL" },
+        },
+        POP = {
+            A = { mode = "BROKEN",  face = "BROKEN",  action = "BROKEN" },
+            Y = { mode = "PLUCK",   face = "PLUCK",   action = "POP PLUCK",   barLocked = true },
+            X = { mode = "SPARKLE", face = "SPARKLE", action = "SPARKLE" },
+        },
+        DNB = {
+            A = { mode = "ROLL",    face = "ROLL",    action = "DNB ROLL",    barLocked = true },
+            Y = { mode = "STAB",    face = "STAB",    action = "DNB STAB",    barLocked = true },
+            X = { mode = "RUSH",    face = "RUSH",    action = "DNB RUSH" },
         },
         ACID = {
             A = { mode = "DRIVE",  face = "DRIVE",    action = "ACID DRIVE",  barLocked = true },
@@ -160,6 +227,15 @@ local Lead = setmetatable({
         },
     },
     GROOVE_MASKS = GROOVE_MASKS,
+    -- What each style is for, shown under the ARP STYLE row and on the stage
+    STYLE_HINTS = {
+        CLASSIC = "UP / DOWN / PEDAL",
+        POP     = "BROKEN CHORD / PLUCK / SPARKLE",
+        DNB     = "ROLLER / OFFBEAT STAB / RUSH",
+        ACID    = "303 DRIVE / SLIDE / BOUNCE",
+        GROOVE  = "OCTAVE / 3-3-2 SKIP / WEAVE",
+        WILD    = "WALK / DOUBLE / CHAOS",
+    },
 
     -- Legacy fallback maps (kept in sync with CLASSIC)
     ARP_MODES = { A = "UP", Y = "DOWN", X = "PEDAL" },
@@ -200,7 +276,7 @@ function Lead:newState()
 end
 
 -- ---------------------------------------------------------------------------
--- Track page rows: PATCH, REGISTER, FOLLOW, ARP RATE, ARP PATTERN, ARP STYLE
+-- Track page rows: PATCH, ARP STYLE, ARP NOTES (pattern), ARP RATE, REGISTER, FOLLOW
 -- ---------------------------------------------------------------------------
 local function indexOf(list, value)
     for i, v in ipairs(list) do
@@ -247,19 +323,21 @@ function Lead:getFaceLabels(state)
     }
 end
 
+-- Rows in the order you reach for them: the sound, then what the buttons
+-- play (STYLE), the notes they use (PATTERN) and how fast (RATE), then range
 function Lead:getSoundRows(state)
     return {
         Patches.row(self, state),
+        { key = "STYLE", label = "ARP STYLE", value = state.style, kind = "setting",
+          items = itemsOf(self.STYLES), index = indexOf(self.STYLES, state.style) },
+        { key = "PATTERN", label = "ARP NOTES", value = state.pattern, kind = "setting",
+          items = itemsOf(self.PATTERNS), index = indexOf(self.PATTERNS, state.pattern) },
+        { key = "RATE", label = "ARP RATE", value = state.rate, kind = "setting",
+          items = itemsOf(self.RATES), index = indexOf(self.RATES, state.rate) },
         { key = "REGISTER", label = "REGISTER", value = state.register, kind = "setting",
           items = itemsOf(self.REGISTERS), index = indexOf(self.REGISTERS, state.register) },
         { key = "FOLLOW", label = "FOLLOW", value = state.follow and "ON" or "OFF", kind = "setting",
           items = ON_OFF, index = state.follow and 2 or 1 },
-        { key = "RATE", label = "ARP RATE", value = state.rate, kind = "setting",
-          items = itemsOf(self.RATES), index = indexOf(self.RATES, state.rate) },
-        { key = "PATTERN", label = "ARP PATTERN", value = state.pattern, kind = "setting",
-          items = itemsOf(self.PATTERNS), index = indexOf(self.PATTERNS, state.pattern) },
-        { key = "STYLE", label = "ARP STYLE", value = state.style, kind = "setting",
-          items = itemsOf(self.STYLES), index = indexOf(self.STYLES, state.style) },
     }
 end
 
@@ -351,6 +429,30 @@ function Lead:arpSequence(state, mode, dpadDegree)
             seq[#seq + 1] = start + i
             seq[#seq + 1] = start + i
         end
+    elseif mode == "BROKEN" then
+        -- 1-5-3-5 (Alberti) per octave of the ladder
+        local d = #pat.degrees
+        if d < 3 then
+            for i = 0, n - 1 do seq[#seq + 1] = start + i end
+        else
+            for o = 0, pat.octaves - 1 do
+                local b = start + o * d
+                seq[#seq + 1] = b
+                seq[#seq + 1] = b + 2
+                seq[#seq + 1] = b + 1
+                seq[#seq + 1] = b + 2
+            end
+        end
+    elseif mode == "SPARKLE" then
+        -- a high pedal: the top note an octave up rings between chord tones
+        local top = start + #pat.degrees * pat.octaves
+        for i = 0, n - 1 do
+            seq[#seq + 1] = start + i
+            seq[#seq + 1] = top
+        end
+    elseif mode == "RUSH" then
+        -- a run down from an octave above the pass
+        for i = n + #pat.degrees - 1, 0, -1 do seq[#seq + 1] = start + i end
     else
         for i = 0, n - 1 do seq[#seq + 1] = start + i end
         if mode == "UPDOWN" then
@@ -393,6 +495,7 @@ function Lead:arpPreviewSteps(state, btn, dpadDegree)
                     rung = rung,
                     rest = false,
                     accent = cell.acc == true,
+                    ghost = cell.ghost == true,
                     slide = cell.slide == true,
                     oct = cell.oct or 0,
                 }
@@ -419,7 +522,9 @@ function Lead:arpPreviewSteps(state, btn, dpadDegree)
     local seq = self:arpSequence(state, mode, dpadDegree)
     for i, r in ipairs(seq) do
         local acc = (i == 1)
-        if mode == "DOUBLE" then acc = (i % 2 == 1) end
+        if mode == "DOUBLE" then acc = (i % 2 == 1)
+        elseif mode == "RUSH" then local k = (i - 1) % 8; acc = (k == 0 or k == 3 or k == 6)
+        elseif mode == "SPARKLE" then acc = (i % 2 == 0) end
         steps[i] = { rung = r, accent = acc }
     end
     return steps
@@ -567,6 +672,9 @@ function Lead:resolveArpStep(state, bd, deg, stepIdx, isFirst)
         local rung
         if cell.anchor then
             rung = start
+        elseif cell.ghost then
+            -- ghost notes repeat the last note, quietly
+            rung = state.arpGhostRung or start
         else
             state.arpHitIdx = (state.arpHitIdx or 0) + 1
             if mode == "SLIDE" or mode == "BOUNCE" then
@@ -575,10 +683,11 @@ function Lead:resolveArpStep(state, bd, deg, stepIdx, isFirst)
                 rung = start + ((state.arpHitIdx - 1) % n)
             end
         end
+        if not cell.ghost then state.arpGhostRung = rung end
         return {
             rung = rung,
             oct = cell.oct or 0,
-            vel = cell.acc and 0.98 or 0.72,
+            vel = cell.ghost and 0.52 or (cell.acc and 0.98 or 0.72),
             gate = cell.gate or 0.55,
             slide = cell.slide == true,
             pos = slot - 1,
@@ -649,7 +758,21 @@ function Lead:resolveArpStep(state, bd, deg, stepIdx, isFirst)
     -- Pure sequence modes: UP, DOWN, UPDOWN, PEDAL, WEAVE, DOUBLE
     local seq = self:arpSequence(state, mode, deg)
     local pos = state.arpStep % #seq
-    local vel = (pos == 0) and 0.90 or 0.78
+    -- Accents follow the beat, not just the start of the pass, so a pattern
+    -- whose length doesn't fit the bar still grooves with the drums
+    local perBar = self:getArpSteps(state)
+    local inBar = (stepIdx or state.arpStep) % perBar
+    local perBeat = math_max(1, math_floor(perBar / 4 + 0.5))
+    local vel
+    if inBar % perBeat == 0 then
+        vel = (inBar == 0) and 0.92 or 0.86
+    elseif perBeat % 2 == 0 and inBar % (perBeat / 2) == 0 then
+        vel = 0.80
+    else
+        vel = 0.72
+    end
+    if pos == 0 and isFirst then vel = math_max(vel, 0.90) end
+    vel = vel + (math_random() - 0.5) * 0.04       -- a little life
     local gate = self.GATE
     if mode == "PEDAL" then
         gate = 0.75
@@ -659,6 +782,15 @@ function Lead:resolveArpStep(state, bd, deg, stepIdx, isFirst)
     elseif mode == "DOUBLE" then
         gate = 0.48
         vel = (pos % 2 == 0) and 0.90 or 0.62
+    elseif mode == "BROKEN" then
+        gate = 0.55
+    elseif mode == "SPARKLE" then
+        gate = 0.45
+        if pos % 2 == 1 then vel = vel - 0.10 end   -- the high pedal sits back
+    elseif mode == "RUSH" then
+        gate = 0.50
+        local k = inBar % 8
+        vel = (k == 0 or k == 3 or k == 6) and 0.92 or 0.62
     end
     return { rung = seq[pos + 1], oct = 0, vel = vel, gate = gate, pos = pos }
 end
@@ -734,6 +866,7 @@ function Lead:updateArp(dt, state, track, hold, deg, octave)
         state.arpBtn = pressed
         state.arpStep = 0
         state.arpHitIdx = 0
+        state.arpGhostRung = nil
         state.arpSkip = nil
         state.arpTimer = 0.0
         state.arpWalkIdx = nil

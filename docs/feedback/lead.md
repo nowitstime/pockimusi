@@ -10,10 +10,10 @@
 | :-- | :-- |
 | D-pad | Scale degree, as Bass: neutral 1, `↙` 2, `←` 3, `↖` 4, `↑` 5, `↗` 6, `→` 7, `↘` 8, `↓` 5th below. For an arp, where the pattern starts |
 | `B` | A held note; moving the D-pad or shoulders while holding glides it |
-| `A` / `Y` / `X` | Three arp patterns from `ARP STYLE`, while held (`CLASSIC`: `UP` / `DOWN` / `PEDAL`; `ACID`: `DRIVE` / `SLIDE` / `BOUNCE`; `GROOVE`: `OCTAVE` / `SKIP` / `WEAVE`; `WILD`: `WALK` / `DOUBLE` / `CHAOS`) |
+| `A` / `Y` / `X` | Three arp patterns from `ARP STYLE`, while held (`CLASSIC`: `UP` / `DOWN` / `PEDAL`; `POP`: `BROKEN` / `PLUCK` / `SPARKLE`; `DNB`: `ROLL` / `STAB` / `RUSH`; `ACID`: `DRIVE` / `SLIDE` / `BOUNCE`; `GROOVE`: `OCTAVE` / `SKIP` / `WEAVE`; `WILD`: `WALK` / `DOUBLE` / `CHAOS`) |
 | `L1 / R1` | Octave down / up |
 | `L1 + R1` | Arp rate ×2 while held |
-| Rows | `PATCH` (opens on `SQUARE`), `REGISTER` (`LOW` C3 / `MID` C4 / `HIGH` C5), `FOLLOW`, `ARP RATE` (`1/4`, `1/8`, `1/16`, `1/8T`), `ARP PATTERN` (`CHORD`, `CHORD 2 OCT`, `7TH`, `7TH 2 OCT`, `SCALE`), `ARP STYLE` (`CLASSIC`, `ACID`, `GROOVE`, `WILD`) |
+| Rows | `PATCH` (opens on `SQUARE`), `ARP STYLE` (`CLASSIC`, `POP`, `DNB`, `ACID`, `GROOVE`, `WILD`), `ARP NOTES` (was `ARP PATTERN`: `CHORD`, `CHORD 2 OCT`, `7TH`, `7TH 2 OCT`, `SCALE`), `ARP RATE` (`1/4`, `1/8`, `1/16`, `1/8T`), `REGISTER` (`LOW` C3 / `MID` C4 / `HIGH` C5), `FOLLOW` |
 
 ---
 
@@ -100,10 +100,16 @@
   - Add `1/4` to `ARP RATE`; mid-step presses fire step 0 immediately and lock on the following beat.
   - Add `ARP STYLE` (`CLASSIC`, `ACID`, `GROOVE`, `WILD`) kept separate from `ARP PATTERN` while playtesting; `CLASSIC` swaps `UP-DOWN` on `X` for `PEDAL`; styles own gate length, bar-locked rests/accents, and 303 legato slides (skip a separate `GATE` row for now).
 
+- **Upgrade pass (2026-12-09, project thread):**
+  - Away from boss music: `POP` (`BROKEN` 1-5-3-5, syncopated short `PLUCK`, `SPARKLE` high pedal) and `DNB` (`ROLL` two-step roller with ghost notes, `STAB` jungle off-beat skank, `RUSH` run down with 3-3-2 accents). Sequence styles now accent on the beat (not just the start of each pass) with a little velocity life.
+  - Rows reordered so the musical choice comes first (`ARP STYLE` right after `PATCH`); `ARP PATTERN` renamed `ARP NOTES` since it's the note pool and `STYLE` is the pattern. Stage header shows style, notes and the button being previewed; ghost notes drawn small.
+
 ## Next
 
 - [x] First pass (session 2).
 - [x] Add `1/4` to `ARP RATE`.
 - [x] Default-track refresh: `REGISTER`, `ARP STYLE` (`CLASSIC` / `ACID` / `GROOVE` / `WILD`), bar-locked grooves, immediate mid-step press, dynamic face icons & ladder preview.
-- [ ] Playtest on device: decide whether `ARP PATTERN` and `ARP STYLE` stay separate or merge, and tune the `ACID` / `GROOVE` / `WILD` feels.
+- [ ] Loop slop: an overdub-replace mode was tried (2026-12-09) and pulled; needs more design before building.
+- [ ] Playtest on device: do `POP` and `DNB` get away from boss music (try them on softer patches too)? Tune `ACID` / `GROOVE` / `WILD`.
+- [ ] Rebuild `Pockimusi.love` once the parallel preset passes land (not rebuilt in this pass, to avoid binary conflicts).
 - [ ] Later phase: note repeat on Bass (covered by Roller).

@@ -278,22 +278,22 @@ return {
     -- ------------------------------------------------------------------
     -- Rows, saves, swaps
     -- ------------------------------------------------------------------
-    { "Track page rows: PATCH, REGISTER, FOLLOW, ARP RATE, ARP PATTERN, ARP STYLE; saved and loaded", function()
+    { "Track page rows: PATCH, ARP STYLE, ARP NOTES, ARP RATE, REGISTER, FOLLOW; saved and loaded", function()
         local M, L, st = boot()
         H.hold("SELECT"); H.play(0.3)
         H.tap("RIGHT");                H.eq(st.patch, "lead_saw", "patch")
+        H.tap("DOWN"); H.tap("LEFT");  H.eq(st.style, "WILD", "style wraps")
+        H.tap("DOWN"); H.tap("LEFT");  H.eq(st.pattern, "SCALE", "pattern wraps")
+        H.tap("DOWN"); H.tap("RIGHT"); H.eq(st.rate, "1/8T", "rate")
         H.tap("DOWN"); H.tap("LEFT");  H.eq(st.register, "LOW", "register")
         H.tap("DOWN"); H.tap("RIGHT"); H.falsy(st.follow, "follow off")
-        H.tap("DOWN"); H.tap("RIGHT"); H.eq(st.rate, "1/8T", "rate")
-        H.tap("DOWN"); H.tap("LEFT");  H.eq(st.pattern, "SCALE", "pattern wraps")
-        H.tap("DOWN"); H.tap("RIGHT"); H.eq(st.style, "ACID", "style")
         H.release("SELECT"); H.play(0.1)
         local data = assert(M.Save.decode(M.Save.encode(M.Session.snapshot())))
         H.truthy(M.Session.restore(data), "restored")
         local st2 = L.tracks[3].state
         H.eq(L.tracks[3].instrumentId, "lead", "lead")
         H.eq(st2.patch .. " " .. st2.register .. " " .. st2.rate .. " " .. st2.pattern .. " " .. st2.style,
-            "lead_saw LOW 1/8T SCALE ACID", "rows")
+            "lead_saw LOW 1/8T SCALE WILD", "rows")
         H.falsy(st2.follow, "follow")
 
         -- Legacy save without register/style defaults cleanly to MID / CLASSIC
@@ -417,6 +417,44 @@ return {
         -- CHAOS: first step always fires root immediately
         local cnotes = arp(M, L, "X", 4)
         H.eq(cnotes[1].semis, 0, "CHAOS step 0 is root")
+    end },
+
+    { "POP style: BROKEN 1-5-3-5, bar-locked PLUCK, SPARKLE high pedal", function()
+        local M, L, st = boot()
+        st.style = "POP"
+        H.eq(semisOf(arp(M, L, "A", 8)), "0 7 4 7 0 7 4 7", "BROKEN chord")
+        -- PLUCK: 7 short hits per 16-step bar
+        seekTick(L, 2)
+        local notes = watch(M, L)
+        H.hold("Y")
+        while L.tick < 1915 do H.play(1 / 60) end
+        H.release("Y"); H.play(0.05)
+        H.eq(#notes, 7, "PLUCK plays 7 hits per bar")
+        H.eq(semisOf(arp(M, L, "X", 6)), "0 12 4 12 7 12", "SPARKLE rings the octave between chord tones")
+    end },
+
+    { "DNB style: ROLL ghosts, offbeat STAB, RUSH runs down with 3-3-2 accents", function()
+        local M, L, st = boot()
+        st.style = "DNB"
+        seekTick(L, 2)
+        local notes = watch(M, L)
+        H.hold("A")
+        while L.tick < 1915 do H.play(1 / 60) end
+        H.release("A"); H.play(0.05)
+        H.eq(#notes, 13, "ROLL: 13 hits a bar (3 rests for the snare and kick)")
+        local quiet = 0
+        for _, n in ipairs(notes) do if n.vel < 0.6 then quiet = quiet + 1 end end
+        H.eq(quiet, 7, "seven ghost notes")
+
+        -- STAB: first press still sounds, then only the off-beats
+        seekTick(L, 2)
+        notes = watch(M, L)
+        H.hold("Y")
+        while L.tick < 1915 do H.play(1 / 60) end
+        H.release("Y"); H.play(0.05)
+        H.eq(#notes, 7, "STAB: the press, then 4 off-beat stabs and 2 pickups")
+
+        H.eq(semisOf(arp(M, L, "X", 6)), "19 16 12 7 4 0", "RUSH runs down from an octave up")
     end },
 
     { "face labels and action labels follow the active ARP STYLE", function()
