@@ -1,6 +1,11 @@
 #!/bin/bash
 # PORTMASTER: pockimusi.zip, Pockimusi.sh
 
+# The device's uptime as the launch starts: the app logs its boot timeline
+# (log.txt) from this moment, so the launcher's own share shows up too
+POCKIMUSI_UP0=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)
+export POCKIMUSI_UP0
+
 XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 
 if [ -d "/opt/system/Tools/PortMaster/" ]; then
