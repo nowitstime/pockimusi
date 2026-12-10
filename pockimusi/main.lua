@@ -52,6 +52,7 @@ function love.load()
     BootTime.mark("audio0")
     local Config = require("src.config")
     Config.NATIVE_AUDIO_SHIM = (Display.audioShim == "MINIAUDIO") and "miniaudio" or "queueable"
+    if Display.audioBlock then Config.NATIVE_BLOCK_FRAMES = Display.audioBlock end  -- display.txt audio_block=N
     if Display.audioEngine == "NATIVE" then
         local isWeb = love and love.system and love.system.getOS and love.system.getOS() == "Web"
         Synth:selectBackend(isWeb and "web" or "native")

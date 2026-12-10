@@ -24,6 +24,13 @@
 #define MINIAUDIO_IMPLEMENTATION
 #include "miniaudio.h"
 
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <pthread.h>
+#include <sched.h>
+#include <stdlib.h>
+#define POCKI_RT_AUDIO 1
+#endif
+
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -39,7 +46,32 @@ static uint32_t g_period_frames = 256u;
 static uint32_t g_retry_countdown = 0u;
 static ma_context g_context;
 static int g_context_ready = 0;
-static char g_describe[160];
+static char g_describe[192];
+/* Real-time priority of the audio thread: -1 not tried yet, 0 normal, >0 FIFO priority */
+static _Atomic int g_rt_prio = -1;
+
+#ifdef POCKI_RT_AUDIO
+/* Once per device, from the audio thread itself: ask for SCHED_FIFO so the
+ * render callback is never queued behind the UI, Mesa or the kernel's
+ * normal threads (pro audio on Linux does the same; muOS runs PipeWire at
+ * FIFO 88). schedutil also runs the CPU at full speed while an RT task runs.
+ * POCKIDSP_RT_PRIO picks the priority (0: leave it normal). Without the
+ * right (not root, no rtprio limit) it just stays normal. */
+static void pocki_try_realtime(void) {
+    int want = 70;
+    const char *env = getenv("POCKIDSP_RT_PRIO");
+    if (env && *env) want = atoi(env);
+    if (want <= 0) { atomic_store_explicit(&g_rt_prio, 0, memory_order_release); return; }
+    int lo = sched_get_priority_min(SCHED_FIFO), hi = sched_get_priority_max(SCHED_FIFO);
+    if (want < lo) want = lo;
+    if (want > hi) want = hi;
+    struct sched_param sp;
+    memset(&sp, 0, sizeof sp);
+    sp.sched_priority = want;
+    int ok = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) == 0;
+    atomic_store_explicit(&g_rt_prio, ok ? want : 0, memory_order_release);
+}
+#endif
 
 /* miniaudio's ALSA backend recovers from an underrun by itself and only says
  * so in a debug log line, so count those as xruns (the app logs them) */
@@ -64,6 +96,9 @@ static ma_context *pocki_context(void) {
 static void pocki_ma_callback(ma_device *pDevice, void *pOutput, const void *pInput, ma_uint32 frameCount) {
     (void)pDevice;
     (void)pInput;
+#ifdef POCKI_RT_AUDIO
+    if (atomic_load_explicit(&g_rt_prio, memory_order_relaxed) < 0) pocki_try_realtime();
+#endif
     PockiEngine *eng = atomic_load_explicit(&g_engine, memory_order_acquire);
     if (eng && pOutput && frameCount > 0) {
         pocki_render(eng, (float *)pOutput, (uint32_t)frameCount);
@@ -102,6 +137,7 @@ static int pocki_host_open(PockiEngine *eng, float sample_rate, uint32_t period_
     cfg.dataCallback         = pocki_ma_callback;
     cfg.notificationCallback = pocki_ma_notification;
 
+    atomic_store_explicit(&g_rt_prio, -1, memory_order_release);
     if (ma_device_init(pocki_context(), &cfg, &g_device) != MA_SUCCESS) {
         return 0;
     }
@@ -183,10 +219,14 @@ const char *pocki_host_describe(void) {
     ma_uint32 rate = g_device.playback.internalSampleRate;
     ma_uint32 period = g_device.playback.internalPeriodSizeInFrames;
     ma_uint32 periods = g_device.playback.internalPeriods;
-    snprintf(g_describe, sizeof g_describe, "%s %u Hz %s, %u x %u frames (%.1f ms)",
+    int rt = atomic_load_explicit(&g_rt_prio, memory_order_acquire);
+    char rtText[32];
+    if (rt > 0) snprintf(rtText, sizeof rtText, "real-time %d", rt);
+    else snprintf(rtText, sizeof rtText, "%s", rt == 0 ? "normal priority" : "priority not set yet");
+    snprintf(g_describe, sizeof g_describe, "%s %u Hz %s, %u x %u frames (%.1f ms), %s",
              ma_get_backend_name(g_device.pContext->backend), (unsigned)rate,
              ma_get_format_name(g_device.playback.internalFormat), (unsigned)periods, (unsigned)period,
-             rate ? 1000.0 * (double)period * (double)periods / (double)rate : 0.0);
+             rate ? 1000.0 * (double)period * (double)periods / (double)rate : 0.0, rtText);
     return g_describe;
 }
 

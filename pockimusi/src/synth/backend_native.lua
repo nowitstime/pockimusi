@@ -175,6 +175,7 @@ function BackendNative:init(facade, opts)
     self:shutdown()
     self._customSent = nil
     self._hasCustomCmd = nil
+    self._described = nil
 
     local clock = love and love.timer and love.timer.getTime
     local tLib0 = clock and clock() or 0
@@ -250,11 +251,7 @@ function BackendNative:init(facade, opts)
             tostring(path), self._shimActive, sz))
         print(string.format("[Pockimusi] audio start: library %.0f ms, engine %.0f ms, sound device %.0f ms",
             self._startMs.lib, self._startMs.engine, self._startMs.device))
-        if self._shimActive == "miniaudio" then
-            -- what the device really gave (older libraries don't have this)
-            local okD, desc = pcall(function() return ffi.string(lib.pocki_host_describe()) end)
-            if okD then print("[Pockimusi] sound device: " .. desc) end
-        end
+
     end
     return true
 end
@@ -541,6 +538,14 @@ function BackendNative:update(facade, dt)
         self._lastXruns        = tonumber(t.xruns)
         self._lastCmdDrops     = tonumber(t.cmd_drops)
         self._lastNanResets    = tonumber(t.nan_resets)
+
+        -- Once sound is flowing: what the device really gave and the audio
+        -- thread's priority, to the log (older libraries don't say)
+        if not self._described and self._shimActive == "miniaudio" and self._lastSamplePos > 0 then
+            self._described = true
+            local okD, desc = pcall(function() return ffi.string(self._lib.pocki_host_describe()) end)
+            if okD and print then print("[Pockimusi] sound device: " .. desc) end
+        end
 
         local holdDecay = math_max(0, (dt or 0.016) * 0.75)
         for slot = 1, 4 do

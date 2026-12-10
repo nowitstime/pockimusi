@@ -22,6 +22,9 @@ function Prefs.defaultAudioShim()
     return "MINIAUDIO"
 end
 
+-- Number settings only set by editing display.txt (Prefs.write keeps them)
+Prefs.HAND_KEYS = { "msaa", "audio_block" }
+
 function Prefs.read(validStyles)
     local fs = love and love.filesystem
     if not (fs and fs.getInfo and fs.getInfo(Prefs.FILE)) then return nil end
@@ -42,6 +45,15 @@ function Prefs.read(validStyles)
 
     local v2 = text:match("audio_v2=(%d)")
     if v2 then out.audioEngine = (v2 == "0") and "LOVE" or "NATIVE" end
+
+    -- audio_block=N: frames per sound device period (more = fewer dropouts,
+    -- more delay); a power of two from 64 to 2048
+    local block = tonumber(text:match("audio_block=(%d+)") or "")
+    if block then
+        local p = 64
+        while p < block and p < 2048 do p = p * 2 end
+        if p == block then out.audioBlock = block end
+    end
 
     local shim = text:match("audio_shim=(%u+)")
     if shim == "QUEUEABLE" or shim == "MINIAUDIO" then out.audioShim = shim end
@@ -78,11 +90,16 @@ function Prefs.write(state)
     if state.recent then
         text = text .. "recent=" .. table.concat(state.recent, ",") .. "\n"
     end
-    -- msaa=N is set by hand (conf.lua reads it before the window opens): keep it
+    -- Settings written by hand, not from the menu, are kept as they were:
+    -- msaa=N (conf.lua reads it before the window opens) and audio_block=N
     if fs.getInfo and fs.read and fs.getInfo(Prefs.FILE) then
         local okOld, old = pcall(fs.read, Prefs.FILE)
-        local msaa = okOld and type(old) == "string" and old:match("msaa=(%d+)")
-        if msaa then text = text .. "msaa=" .. msaa .. "\n" end
+        if okOld and type(old) == "string" then
+            for _, key in ipairs(Prefs.HAND_KEYS) do
+                local v = old:match(key .. "=(%d+)")
+                if v then text = text .. key .. "=" .. v .. "\n" end
+            end
+        end
     end
     local ok, written = pcall(fs.write, Prefs.FILE, text)
     return ok and written and true or false
