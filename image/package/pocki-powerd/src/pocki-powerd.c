@@ -143,6 +143,9 @@ static void apply_volume(void)
 		snd_mixer_selem_set_playback_switch_all(e, volume > 0);
 }
 
+/* Headphones in: turn the "Speaker" pin off. The codec then drops the
+ * amplifier's PA GPIO and the sound goes to the jack (kernel patch 40003
+ * keeps the jack's supply, cldo1, on; without it the jack went silent). */
 static void apply_speaker(int headphones)
 {
 	snd_mixer_elem_t *e = mixer_elem(SPK_CTL);

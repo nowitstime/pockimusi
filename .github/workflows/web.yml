@@ -49,6 +49,12 @@ jobs:
       - name: Apply Pockimusi dark theme & WASM AudioWorklet bridge
         run: python3 tools/web_theme.py dist-web --wasm native/zig-out/libs/wasm/pockidsp.wasm
 
+      - name: Add the USB updater page (web/updater, with the current build)
+        run: |
+          mkdir -p dist-web/updater
+          cp web/updater/index.html dist-web/updater/
+          cp pockimusi/Pockimusi.love dist-web/updater/
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
