@@ -20,7 +20,19 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
   DEV=$(findfs LABEL=POCKIMUSI 2>/dev/null) && break
   sleep 0.1
 done
-if [ -n "$DEV" ] && mount -t vfat -o rw,noatime,flush "$DEV" "$DATA"; then
+# Linux marks a FAT volume dirty while mounted and clears it on a clean unmount;
+# only after a power cut is it still set, so only then run the (slower) check.
+# FAT32 keeps that flag at byte 0x41 of the boot sector.
+if [ -n "$DEV" ]; then
+  state=$(dd if="$DEV" bs=1 skip=65 count=1 2>/dev/null | od -An -tu1 | tr -d ' ')
+  if [ $(( ${state:-0} & 1 )) = 1 ]; then
+    echo "Checking the POCKIMUSI drive after a power cut..." > /dev/tty1
+    fsck.fat -a -w "$DEV" > /tmp/fsck.txt 2>&1
+  fi
+fi
+# No "flush" option: it made every save and shader-cache write wait for the
+# card, which stalled the app. Power off always unmounts cleanly.
+if [ -n "$DEV" ] && mount -t vfat -o rw,noatime "$DEV" "$DATA"; then
   LOGDIR=$DATA/logs
 else
   DATA=/tmp/data
@@ -28,6 +40,11 @@ else
 fi
 mkdir -p "$LOGDIR" "$DATA/conf"
 LOG=$LOGDIR/boot.txt
+[ -f /tmp/fsck.txt ] && cp /tmp/fsck.txt "$LOGDIR/fsck.txt"
+if [ "$DATA" = /tmp/data ]; then
+  echo "POCKIMUSI drive not found: nothing will be saved this time" > /dev/tty1
+  sleep 3
+fi
 
 # ---- Sound: unmute the codec path; pocki-powerd restores the saved volume --
 for c in 'DAC' 'Speaker' 'Line Out'; do
@@ -64,7 +81,10 @@ PL=$(pocki-powerd --since-power-on 2>/dev/null)
 sync ) &
 
 # ---- Pockimusi ---------------------------------------------------------------
-GAME=/usr/share/pockimusi/Pockimusi.love
+# The built-in app is unpacked in /usr/share/pockimusi; conf.lua looks for
+# libs/ relative to the working directory. A Pockimusi.love on the drive wins.
+GAME=/usr/share/pockimusi
+cd "$GAME"
 [ -f "$DATA/Pockimusi.love" ] && GAME=$DATA/Pockimusi.love
 
 export HOME=$DATA
@@ -78,8 +98,29 @@ export XDG_CACHE_HOME=$DATA/cache
 export MESA_SHADER_CACHE_DIR=$DATA/cache/mesa
 # Pockimusi's boot timeline counts from here: init start, so init's own time shows
 export POCKIMUSI_UP0=$T0
+# pocki-powerd writes volume/brightness changes here for the on-screen pop-up
+export POCKIMUSI_OSD_FILE=/run/pocki-osd
 # The built-in buttons (gpio-keys-gamepad), by position like other pads: a = bottom (B), b = right (A), x = top (X), y = left (Y)
 export SDL_GAMECONTROLLERCONFIG="19000000010000000100000000010000,RG35XX Plus,a:b0,b:b1,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9,guide:b10,dpup:b11,dpdown:b12,dpleft:b13,dpright:b14,platform:Linux,"
+
+# ---- Performance snapshots: logs/perf.txt, 10 s and 30 s after launch ---------
+perf_snapshot() {
+  echo "=== $(cut -d' ' -f1 /proc/uptime) s uptime ==="
+  for p in /sys/devices/system/cpu/cpufreq/policy*; do
+    echo "cpu $(basename "$p"): $(cat "$p/scaling_governor") $(cat "$p/scaling_cur_freq") kHz (max $(cat "$p/scaling_max_freq"))"
+  done
+  for d in /sys/class/devfreq/*; do
+    [ -e "$d/cur_freq" ] && echo "devfreq $(basename "$d"): $(cat "$d/governor") $(cat "$d/cur_freq") Hz"
+  done
+  for t in /sys/class/thermal/thermal_zone*; do
+    echo "thermal $(cat "$t/type"): $(cat "$t/temp")"
+  done
+  echo "loadavg: $(cat /proc/loadavg)"
+  top -b -n 1 | head -n 15
+  echo
+}
+( sleep 10; perf_snapshot > "$LOGDIR/perf.txt" 2>&1
+  sleep 20; perf_snapshot >> "$LOGDIR/perf.txt" 2>&1 ) &
 
 # ---- CPU governor: performance while starting, then schedutil ----------------
 # Override with one word in POCKIMUSI/conf/governor.txt (e.g. performance).
@@ -92,7 +133,12 @@ GOV=schedutil
 
 printf '\033[?25l\033[2J' > /dev/tty1
 while true; do
-  love "$GAME" > "$LOGDIR/pockimusi.txt" 2>&1
+  # Debugging: "strace" in POCKIMUSI/conf/debug.txt traces startup to logs/strace.txt
+  if grep -qs strace "$DATA/conf/debug.txt"; then
+    strace -f -tt -o "$LOGDIR/strace.txt" love "$GAME" > "$LOGDIR/pockimusi.txt" 2>&1
+  else
+    love "$GAME" > "$LOGDIR/pockimusi.txt" 2>&1
+  fi
   status=$?
   sync
   # Power key or low battery: pocki-powerd saved and stopped LÖVE; let it exit
