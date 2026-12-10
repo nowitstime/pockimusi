@@ -32,6 +32,8 @@ local Patterns    = require("src.patterns")
 local Song        = require("src.song")
 local Migrate     = require("src.migrate")
 local Osd         = require("src.osd")
+local PerfLog     = require("src.perflog")
+local FileWriter  = require("src.filewriter")
 
 local math_min = math.min
 
@@ -51,6 +53,7 @@ function love.load()
     BootTime.mark("audio0")
     local Config = require("src.config")
     Config.NATIVE_AUDIO_SHIM = (Display.audioShim == "MINIAUDIO") and "miniaudio" or "queueable"
+    if Display.audioBlock then Config.NATIVE_BLOCK_FRAMES = Display.audioBlock end  -- display.txt audio_block=N
     if Display.audioEngine == "NATIVE" then
         local isWeb = love and love.system and love.system.getOS and love.system.getOS() == "Web"
         Synth:selectBackend(isWeb and "web" or "native")
@@ -81,11 +84,12 @@ function love.quit()
     Stats:save()
     if Song:hasSong() then Song:save() end
     Synth:shutdown()
+    FileWriter:flush(5.0)      -- the saves above are on the card before LÖVE exits
     return false
 end
 
 function love.focus(focused)
-    if not focused then Autosave:saveNow(); Stats:save() end
+    if not focused then Autosave:saveNow(); Stats:save(); FileWriter:flush(2.0) end
     Chrome:invalidateStageCache()  -- the GPU may drop canvas pictures while away
 end
 
@@ -97,6 +101,8 @@ function love.joystickadded() Input:refreshJoysticks() end
 function love.joystickremoved() Input:refreshJoysticks() end
 
 function love.update(dt)
+    PerfLog:frame(dt, Synth)   -- handheld: a smoothness line in the log every 5 s
+    PerfLog:beginUpdate()
     dt = math_min(dt, 0.05)
     Instruments:endDrawMemo()      -- rows shared within a draw are never reused after it
 
@@ -104,22 +110,32 @@ function love.update(dt)
     local bootBlocked = Chrome.updateBoot and Chrome:updateBoot()
     local controlsBlocked = bootBlocked or Modes:update(dt)
     if Chrome.motionUpdate then Chrome:motionUpdate() end
+    PerfLog:mark("input/modes")
 
     Song:update(dt)            -- song mode: fades and the next switch point
     Looper:update(dt)
     Song:afterLooper()         -- the song position follows the playhead
+    PerfLog:mark("song/looper")
 
     Instruments:update(dt, controlsBlocked)
+    PerfLog:mark("instruments")
     Synth:update(dt, Looper)
+    PerfLog:mark("synth")
     Autosave:update(dt)
+    PerfLog:mark("autosave")
     Stats:update(dt)
+    PerfLog:mark("stats")
+    FileWriter:update()        -- saves finished on the writer thread
     Osd:update(dt)
+    PerfLog:endUpdate()
 end
 
 function love.draw()
+    PerfLog:beginDraw()
     Instruments:beginDrawMemo()
     Chrome:draw()
     Instruments:endDrawMemo()
+    PerfLog:endDraw()
     if not BootTime.reported then
         if not BootTime.t.frame then BootTime.mark("frame") end
         -- the app takes input once the boot screen (if on) is over

@@ -24,7 +24,20 @@
 #define MINIAUDIO_IMPLEMENTATION
 #include "miniaudio.h"
 
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <sched.h>
+#include <stdlib.h>
+#define POCKI_RT_AUDIO 1
+#endif
+
+#if !defined(_WIN32)
+#include <pthread.h>
+#define POCKI_ASYNC_OPEN 1
+#endif
+
 #include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
 
 static ma_device g_device;
 static _Atomic int g_running = 0;
@@ -35,10 +48,65 @@ static _Atomic(PockiEngine *) g_engine = NULL;
 static float g_sample_rate = 44100.0f;
 static uint32_t g_period_frames = 256u;
 static uint32_t g_retry_countdown = 0u;
+static ma_context g_context;
+static int g_context_ready = 0;
+static char g_describe[192];
+/* Real-time priority of the audio thread: -1 not tried yet, 0 normal, >0 FIFO priority */
+static _Atomic int g_rt_prio = -1;
+/* Opening in the background (pocki_host_start_async): 0 idle, 1 opening,
+ * 2 opened, 3 failed. g_open_ms: how long the open took. */
+static _Atomic int g_open_state = 0;
+static _Atomic int g_open_ms = 0;
+
+#ifdef POCKI_RT_AUDIO
+/* Once per device, from the audio thread itself: ask for SCHED_FIFO so the
+ * render callback is never queued behind the UI, Mesa or the kernel's
+ * normal threads (pro audio on Linux does the same; muOS runs PipeWire at
+ * FIFO 88). schedutil also runs the CPU at full speed while an RT task runs.
+ * POCKIDSP_RT_PRIO picks the priority (0: leave it normal). Without the
+ * right (not root, no rtprio limit) it just stays normal. */
+static void pocki_try_realtime(void) {
+    int want = 70;
+    const char *env = getenv("POCKIDSP_RT_PRIO");
+    if (env && *env) want = atoi(env);
+    if (want <= 0) { atomic_store_explicit(&g_rt_prio, 0, memory_order_release); return; }
+    int lo = sched_get_priority_min(SCHED_FIFO), hi = sched_get_priority_max(SCHED_FIFO);
+    if (want < lo) want = lo;
+    if (want > hi) want = hi;
+    struct sched_param sp;
+    memset(&sp, 0, sizeof sp);
+    sp.sched_priority = want;
+    int ok = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) == 0;
+    atomic_store_explicit(&g_rt_prio, ok ? want : 0, memory_order_release);
+}
+#endif
+
+/* miniaudio's ALSA backend recovers from an underrun by itself and only says
+ * so in a debug log line, so count those as xruns (the app logs them) */
+static void pocki_ma_log(void *pUserData, ma_uint32 level, const char *pMessage) {
+    (void)pUserData;
+    if (level != MA_LOG_LEVEL_DEBUG || !pMessage) return;
+    if (strstr(pMessage, "EPIPE (write)") || strstr(pMessage, "underrun")) {
+        PockiEngine *eng = atomic_load_explicit(&g_engine, memory_order_acquire);
+        if (eng) pocki_record_xrun(eng);
+    }
+}
+
+static ma_context *pocki_context(void) {
+    if (!g_context_ready) {
+        if (ma_context_init(NULL, 0, NULL, &g_context) != MA_SUCCESS) return NULL;
+        ma_log_register_callback(ma_context_get_log(&g_context), ma_log_callback_init(pocki_ma_log, NULL));
+        g_context_ready = 1;
+    }
+    return &g_context;
+}
 
 static void pocki_ma_callback(ma_device *pDevice, void *pOutput, const void *pInput, ma_uint32 frameCount) {
     (void)pDevice;
     (void)pInput;
+#ifdef POCKI_RT_AUDIO
+    if (atomic_load_explicit(&g_rt_prio, memory_order_relaxed) < 0) pocki_try_realtime();
+#endif
     PockiEngine *eng = atomic_load_explicit(&g_engine, memory_order_acquire);
     if (eng && pOutput && frameCount > 0) {
         pocki_render(eng, (float *)pOutput, (uint32_t)frameCount);
@@ -77,7 +145,8 @@ static int pocki_host_open(PockiEngine *eng, float sample_rate, uint32_t period_
     cfg.dataCallback         = pocki_ma_callback;
     cfg.notificationCallback = pocki_ma_notification;
 
-    if (ma_device_init(NULL, &cfg, &g_device) != MA_SUCCESS) {
+    atomic_store_explicit(&g_rt_prio, -1, memory_order_release);
+    if (ma_device_init(pocki_context(), &cfg, &g_device) != MA_SUCCESS) {
         return 0;
     }
     /* Clear stop/restart flags BEFORE starting so immediate reroute/stop
@@ -93,14 +162,14 @@ static int pocki_host_open(PockiEngine *eng, float sample_rate, uint32_t period_
     return 1;
 }
 
-int pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames) {
-    if (!eng) return 0;
-    if (atomic_load_explicit(&g_want_running, memory_order_acquire)
-        || atomic_load_explicit(&g_running, memory_order_acquire)) {
-        pocki_host_stop();
-    }
+static int pocki_host_start_now(PockiEngine *eng, float sample_rate, uint32_t period_frames) {
     g_retry_countdown = 0u;
-    if (!pocki_host_open(eng, sample_rate, period_frames)) {
+    ma_timer timer;
+    ma_timer_init(&timer);
+    int ok = pocki_host_open(eng, sample_rate, period_frames);
+    atomic_store_explicit(&g_open_ms, (int)(ma_timer_get_time_in_seconds(&timer) * 1000.0 + 0.5),
+                          memory_order_relaxed);
+    if (!ok) {
         atomic_store_explicit(&g_engine, NULL, memory_order_release);
         return 0;
     }
@@ -108,7 +177,85 @@ int pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames
     return 1;
 }
 
+#ifdef POCKI_ASYNC_OPEN
+static pthread_t g_open_thread;
+static int g_open_thread_live = 0;   /* main thread only */
+static PockiEngine *g_open_eng = NULL;
+static float g_open_rate = 44100.0f;
+static uint32_t g_open_period = 256u;
+
+static void *pocki_open_main(void *arg) {
+    (void)arg;
+    int ok = pocki_host_start_now(g_open_eng, g_open_rate, g_open_period);
+    atomic_store_explicit(&g_open_state, ok ? 2 : 3, memory_order_release);
+    return NULL;
+}
+
+/* Main thread: wait for a background open to end, if one is running */
+static void pocki_open_join(void) {
+    if (g_open_thread_live) {
+        pthread_join(g_open_thread, NULL);
+        g_open_thread_live = 0;
+    }
+}
+#else
+static void pocki_open_join(void) {}
+#endif
+
+int pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames) {
+    if (!eng) return 0;
+    pocki_open_join();
+    if (atomic_load_explicit(&g_want_running, memory_order_acquire)
+        || atomic_load_explicit(&g_running, memory_order_acquire)) {
+        pocki_host_stop();
+    }
+    int ok = pocki_host_start_now(eng, sample_rate, period_frames);
+    atomic_store_explicit(&g_open_state, ok ? 2 : 3, memory_order_release);
+    return ok;
+}
+
+/* Open the sound device on a helper thread and return at once: some codecs
+ * take a few hundred ms to power up (the speaker amplifier), and the app can
+ * draw its first frames meanwhile. The engine takes commands from now on; it
+ * renders them once the device runs. pocki_host_start_status() tells when it
+ * is done. Without threads here it opens straight away. */
+int pocki_host_start_async(PockiEngine *eng, float sample_rate, uint32_t period_frames) {
+    if (!eng) return 0;
+#ifdef POCKI_ASYNC_OPEN
+    pocki_open_join();
+    if (atomic_load_explicit(&g_want_running, memory_order_acquire)
+        || atomic_load_explicit(&g_running, memory_order_acquire)) {
+        pocki_host_stop();
+    }
+    g_open_eng = eng;
+    g_open_rate = sample_rate;
+    g_open_period = period_frames;
+    atomic_store_explicit(&g_open_state, 1, memory_order_release);
+    if (pthread_create(&g_open_thread, NULL, pocki_open_main, NULL) == 0) {
+        g_open_thread_live = 1;
+        return 1;
+    }
+    /* no thread: open here */
+#endif
+    return pocki_host_start(eng, sample_rate, period_frames);
+}
+
+/* 0 still opening, 1 open and running, -1 failed (or never started) */
+int pocki_host_start_status(void) {
+    int st = atomic_load_explicit(&g_open_state, memory_order_acquire);
+    if (st == 1) return 0;
+    pocki_open_join();
+    return st == 2 ? 1 : -1;
+}
+
+/* How long the last open took, in ms (on whichever thread did it) */
+int pocki_host_open_ms(void) {
+    return atomic_load_explicit(&g_open_ms, memory_order_relaxed);
+}
+
 void pocki_host_stop(void) {
+    pocki_open_join();               /* a background open finishes first */
+    atomic_store_explicit(&g_open_state, 0, memory_order_release);
     atomic_store_explicit(&g_want_running, 0, memory_order_release);
     atomic_store_explicit(&g_stopping, 1, memory_order_release);
     atomic_store_explicit(&g_need_restart, 0, memory_order_release);
@@ -151,6 +298,22 @@ int pocki_host_poll(void) {
     }
     g_retry_countdown = 15u;
     return 0;
+}
+
+const char *pocki_host_describe(void) {
+    if (!atomic_load_explicit(&g_running, memory_order_acquire)) return "stopped";
+    ma_uint32 rate = g_device.playback.internalSampleRate;
+    ma_uint32 period = g_device.playback.internalPeriodSizeInFrames;
+    ma_uint32 periods = g_device.playback.internalPeriods;
+    int rt = atomic_load_explicit(&g_rt_prio, memory_order_acquire);
+    char rtText[32];
+    if (rt > 0) snprintf(rtText, sizeof rtText, "real-time %d", rt);
+    else snprintf(rtText, sizeof rtText, "%s", rt == 0 ? "normal priority" : "priority not set yet");
+    snprintf(g_describe, sizeof g_describe, "%s %u Hz %s, %u x %u frames (%.1f ms), %s",
+             ma_get_backend_name(g_device.pContext->backend), (unsigned)rate,
+             ma_get_format_name(g_device.playback.internalFormat), (unsigned)periods, (unsigned)period,
+             rate ? 1000.0 * (double)period * (double)periods / (double)rate : 0.0, rtText);
+    return g_describe;
 }
 
 const char *pocki_host_backend_name(void) {

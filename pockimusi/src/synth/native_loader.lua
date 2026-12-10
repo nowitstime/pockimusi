@@ -100,10 +100,14 @@ void pocki_bench_setup(PockiEngine *eng);
 void pocki_bench_setup_heavy(PockiEngine *eng);
 
 int  pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames);
+int  pocki_host_start_async(PockiEngine *eng, float sample_rate, uint32_t period_frames);
+int  pocki_host_start_status(void);
+int  pocki_host_open_ms(void);
 void pocki_host_stop(void);
 int  pocki_host_is_running(void);
 int  pocki_host_poll(void);
 const char *pocki_host_backend_name(void);
+const char *pocki_host_describe(void);
 ]]
 end
 

@@ -1,6 +1,20 @@
 -- Pockimusi — LÖVE (Love2D 11.x) Configuration
 -- Target: Anbernic RG35XX Plus (640x480 4:3 IPS) & Desktop PC
 
+-- Boot timeline (src/boottime.lua): the device's uptime when LÖVE first runs
+-- Lua, and again when love.conf is done (the window opens after that)
+local function uptimeNow()
+    local f = io and io.open and io.open("/proc/uptime", "rb")
+    if not f then return nil end
+    local line = f:read("*l")
+    f:close()
+    return tonumber(line and line:match("^%s*(%S+)"))
+end
+if love then love._pockiBoot = { confUp = uptimeNow() } end
+
+-- Precompiled Lua (build.py --bytecode) for main.lua and everything after
+pcall(function() require("src.bytecode").install() end)
+
 -- Windows with display scaling (125%, 150%...) stretches an app that doesn't
 -- say it handles DPI itself, which blurs and jags everything. This one scales
 -- its own picture (src/ui/display.lua), so say so before the window opens.
@@ -91,6 +105,34 @@ local function wantsNativeMiniaudio()
     return false
 end
 
+-- Window MSAA: 4x smooths shape edges on desktops and phones. On a Linux
+-- handheld (started by its launcher, which sets POCKIMUSI_UP0) the small GPU
+-- pays for every edge sample and the resolve each frame, so it is off there.
+-- display.txt "msaa=0|2|4" picks it anywhere.
+local function windowMSAA()
+    local getenv = os and os.getenv
+    if getenv and io and io.open then
+        local xdg, home = getenv("XDG_DATA_HOME"), getenv("HOME")
+        local files = {}
+        if xdg and xdg ~= "" then files[#files + 1] = xdg .. "/love/pockimusi/display.txt" end
+        if home and home ~= "" then files[#files + 1] = home .. "/.local/share/love/pockimusi/display.txt" end
+        for _, path in ipairs(files) do
+            local f = io.open(path, "rb")
+            if f then
+                local n = tonumber((f:read("*a") or ""):match("msaa=(%d+)") or "")
+                f:close()
+                if n then return n end
+                break
+            end
+        end
+    end
+    if jit and jit.os == "Linux" and os and os.getenv and os.getenv("POCKIMUSI_UP0")
+        and not (os.getenv("ANDROID_ROOT") or os.getenv("ANDROID_DATA")) then
+        return 0
+    end
+    return 4
+end
+
 function love.conf(t)
     t.identity = "pockimusi"
     t.appendidentity = true
@@ -113,7 +155,7 @@ function love.conf(t)
     t.window.minwidth = 640
     t.window.minheight = 480
     t.window.vsync = 1
-    t.window.msaa = 4            -- smooth shape edges (LÖVE drops it if the GPU can't)
+    t.window.msaa = windowMSAA() -- smooth shape edges (LÖVE drops it if the GPU can't)
     t.window.highdpi = true      -- a Mac's Retina screen: draw at its real pixels
 
     t.modules.audio = not wantsNativeMiniaudio()
@@ -134,4 +176,5 @@ function love.conf(t)
     t.modules.touch = false
     t.modules.video = false
     t.modules.window = true
+    if love and love._pockiBoot then love._pockiBoot.confDoneUp = uptimeNow() end
 end

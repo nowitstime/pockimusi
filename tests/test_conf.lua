@@ -7,6 +7,7 @@ local H = require("helpers")
 local function runConf(disk, archive)
     local env = {
         ipairs = ipairs, pairs = pairs, pcall = pcall, type = type, tostring = tostring,
+        tonumber = tonumber,
         table = table, string = string,
         jit = { os = "Linux", arch = "arm64" },
         os = { getenv = function(k)

@@ -42,7 +42,7 @@ jobs:
         run: node tests/test_wasm_bridge.js native/zig-out/libs/wasm/pockidsp.wasm
 
       - name: Build self-contained Pockimusi.love (with native libs)
-        run: python3 build.py --native-libs native/zig-out/libs
+        run: python3 build.py --native-libs native/zig-out/libs --bytecode
 
       - name: Upload Pockimusi.love artifact
         uses: actions/upload-artifact@v4
