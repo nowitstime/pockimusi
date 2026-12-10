@@ -1,0 +1,7 @@
+config BR2_PACKAGE_POCKI_POWERD
+	bool "pocki-powerd"
+	select BR2_PACKAGE_ALSA_UTILS
+	select BR2_PACKAGE_ALSA_UTILS_AMIXER
+	help
+	  Power key, volume and brightness keys and low-battery shutdown
+	  for the Pockimusi appliance image.

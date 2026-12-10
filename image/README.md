@@ -71,3 +71,14 @@ The image now boots straight into Pockimusi: Mesa (Panfrost) + SDL2 on KMS/DRM, 
 - **Saves:** `POCKIMUSI/conf/love/pockimusi/`.
 - **Power button:** Pockimusi saves, then the device turns off. Quitting from the app turns it off too.
 - **Logs:** `POCKIMUSI/logs/boot.txt` (system) and `POCKIMUSI/logs/pockimusi.txt` (the app's output). If the app crashes, the end of its log stays on screen for 20 s before the device turns off.
+
+## Step 4: system keys and speed
+
+- **Buttons** are mapped by position (bottom/right/top/left = B/A/X/Y on the case), with an SDL patch so the button-only gamepad counts as a joystick without udev (`patches/sdl2`).
+- **`pocki-powerd`** (`package/pocki-powerd`) handles the system keys without taking them from the app:
+  - Power: Pockimusi saves, then the device turns off.
+  - Volume up/down: one step of `Line Out` (0–31).
+  - Menu + volume: screen brightness in 10 % steps.
+  - Battery at 3 % or less while not charging: saves and turns off.
+  - Volume and brightness are kept in `POCKIMUSI/conf/system.txt`. Its log is `POCKIMUSI/logs/powerd.txt`.
+- **Shader cache:** Mesa keeps compiled shaders in `POCKIMUSI/cache/mesa`, so boots after the first skip shader compiles.
