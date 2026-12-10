@@ -25,6 +25,8 @@
 #include "miniaudio.h"
 
 #include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
 
 static ma_device g_device;
 static _Atomic int g_running = 0;
@@ -35,6 +37,29 @@ static _Atomic(PockiEngine *) g_engine = NULL;
 static float g_sample_rate = 44100.0f;
 static uint32_t g_period_frames = 256u;
 static uint32_t g_retry_countdown = 0u;
+static ma_context g_context;
+static int g_context_ready = 0;
+static char g_describe[160];
+
+/* miniaudio's ALSA backend recovers from an underrun by itself and only says
+ * so in a debug log line, so count those as xruns (the app logs them) */
+static void pocki_ma_log(void *pUserData, ma_uint32 level, const char *pMessage) {
+    (void)pUserData;
+    if (level != MA_LOG_LEVEL_DEBUG || !pMessage) return;
+    if (strstr(pMessage, "EPIPE (write)") || strstr(pMessage, "underrun")) {
+        PockiEngine *eng = atomic_load_explicit(&g_engine, memory_order_acquire);
+        if (eng) pocki_record_xrun(eng);
+    }
+}
+
+static ma_context *pocki_context(void) {
+    if (!g_context_ready) {
+        if (ma_context_init(NULL, 0, NULL, &g_context) != MA_SUCCESS) return NULL;
+        ma_log_register_callback(ma_context_get_log(&g_context), ma_log_callback_init(pocki_ma_log, NULL));
+        g_context_ready = 1;
+    }
+    return &g_context;
+}
 
 static void pocki_ma_callback(ma_device *pDevice, void *pOutput, const void *pInput, ma_uint32 frameCount) {
     (void)pDevice;
@@ -77,7 +102,7 @@ static int pocki_host_open(PockiEngine *eng, float sample_rate, uint32_t period_
     cfg.dataCallback         = pocki_ma_callback;
     cfg.notificationCallback = pocki_ma_notification;
 
-    if (ma_device_init(NULL, &cfg, &g_device) != MA_SUCCESS) {
+    if (ma_device_init(pocki_context(), &cfg, &g_device) != MA_SUCCESS) {
         return 0;
     }
     /* Clear stop/restart flags BEFORE starting so immediate reroute/stop
@@ -151,6 +176,18 @@ int pocki_host_poll(void) {
     }
     g_retry_countdown = 15u;
     return 0;
+}
+
+const char *pocki_host_describe(void) {
+    if (!atomic_load_explicit(&g_running, memory_order_acquire)) return "stopped";
+    ma_uint32 rate = g_device.playback.internalSampleRate;
+    ma_uint32 period = g_device.playback.internalPeriodSizeInFrames;
+    ma_uint32 periods = g_device.playback.internalPeriods;
+    snprintf(g_describe, sizeof g_describe, "%s %u Hz %s, %u x %u frames (%.1f ms)",
+             ma_get_backend_name(g_device.pContext->backend), (unsigned)rate,
+             ma_get_format_name(g_device.playback.internalFormat), (unsigned)periods, (unsigned)period,
+             rate ? 1000.0 * (double)period * (double)periods / (double)rate : 0.0);
+    return g_describe;
 }
 
 const char *pocki_host_backend_name(void) {

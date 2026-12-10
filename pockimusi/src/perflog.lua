@@ -5,9 +5,10 @@
 --   [Pockimusi] perf: 59.9 fps, worst frame 41 ms, 3 slow (>25 ms),
 --     update 2.1/9.0 ms, draw 6.3/18.2 ms, cpu 48%, lua 9.1 MB (+0.4 MB/s),
 --     voices 6, xruns +0
--- update and draw are the app's own time each frame (average/worst). A frame
--- that is slow while update + draw stay small waited on the GPU or the
--- screen; one where they are big was the app's Lua. xruns count the sound
+-- update and draw are the app's own time each frame (average/worst); wait
+-- is the rest of the frame (the GPU and the screen). A frame that is slow
+-- while update + draw stay small waited on the GPU; one where they are big
+-- was the app's Lua. Draw calls (average/worst) count GPU batches. xruns count the sound
 -- engine's dropouts in that time.
 --
 -- On by default where the handheld's launcher started the app (it sets
@@ -42,6 +43,7 @@ function PerfLog:reset()
     self._t0 = clock()
     self._frames, self._slow, self._worstDt = 0, 0, 0
     self._updSum, self._updMax, self._drawSum, self._drawMax = 0, 0, 0, 0
+    self._callsSum, self._callsMax, self._dtSum = 0, 0, 0
     self._cpu0 = Perf:cpuSeconds()
     self._mem0 = collectgarbage("count")
     self._xruns0 = nil
@@ -61,6 +63,14 @@ function PerfLog:endDraw()
     local ms = (clock() - self._td) * 1000
     self._drawSum = self._drawSum + ms
     if ms > self._drawMax then self._drawMax = ms end
+    local g = love and love.graphics
+    local okS, stats = false, nil
+    if g and g.getStats then okS, stats = pcall(g.getStats) end
+    local calls = okS and type(stats) == "table" and stats.drawcalls
+    if calls then
+        self._callsSum = self._callsSum + calls
+        if calls > self._callsMax then self._callsMax = calls end
+    end
 end
 
 -- Once a frame with the frame's dt (seconds); synth: the Synth facade
@@ -70,6 +80,7 @@ function PerfLog:frame(dt, synth)
     if not self:enabled() then return nil end
     local ms = (dt or 0) * 1000
     self._frames = self._frames + 1
+    self._dtSum = self._dtSum + ms
     if ms > self.SLOW_MS then self._slow = self._slow + 1 end
     if ms > self._worstDt then self._worstDt = ms end
 
@@ -89,7 +100,12 @@ function PerfLog:frame(dt, synth)
         string.format("%d slow (>%d ms)", self._slow, self.SLOW_MS),
         string.format("update %.1f/%.1f ms", self._updSum / n, self._updMax),
         string.format("draw %.1f/%.1f ms", self._drawSum / n, self._drawMax),
+        -- the rest of each frame: waiting for the GPU and the screen
+        string.format("wait %.1f ms", math.max(0, (self._dtSum - self._updSum - self._drawSum) / n)),
     }
+    if self._callsSum > 0 then
+        parts[#parts + 1] = string.format("draw calls %d/%d", math.floor(self._callsSum / n + 0.5), self._callsMax)
+    end
     if cpu1 and self._cpu0 then
         parts[#parts + 1] = string.format("cpu %d%%", math.floor((cpu1 - self._cpu0) / wall * 100 + 0.5))
     end

@@ -22,6 +22,10 @@ int pocki_host_poll(void) {
     return 0;
 }
 
+const char *pocki_host_describe(void) {
+    return "none";
+}
+
 const char *pocki_host_backend_name(void) {
     return "unavailable";
 }

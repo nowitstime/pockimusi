@@ -104,6 +104,7 @@ void pocki_host_stop(void);
 int  pocki_host_is_running(void);
 int  pocki_host_poll(void);
 const char *pocki_host_backend_name(void);
+const char *pocki_host_describe(void);
 ]]
 end
 

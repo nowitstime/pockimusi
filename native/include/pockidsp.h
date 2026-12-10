@@ -199,6 +199,8 @@ POCKI_API void pocki_host_stop(void);
 POCKI_API int  pocki_host_is_running(void);
 POCKI_API int  pocki_host_poll(void);
 POCKI_API const char *pocki_host_backend_name(void);
+/* The open sound device: backend, rate, format, periods x frames, buffer ms */
+POCKI_API const char *pocki_host_describe(void);
 
 #ifdef __cplusplus
 }
