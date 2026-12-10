@@ -87,6 +87,10 @@ GAME=/usr/share/pockimusi
 cd "$GAME"
 [ -f "$DATA/Pockimusi.love" ] && GAME=$DATA/Pockimusi.love
 
+# Local time for saved-at times and per-day stats: a POSIX TZ string in
+# POCKIMUSI/conf/timezone.txt, e.g. CST6CDT,M3.2.0,M11.1.0 (US Central) or
+# CET-1CEST,M3.5.0,M10.5.0/3 (central Europe). No file: UTC.
+[ -f "$DATA/conf/timezone.txt" ] && export TZ=$(tr -d '\r\n' < "$DATA/conf/timezone.txt")
 export HOME=$DATA
 export XDG_DATA_HOME=$DATA/conf
 export SDL_VIDEODRIVER=kmsdrm
