@@ -15,3 +15,7 @@ Linux 7.3.5 and U-Boot v2026.01 on the H700 handhelds.
 is their `u-boot-DDR4/sources/configs/` file, and `../firmware/panels/` comes from their
 `linux-firmware/kernel-firmware/extra-firmware/panels/`.
 The file prefixes keep ROCKNIX's apply order (mainline, then device, then version patches). Buildroot applies patches with no fuzz, so the ones that needed fuzz were refreshed against 7.3.5 (same changes, new line offsets).
+
+## Our own patches
+
+- `linux/40001-mfd-axp20x-axp717-power-off.patch`: mainline powers the PMIC off through `AXP20X_OFF_CTRL` (0x32), which the AXP717 doesn't have, so the device stayed on after `poweroff`. The AXP717's power-off bit is 0x27 bit 0 (what U-Boot uses).

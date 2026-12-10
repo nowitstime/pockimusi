@@ -44,6 +44,22 @@ LOG=$LOGDIR/boot.txt
 } > "$LOG" 2>&1
 sync
 
+# Power button (PMIC key, "axp20x-pek"): any press turns the device off
+# cleanly. Step 4 replaces this with "save, then turn off".
+power_watch() {
+  for e in /sys/class/input/event*; do
+    [ "$(cat "$e/device/name" 2>/dev/null)" = "axp20x-pek" ] && PEK=/dev/input/${e##*/}
+  done
+  [ -n "$PEK" ] || return
+  # each struct input_event is 24 bytes on arm64: one read = one key event
+  dd if="$PEK" bs=24 count=1 of=/dev/null 2>/dev/null
+  echo "Turning off..." > /dev/tty1
+  sync
+  umount "$DATA" 2>/dev/null
+  poweroff -f
+}
+power_watch &
+
 # Status screen on the display console
 {
   printf '\033[2J\033[H'
@@ -55,7 +71,7 @@ sync
   grep -E '^N: Name' /proc/bus/input/devices
   echo
   echo "Boot log written to $LOG"
-  echo "Hold the power button to turn off."
+  echo "Press the power button to turn off."
 } > /dev/tty1 2>&1
 
 # A shell on the console for a USB keyboard; PID 1 must never exit
