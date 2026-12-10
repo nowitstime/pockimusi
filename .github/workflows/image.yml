@@ -129,6 +129,12 @@ jobs:
         run: |
           mkdir -p "$BR_OUT"
           tar -C "$BR_OUT" -I zstd -xf base.tar.zst
+          # A fresh checkout makes every file newer than the bundle's stamps,
+          # and Buildroot's kconfig packages (BusyBox, Linux, U-Boot) treat a
+          # newer config/fragment as a reason to reconfigure, from sources the
+          # bundle doesn't carry. The base inputs are unchanged (same cache
+          # key), so date image/ back before the bundle.
+          find image -exec touch -h -d '2000-01-01 00:00:00' {} +
 
       - name: Assemble image
         run: |

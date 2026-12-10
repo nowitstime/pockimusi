@@ -266,12 +266,39 @@ static void shutdown_now(const char *why)
 	_exit(0);
 }
 
+/* any external supply (USB, mains) plugged in? The AXP717 can report the
+ * battery "Not charging" while plugged in (e.g. too warm), so don't go by
+ * the battery status alone */
+static int external_power(void)
+{
+	DIR *d = opendir("/sys/class/power_supply");
+	struct dirent *e;
+	int on = 0;
+	if (!d)
+		return 0;
+	while (!on && (e = readdir(d))) {
+		char path[300], type[32];
+		if (e->d_name[0] == '.')
+			continue;
+		snprintf(path, sizeof(path), "/sys/class/power_supply/%s/type", e->d_name);
+		read_str(path, type, sizeof(type));
+		if (strcmp(type, "Battery") == 0)
+			continue;
+		snprintf(path, sizeof(path), "/sys/class/power_supply/%s/online", e->d_name);
+		on = read_int(path, 0) == 1;
+	}
+	closedir(d);
+	return on;
+}
+
 static void check_battery(void)
 {
 	char status[32];
 	int cap = read_int(BATTERY "/capacity", 100);
+	if (cap > LOW_BATTERY)
+		return;
 	read_str(BATTERY "/status", status, sizeof(status));
-	if (cap <= LOW_BATTERY && strcmp(status, "Charging") != 0 && strcmp(status, "Full") != 0)
+	if (strcmp(status, "Charging") != 0 && strcmp(status, "Full") != 0 && !external_power())
 		shutdown_now("battery low");
 }
 
