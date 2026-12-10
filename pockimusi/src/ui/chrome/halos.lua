@@ -482,23 +482,35 @@ function Chrome:haloFor(def)
     return def and self.HALOS[def.id]
 end
 
--- The playing stage: the dark shade, the sky, then the halo round both zones,
--- all kept inside the stage (above the footer). Returns true when a halo was
--- drawn (the face ring then leaves out its plain compass arcs).
-function Chrome:drawStageMood(def, col, lx, ly, rx, ry)
+local function drawPlayStageMood(self, def, col, lx, ly, rx, ry)
     local shade = Config.shade
     local stage = shade(col, self.STAGE_SHADE)
+    local stageH = self:geom().stageH - 2
     self:setColor(stage)
-    love.graphics.rectangle("fill", 9, 51, 622, self:geom().stageH - 2, 6, 6)
+    love.graphics.rectangle("fill", 9, 51, 622, stageH, 6, 6)
     local halo = self:haloFor(def)
     if not halo then return false end
-    local clip = Display:pushClip(9, 51, 622, 271)
+    local clip = Display:pushClip(9, 51, 622, stageH)
     SKY[halo](self, col, shade(col, 0.24), shade(col, 0.19), stage)
     H[halo](self, lx, ly, col, shade)
     H[halo](self, rx, ry, col, shade)
     Display:popClip(clip)
     return true
 end
+
+-- The playing stage: the dark shade, the sky, then the halo round both zones,
+-- all kept inside the stage (above the footer). Returns true when a halo was
+-- drawn (the face ring then leaves out its plain compass arcs).
+function Chrome:drawStageMood(def, col, lx, ly, rx, ry)
+    if self.drawStageCached then
+        return self:drawStageCached("play", drawPlayStageMood, def, col, lx, ly, rx, ry)
+    end
+    return drawPlayStageMood(self, def, col, lx, ly, rx, ry)
+end
+
+-- The same, always drawn shape by shape: for a stage that is itself being
+-- drawn into the kept picture (there is one, so it can't hold both)
+Chrome.drawStageMoodDirect = drawPlayStageMood
 
 -- MOCK-UP (chrome/modeplate.lua): one zone's halo alone, in a given colour
 function Chrome.mockHalo(self, halo, cx, cy, col)

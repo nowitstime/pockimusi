@@ -229,6 +229,37 @@ async function run() {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
+  // 8. Verify pre-gesture transient note/drum dropping & fallback MEMFS telemetry (-1)
+  {
+    const memfs2 = new Map();
+    const mod2 = {
+      print() {},
+      FS: {
+        writeFile(p, d) { memfs2.set(p, d); },
+        readFile(p) { return memfs2.get(p); },
+      },
+    };
+    const b2 = BridgeMod.createBridge();
+    b2.supported = true;
+    b2.workletSupported = true;
+    b2.attachModule(mod2);
+    mod2.print("@@PDSP:HELLO,/fake2");
+    assert.strictEqual(b2.ready, false, "bridge starts not ready");
+    // Transient-only batch before ready must be dropped (zero pending bursts)
+    mod2.print("@@PDSP:N,0,1,1,14,0,0.8,0.01,0.3,_,18,0.5,0,0,0,4,1;D,0,1,1,0,0.9,1,1");
+    assert.strictEqual(b2.pendingCmds.length, 0, "pre-gesture transient N/D commands dropped");
+    // Persistent mix/master config before ready is preserved
+    mod2.print("@@PDSP:G,0.85,1,120,0,1,0;D,0,1,1,0,0.9,1,1");
+    assert.strictEqual(b2.pendingCmds.length, 1, "pre-gesture persistent G command preserved");
+    assert.strictEqual(b2.pendingCmds[0][0], BridgeMod.WOP.MASTER, "only MASTER opcode kept");
+    // Simulated unsupported/failed state writes ready=-1 to MEMFS
+    b2.failed = true;
+    b2.writeTelemetryMemfs();
+    const t2 = memfs2.get("/fake2/_pockidsp_telem.txt");
+    assert(typeof t2 === "string" && t2.startsWith("-1,"), "failure writes -1 to MEMFS for v1 fallback");
+    console.log("  PASS  pre-gesture transient filter & failure MEMFS fallback");
+  }
+
   console.log("Result: all Phase N6 WASM/Worklet/Bridge tests passed");
 }
 

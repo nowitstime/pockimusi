@@ -1,0 +1,4 @@
+# For /sbin/pocki-init: find the data partition by label
+CONFIG_FINDFS=y
+CONFIG_FEATURE_VOLUMEID_FAT=y
+CONFIG_VOLUMEID=y

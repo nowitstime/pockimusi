@@ -1,0 +1,59 @@
+From: Pockimusi appliance image
+Subject: [PATCH] mfd: axp20x: power off the AXP717 through its shutdown register
+
+The AXP717 has no AXP20X_OFF_CTRL (0x32 bit 7). Its power-off bit is
+register 0x27 bit 0, as used by U-Boot (board/sunxi/board.c). Without
+this, poweroff halts the CPU but leaves the PMIC on.
+
+---
+diff --git a/drivers/mfd/axp20x.c b/drivers/mfd/axp20x.c
+index 50df66de2..8a3b9e0a9 100644
+--- a/drivers/mfd/axp20x.c
++++ b/drivers/mfd/axp20x.c
+@@ -222,6 +222,7 @@ static const struct regmap_range axp717_writeable_ranges[] = {
+ 	regmap_reg_range(AXP717_PMU_FAULT, AXP717_MODULE_EN_CONTROL_1),
+ 	regmap_reg_range(AXP717_MIN_SYS_V_CONTROL, AXP717_BOOST_CONTROL),
+ 	regmap_reg_range(AXP717_VSYS_V_POWEROFF, AXP717_VSYS_V_POWEROFF),
++	regmap_reg_range(AXP717_SHUTDOWN_CTRL, AXP717_SHUTDOWN_CTRL),
+ 	regmap_reg_range(AXP717_IRQ0_EN, AXP717_IRQ4_EN),
+ 	regmap_reg_range(AXP717_IRQ0_STATE, AXP717_IRQ4_STATE),
+ 	regmap_reg_range(AXP717_TS_PIN_CFG, AXP717_TS_PIN_CFG),
+@@ -1241,19 +1242,24 @@ static const struct mfd_cell axp_regulator_only_cells[] = {
+ static int axp20x_power_off(struct sys_off_data *data)
+ {
+ 	struct axp20x_dev *axp20x = data->cb_data;
+-	unsigned int shutdown_reg;
++	unsigned int shutdown_reg, shutdown_bit = AXP20X_OFF;
+ 
+ 	switch (axp20x->variant) {
+ 	case AXP323_ID:
+ 	case AXP313A_ID:
+ 		shutdown_reg = AXP313A_SHUTDOWN_CTRL;
+ 		break;
++	case AXP717_ID:
++		/* AXP717: register 0x27, bit 0 (as U-Boot's AXP717 driver does) */
++		shutdown_reg = AXP717_SHUTDOWN_CTRL;
++		shutdown_bit = BIT(0);
++		break;
+ 	default:
+ 		shutdown_reg = AXP20X_OFF_CTRL;
+ 		break;
+ 	}
+ 
+-	regmap_set_bits(axp20x->regmap, shutdown_reg, AXP20X_OFF);
++	regmap_set_bits(axp20x->regmap, shutdown_reg, shutdown_bit);
+ 
+ 	/* Give capacitors etc. time to drain to avoid kernel panic msg. */
+ 	mdelay(500);
+diff --git a/include/linux/mfd/axp20x.h b/include/linux/mfd/axp20x.h
+index b352661d9..968f2fdce 100644
+--- a/include/linux/mfd/axp20x.h
++++ b/include/linux/mfd/axp20x.h
+@@ -127,6 +127,7 @@ enum axp20x_variants {
+ #define AXP717_MODULE_EN_CONTROL_2	0x19
+ #define AXP717_BOOST_CONTROL		0x1e
+ #define AXP717_VSYS_V_POWEROFF		0x24
++#define AXP717_SHUTDOWN_CTRL		0x27
+ #define AXP717_IRQ0_EN			0x40
+ #define AXP717_IRQ1_EN			0x41
+ #define AXP717_IRQ2_EN			0x42

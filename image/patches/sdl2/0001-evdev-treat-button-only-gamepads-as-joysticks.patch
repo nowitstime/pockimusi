@@ -1,0 +1,26 @@
+From: Pockimusi appliance image
+Subject: [PATCH] evdev: treat button-only gamepads as joysticks
+
+Without udev, SDL only calls a device a joystick if it has X/Y axes.
+The RG35XX Plus buttons are gpio-keys: gamepad buttons and BTN_DPAD_*,
+no axes, so SDL ignored them.
+
+---
+--- a/src/core/linux/SDL_evdev_capabilities.c
++++ b/src/core/linux/SDL_evdev_capabilities.c
+@@ -110,6 +110,15 @@
+         devclass |= SDL_UDEV_DEVICE_MOUSE; /* ID_INPUT_MOUSE */
+     }
+ 
++    /* A gamepad made of buttons only, with no axes: gpio-keys on handhelds
++       (gamepad buttons, D-pad as BTN_DPAD_*). udev's input_id calls these
++       joysticks too. After the mouse check, so a mouse is never one. */
++    if (test_bit(EV_KEY, bitmask_ev) &&
++        (test_bit(BTN_A, bitmask_key) || test_bit(BTN_TRIGGER, bitmask_key)) &&
++        !(devclass & (SDL_UDEV_DEVICE_MOUSE | SDL_UDEV_DEVICE_TOUCHPAD | SDL_UDEV_DEVICE_TOUCHSCREEN))) {
++        devclass |= SDL_UDEV_DEVICE_JOYSTICK;
++    }
++
+     if (test_bit(EV_KEY, bitmask_ev)) {
+         unsigned i;
+         unsigned long found = 0;

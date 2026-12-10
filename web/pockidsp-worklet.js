@@ -37,6 +37,10 @@
       this._cmdView = null;
       this._outLView = null;
       this._outRView = null;
+      this._outL128 = null;
+      this._outR128 = null;
+      this._telemPtr = 0;
+      this._telemView = null;
       this._ready = false;
       this._earlyQueue = [];
       this._blockCount = 0;
@@ -55,6 +59,11 @@
       this._cmdView = new Uint32Array(this._memBuf, this._cmdPtr, this._cmdCap);
       this._outLView = new Float32Array(this._memBuf, this._outLPtr, 512);
       this._outRView = new Float32Array(this._memBuf, this._outRPtr, 512);
+      this._outL128 = this._outLView.subarray(0, 128);
+      this._outR128 = this._outRView.subarray(0, 128);
+      if (this._telemPtr) {
+        this._telemView = new Float32Array(this._memBuf, this._telemPtr, TELEM_LEN);
+      }
     }
 
     _dispatchWords(words) {
@@ -89,6 +98,7 @@
         this._cmdCap = ex.wasm_cmd_buf_cap();
         this._outLPtr = ex.wasm_out_l_ptr();
         this._outRPtr = ex.wasm_out_r_ptr();
+        this._telemPtr = ex.wasm_telemetry_f32_ptr();
         this._memBuf = null;
         this._refreshViews();
         this._ready = true;
@@ -142,10 +152,14 @@
     _postTelemetry() {
       if (!this._ready || !this._exports) return;
       this._refreshViews();
+      // Always invoke wasm_telemetry_f32_ptr() so C refreshes the snapshot buffer
       const ptr = this._exports.wasm_telemetry_f32_ptr();
-      const view = new Float32Array(this._exports.memory.buffer, ptr, TELEM_LEN);
+      if (!this._telemView || this._telemPtr !== ptr) {
+        this._telemPtr = ptr;
+        this._telemView = new Float32Array(this._exports.memory.buffer, ptr, TELEM_LEN);
+      }
       const copy = new Float32Array(TELEM_LEN);
-      copy.set(view);
+      copy.set(this._telemView);
       this.port.postMessage({ type: "telem", data: copy }, [copy.buffer]);
     }
 
@@ -164,9 +178,9 @@
 
       this._refreshViews();
       this._exports.wasm_render_planar(frames);
-      outL.set(this._outLView.subarray(0, frames));
+      outL.set(frames === 128 ? this._outL128 : this._outLView.subarray(0, frames));
       if (outR) {
-        outR.set(this._outRView.subarray(0, frames));
+        outR.set(frames === 128 ? this._outR128 : this._outRView.subarray(0, frames));
       }
 
       this._blockCount++;

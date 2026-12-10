@@ -125,9 +125,18 @@ function Stats:save()
     if not (self.data and (self.dirty or self.bootPending)) then return false end
     local fs = love and love.filesystem
     if not (fs and fs.write) then return false end
-    local ok = pcall(fs.write, self.FILE, Save.encode(self.data))
-    if ok then self.dirty, self.bootPending, self.sinceSave = false, false, 0.0 end
-    return ok
+    local okEnc, text = pcall(Save.encode, self.data)
+    if not okEnc or type(text) ~= "string" then return false end
+    -- on the file writer's thread (src/filewriter.lua); if the card refuses
+    -- it, the stats count as changed again and the next save retries
+    local written = require("src.filewriter"):write(self.FILE, text, function(ok)
+        if not ok then self.dirty = true end
+    end)
+    if written then
+        self.dirty, self.bootPending, self.sinceSave = false, false, 0.0
+        return true
+    end
+    return false
 end
 
 local function ensure(self)
@@ -246,14 +255,17 @@ function Stats:update(dt)
         self.jamRun = 0.0
     end
 
-    -- Bends: a D-pad press while a note of yours is held on the active track
+    -- Bends: a D-pad press while a note of yours is held on a bending instrument
     local Instruments = package.loaded["src.instruments"]
     local Input0 = package.loaded["src.input"]
     if Instruments and Instruments.held and Input0 and Input0.pressed and Looper then
         local held = Instruments.held[Looper.activeTrack]
         if held and #held > 0 then
-            local p = Input0.pressed
-            if p.UP or p.DOWN or p.LEFT or p.RIGHT then self:bend() end
+            local def = Instruments.getTrackInstrument and Instruments:getTrackInstrument(Looper.activeTrack)
+            if def and (def.bendTo or def.id == "slide") then
+                local p = Input0.pressed
+                if p.UP or p.DOWN or p.LEFT or p.RIGHT then self:bend() end
+            end
         end
     end
 
@@ -342,9 +354,10 @@ function Stats:patternsSaved()
     local Patterns = package.loaded["src.patterns"] or require("src.patterns")
     local fs = love and love.filesystem
     if not (fs and fs.getInfo) then return 0 end
+    local FileWriter = require("src.filewriter")
     local n = 0
     for _, slot in ipairs(Patterns.SLOTS) do
-        if fs.getInfo(Patterns.fileName(slot)) then n = n + 1 end
+        if FileWriter:exists(Patterns.fileName(slot)) then n = n + 1 end
     end
     return n
 end

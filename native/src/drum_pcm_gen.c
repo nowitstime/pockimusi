@@ -585,3 +585,115 @@ void pocki_pcm_bank_init(PockiPcmBank *bank, float sr, float *scratch8k) {
 }
 
 #endif /* POCKI_ENABLE_PCM_DRUMS */
+
+/* --------------------------------------------------------------------------
+ * The bank as one blob, to keep between launches (rendering it is most of
+ * pocki_init: ~0.25 s on a Cortex-A53). The host saves what export gives
+ * after a first init and hands it to import on a fresh arena BEFORE
+ * pocki_init, which then keeps the bank instead of rendering it again.
+ * The blob only goes back into the same library build (the host keys it on
+ * the build), so the layout needs no versioning beyond the header; the
+ * checksum catches a file cut short by a power-off mid-write.
+ * -------------------------------------------------------------------------- */
+
+#define POCKI_PCM_BLOB_MAGIC   0x4B424B50u /* "PKBK" */
+#define POCKI_PCM_BLOB_VERSION 1u
+
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    float    sr;
+    uint32_t used_samples;
+    uint32_t slots_bytes;
+    uint32_t sum;          /* FNV-1a over the slots and samples that follow */
+} PockiPcmBlobHeader;
+
+static uint32_t blob_sum(const uint8_t *p, uint32_t n, uint32_t h) {
+    for (uint32_t i = 0; i < n; i++) {
+        h ^= p[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
+static void blob_copy(uint8_t *dst, const uint8_t *src, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) dst[i] = src[i];
+}
+
+uint32_t pocki_pcm_bank_blob_size(const PockiEngine *eng) {
+    if (!eng || !POCKI_ENABLE_PCM_DRUMS || eng->pcm_bank.magic != POCKI_PCM_MAGIC) return 0u;
+    return (uint32_t)(sizeof(PockiPcmBlobHeader) + sizeof(eng->pcm_bank.slots)
+                      + eng->pcm_bank.used_samples * sizeof(int16_t));
+}
+
+uint32_t pocki_pcm_bank_export(const PockiEngine *eng, void *out, uint32_t cap) {
+    const uint32_t total = pocki_pcm_bank_blob_size(eng);
+    if (total == 0u || !out || cap < total) return 0u;
+    const PockiPcmBank *bank = &eng->pcm_bank;
+    uint8_t *o = (uint8_t *)out;
+    PockiPcmBlobHeader h;
+    h.magic        = POCKI_PCM_BLOB_MAGIC;
+    h.version      = POCKI_PCM_BLOB_VERSION;
+    h.sr           = bank->sr;
+    h.used_samples = bank->used_samples;
+    h.slots_bytes  = (uint32_t)sizeof(bank->slots);
+    h.sum          = 0u;
+    uint8_t *slots = o + sizeof(h);
+    /* PockiPcmBank is immutable after init (drum_rr_cursor lives on PockiEngine),
+     * so copying directly is free of any data race with the render thread. */
+    blob_copy(slots, (const uint8_t *)bank->slots, h.slots_bytes);
+    const uint32_t pool_bytes = h.used_samples * (uint32_t)sizeof(int16_t);
+    blob_copy(slots + h.slots_bytes, (const uint8_t *)bank->pool, pool_bytes);
+    h.sum = blob_sum(slots, h.slots_bytes + pool_bytes, 2166136261u);
+    blob_copy(o, (const uint8_t *)&h, (uint32_t)sizeof(h));
+    return total;
+}
+
+int pocki_pcm_bank_import(PockiEngine *eng, const void *blob, uint32_t len, float sample_rate) {
+    if (!eng || !blob || !POCKI_ENABLE_PCM_DRUMS || len < sizeof(PockiPcmBlobHeader)) return 0;
+    PockiPcmBank *bank = &eng->pcm_bank;
+    const uint8_t *b = (const uint8_t *)blob;
+    PockiPcmBlobHeader h;
+    blob_copy((uint8_t *)&h, b, (uint32_t)sizeof(h));
+    if (h.magic != POCKI_PCM_BLOB_MAGIC || h.version != POCKI_PCM_BLOB_VERSION) return 0;
+    if (h.sr != sample_rate || h.slots_bytes != (uint32_t)sizeof(bank->slots)) return 0;
+    if (h.used_samples > (uint32_t)(sizeof(bank->pool) / sizeof(int16_t))) return 0;
+    const uint32_t pool_bytes = h.used_samples * (uint32_t)sizeof(int16_t);
+    if (len != (uint32_t)sizeof(h) + h.slots_bytes + pool_bytes) return 0;
+    const uint8_t *slots = b + sizeof(h);
+    if (blob_sum(slots, h.slots_bytes + pool_bytes, 2166136261u) != h.sum) return 0;
+    /* every sample a slot points at must be inside the bank */
+    PockiPcmSlot tmp[POCKI_NUM_DRUMS + 1];
+    blob_copy((uint8_t *)tmp, slots, h.slots_bytes);
+    for (uint32_t i = 0; i <= POCKI_NUM_DRUMS; i++) {
+        if (tmp[i].variant_count > 3u) return 0;
+        for (uint32_t v = 0; v < tmp[i].variant_count; v++) {
+            if (tmp[i].offset[v] > h.used_samples ||
+                tmp[i].length[v] > h.used_samples - tmp[i].offset[v]) return 0;
+        }
+        tmp[i]._reserved = 0u;
+    }
+    blob_copy((uint8_t *)bank->slots, (const uint8_t *)tmp, h.slots_bytes);
+    blob_copy((uint8_t *)bank->pool, slots + h.slots_bytes, pool_bytes);
+    pocki_memzero((uint8_t *)bank->pool + pool_bytes, sizeof(bank->pool) - pool_bytes);
+    bank->used_samples = h.used_samples;
+    bank->sr = sample_rate;
+    bank->magic = POCKI_PCM_MAGIC;
+    return 1;
+}
+
+int pocki_pcm_bank_copy(PockiEngine *dst, const PockiEngine *src, float sample_rate) {
+    if (!dst || !src || dst == src || !POCKI_ENABLE_PCM_DRUMS) return 0;
+    const PockiPcmBank *sb = &src->pcm_bank;
+    if (sb->magic != POCKI_PCM_MAGIC || sb->sr != sample_rate) return 0;
+    if (sb->used_samples > (uint32_t)(sizeof(sb->pool) / sizeof(int16_t))) return 0;
+    PockiPcmBank *db = &dst->pcm_bank;
+    const uint32_t pool_bytes = sb->used_samples * (uint32_t)sizeof(int16_t);
+    blob_copy((uint8_t *)db->slots, (const uint8_t *)sb->slots, (uint32_t)sizeof(db->slots));
+    blob_copy((uint8_t *)db->pool, (const uint8_t *)sb->pool, pool_bytes);
+    pocki_memzero((uint8_t *)db->pool + pool_bytes, sizeof(db->pool) - pool_bytes);
+    db->used_samples = sb->used_samples;
+    db->sr = sample_rate;
+    db->magic = POCKI_PCM_MAGIC;
+    return 1;
+}

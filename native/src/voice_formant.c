@@ -327,6 +327,15 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
         const float stab_m2 = (pid == 25u) ? pocki_expf(-dt * 3.2f) : 1.0f;
         const float sw_l_stab = 1.0f + sw * 0.4f;
         const float sw_r_stab = 1.0f - sw * 0.4f;
+        float rot_re = 1.0f, rot_im = 0.0f, rot_dr = 1.0f, rot_di = 0.0f;
+        float rot_inc = 0.0f;
+        if (pid == 41u) {
+            rot_inc = (1.4f + 4.8f * v->move) * dt;
+            float rw = v->fparam[11] * POCKI_TWO_PI;
+            float rdw = rot_inc * POCKI_TWO_PI;
+            rot_re = pocki_cosf(rw); rot_im = pocki_sinf(rw);
+            rot_dr = pocki_cosf(rdw); rot_di = pocki_sinf(rdw);
+        }
         uint32_t rendered_n = 0u;
 
         for (uint32_t n = 0; n < frames; n++) {
@@ -402,8 +411,11 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
                     sr_ += im_k[k] * pan_r_k[k];
                 }
                 if (pid == 41u) {
-                    /* Hammond B3 Leslie rotary stereo swirl + crisp 3rd-harm key click */
-                    float rot = 0.36f * pocki_sinf(age * (POCKI_TWO_PI * (1.4f + 4.8f * v->move)));
+                    /* Hammond B3 Leslie rotary stereo swirl (phase-continuous across v->move) */
+                    float nrr = rot_re * rot_dr - rot_im * rot_di;
+                    rot_im = rot_re * rot_di + rot_im * rot_dr;
+                    rot_re = nrr;
+                    float rot = 0.36f * rot_im;
                     sl *= (1.0f + rot);
                     sr_ *= (1.0f - rot);
                     if (age < 0.022f) {
@@ -428,6 +440,10 @@ void pocki_formant_render_voice(PockiVoice *v, float *bl, float *br, uint32_t fr
 
         /* Advance exact scalar phases once per span (zero amplitude drift) */
         const float fn = (float)rendered_n;
+        if (pid == 41u) {
+            float rph = v->fparam[11] + rot_inc * fn;
+            v->fparam[11] = rph - pocki_floorf(rph);
+        }
         for (int k = 0; k < active_k; k++) {
             float ph = v->phase[map_k[k]] + inc_k[k] * fn;
             v->phase[map_k[k]] = ph - pocki_floorf(ph);

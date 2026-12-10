@@ -15,6 +15,7 @@
 local Save    = require("src.save")
 local Session = require("src.session")
 local Looper  = require("src.looper")
+local FileWriter = require("src.filewriter")
 
 local Patterns = {
     SLOTS = {},        -- "A" .. "Z"
@@ -68,9 +69,8 @@ end
 -- (nil, reason) when it is missing or unreadable
 function Patterns.read(slot)
     local name = Patterns.fileName(slot)
-    local fs = love.filesystem
-    if not (fs.getInfo and fs.getInfo(name)) then return nil, "empty" end
-    local text = fs.read(name)
+    if not FileWriter:exists(name) then return nil, "empty" end
+    local text = FileWriter:read(name)
     if not text then return nil, "unreadable" end
     local data, err = Save.decode(text)
     if type(data) ~= "table" or type(data.session) ~= "table" then
@@ -95,12 +95,19 @@ function Patterns.summary(slot)
     local Instruments = require("src.instruments")
     local root = Theory.NOTE_NAMES[tonumber(s.rootIndex) or 1] or "?"
     local scale = Theory.SCALES[tonumber(s.scaleIndex) or 1]
+    local saved = tonumber(data.saved)
+    local savedLabel = ""
+    if saved and saved > 0 and os and os.date then
+        local okD, ds = pcall(os.date, "%b %d  %H:%M", saved)
+        if okD and ds then savedLabel = ds:upper() end
+    end
     local out = {
         bpm = tonumber(s.bpm) or 0,
         key = root .. " " .. (scale and scale.name or "?"),
         notes = 0,
         instruments = {},
-        saved = tonumber(data.saved),
+        saved = saved,
+        savedLabel = savedLabel,
         bars = (s.bars == 4) and 4 or 2,
         lanes = {},
     }
@@ -133,10 +140,15 @@ function Patterns.summary(slot)
         end
         table.sort(evs, function(a, b) return a.tick < b.tick end)
         out.chordNames = {}
+        local patRoot = tonumber(s.rootIndex) or Theory.rootIndex
+        local patScale = tonumber(s.scaleIndex) or Theory.scaleIndex
+        local prevRoot, prevScale = Theory.rootIndex, Theory.scaleIndex
+        Theory.rootIndex, Theory.scaleIndex = patRoot, patScale
         for _, ev in ipairs(evs) do
             local ok, name = pcall(Theory.chordName, Theory, ev.chord)
             if ok and out.chordNames[#out.chordNames] ~= name then out.chordNames[#out.chordNames + 1] = name end
         end
+        Theory.rootIndex, Theory.scaleIndex = prevRoot, prevScale
     end
     return out
 end
@@ -150,7 +162,8 @@ function Patterns.writeText(slot, text)
     local saved = (os and os.time) and os.time() or 0
     local fileText = string.format('{slot="%s",saved=%d,session=%s}', slot, saved, text)
     local name = Patterns.fileName(slot)
-    local written, err = love.filesystem.write(name, fileText)
+    -- written on the file writer's thread; Patterns.read sees it at once
+    local written, err = FileWriter:write(name, fileText)
     if not written then
         log("couldn't write " .. name .. ": " .. tostring(err))
         return false, "SAVE FAILED - SEE LOG"
@@ -161,8 +174,17 @@ end
 -- The loop on screen as session text, as if it lived in `slot`
 local function encodeAs(slot)
     local prev = Session.patternSlot
+    -- while a song plays, its mutes are on the tracks: write the pattern's own
+    local Song = package.loaded["src.song"]
+    local own = Song and Song.mutesToSave and Song:mutesToSave(prev)
     Session.patternSlot = slot
-    local ok, text = pcall(Save.encode, Session.snapshot())
+    local ok, text = pcall(function()
+        local snap = Session.snapshot()
+        if own then
+            for i = 1, 4 do snap.tracks[i].muted = own[i] end
+        end
+        return Save.encode(snap)
+    end)
     Session.patternSlot = prev
     if not ok then log("pattern encode failed: " .. tostring(text)) end
     return ok and text or nil
@@ -195,8 +217,7 @@ end
 function Patterns.clear(slot)
     if not Patterns.isSlot(slot) then return false, "no slot " .. tostring(slot) end
     if slot == Session.patternSlot then return false, "THAT'S THE PATTERN ON SCREEN" end
-    local fs = love.filesystem
-    if fs.getInfo and fs.getInfo(Patterns.fileName(slot)) then fs.remove(Patterns.fileName(slot)) end
+    if FileWriter:exists(Patterns.fileName(slot)) then FileWriter:remove(Patterns.fileName(slot)) end
     Patterns.writes[slot] = (Patterns.writes[slot] or 0) + 1
     Patterns.lastWritten[slot] = nil
     return true
@@ -219,6 +240,8 @@ end
 -- Clear the loop on screen down to its setup: same instruments, sounds,
 -- tempo and key; no notes, no chords, no mutes (a new pattern)
 function Patterns.blank()
+    local Instruments = package.loaded["src.instruments"]
+    if Instruments and Instruments.releaseAll then Instruments:releaseAll() end
     Looper:silenceAll()
     for i = 1, #Looper.tracks do
         local t = Looper.tracks[i]
@@ -226,14 +249,23 @@ function Patterns.blank()
         t.muted = false
         Looper:touch(t)
     end
+    if Looper.lane then
+        Looper.lane.events = {}
+        Looper.lane.muted = false
+        if Looper.lane.state then
+            Looper.lane.state.recTake = nil
+            Looper.lane.state.holding = nil
+            Looper.lane.state.gridChord = nil
+        end
+        Looper:touch(Looper.lane)
+    end
     Looper.undoStack = {}
 end
 
 -- The first slot with no file, or nil
 function Patterns.firstEmpty()
-    local fs = love.filesystem
     for _, s in ipairs(Patterns.SLOTS) do
-        if not (fs.getInfo and fs.getInfo(Patterns.fileName(s))) then return s end
+        if not FileWriter:exists(Patterns.fileName(s)) then return s end
     end
     return nil
 end
@@ -254,8 +286,7 @@ end
 function Patterns.goTo(slot)
     if not Patterns.isSlot(slot) then return false, "no slot " .. tostring(slot) end
     if slot == Session.patternSlot then return true end
-    local fs = love.filesystem
-    local exists = fs.getInfo and fs.getInfo(Patterns.fileName(slot))
+    local exists = FileWriter:exists(Patterns.fileName(slot))
     if exists then
         local data, reason = Patterns.read(slot)
         if not data then return false, "PATTERN " .. slot .. " COULDN'T BE READ" end

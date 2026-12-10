@@ -177,16 +177,16 @@ local function fireAtOffset(self, state, track, role, vel, dtClockTicks, baseSam
 end
 
 -- Hits at break positions [p, p + len), wrapping round the break
-local function fireForward(self, state, track, hits, total, p, len, baseClock, invSpeed, baseSample)
+local function fireForward(self, state, track, hits, total, p, len, baseClock, invSpeed, baseSample, skipStart)
     if len <= 0 then return end
     p = p % total
     local stop = p + len
     for i = 1, #hits do
         local t = hits[i].tick
         local hitOff = nil
-        if t >= p and t < stop then
+        if (skipStart and t > p or not skipStart and t >= p) and t < stop then
             hitOff = t - p
-        elseif t + total >= p and t + total < stop then
+        elseif (skipStart and t + total > p or not skipStart and t + total >= p) and t + total < stop then
             hitOff = (t + total) - p
         end
         if hitOff then
@@ -197,16 +197,16 @@ local function fireForward(self, state, track, hits, total, p, len, baseClock, i
 end
 
 -- Hits at break positions (p - len, p], running backwards
-local function fireBackward(self, state, track, hits, total, p, len, baseClock, invSpeed, baseSample)
+local function fireBackward(self, state, track, hits, total, p, len, baseClock, invSpeed, baseSample, skipStart)
     if len <= 0 then return end
     p = p % total
     local lo = p - len
     for i = #hits, 1, -1 do
         local t = hits[i].tick
         local hitOff = nil
-        if t > lo and t <= p then
+        if t > lo and (skipStart and t < p or not skipStart and t <= p) then
             hitOff = p - t
-        elseif t - total > lo and t - total <= p then
+        elseif t - total > lo and (skipStart and t - total < p or not skipStart and t - total <= p) then
             hitOff = p - (t - total)
         end
         if hitOff then
@@ -240,13 +240,20 @@ local function fireRoll(self, state, track, entry, s0, s1, baseSample)
 end
 
 -- Move a stretch on by `d` clock ticks and fire what it passes
-function Breaks:advance(entry, state, track, d)
+function Breaks:advance(entry, state, track, d, forceBaseSample)
     local hits, total = self:hitList(state, track)
     local ev = entry.ev
     local mode = ev.mode or "play"
-    local baseSample = (Synth._eventSample and Synth._eventSample > 0)
-        and Synth._eventSample
-        or (Looper.playing and Looper.frameBaseSample or 0)
+    local baseSample
+    if forceBaseSample ~= nil then
+        baseSample = forceBaseSample
+    else
+        baseSample = (Synth._eventSample and Synth._eventSample > 0)
+            and Synth._eventSample
+            or (Looper.playing and Looper.frameBaseSample or 0)
+    end
+    local skipStart = entry.skipStart
+    if d > 0 then entry.skipStart = nil end
     if mode == "roll" then
         local s0 = entry.song + entry.u
         entry.u = entry.u + d
@@ -259,21 +266,23 @@ function Breaks:advance(entry, state, track, d)
     local u0, u1 = entry.u, entry.u + du
     entry.u = u1
     if mode == "reverse" then
-        fireBackward(self, state, track, hits, total, entry.start - u0, du, 0, invSpeed, baseSample)
+        fireBackward(self, state, track, hits, total, entry.start - u0, du, 0, invSpeed, baseSample, skipStart)
         entry.pos = (entry.start - u1) % total
     elseif mode == "stutter" then
         local c = math_max(1, ev.chunk or 120)
         local x = u0
+        local firstSeg = true
         while x < u1 do
             local k = math_floor(x / c)
             local segEnd = math_min(u1, (k + 1) * c)
             fireForward(self, state, track, hits, total, entry.start + (x - k * c), segEnd - x,
-                (x - u0) * invSpeed, invSpeed, baseSample)
+                (x - u0) * invSpeed, invSpeed, baseSample, firstSeg and skipStart or false)
+            firstSeg = false
             x = segEnd
         end
         entry.pos = (entry.start + (u1 % c)) % total
     else
-        fireForward(self, state, track, hits, total, entry.start + u0, du, 0, invSpeed, baseSample)
+        fireForward(self, state, track, hits, total, entry.start + u0, du, 0, invSpeed, baseSample, skipStart)
         entry.pos = (entry.start + u1) % total
     end
 end
@@ -308,11 +317,43 @@ function Breaks:noteOn(ev, state, track, isPlayback)
     entry.start = self:startPos(state, track, ev, song)
     entry.pos = entry.start
     state.segs[ev] = entry
-    -- catch up now (and the hit right at the start sounds now, not a frame later)
-    self:advance(entry, state, track, lead + 1)
+    -- Live catch-up fires immediately (baseSample = 0) instead of adding
+    -- frameBaseSample lookahead on top of SNAP_WINDOW.
+    local forceBase = (not isPlayback) and 0 or nil
+    if lead > 0 then
+        self:advance(entry, state, track, lead, forceBase)
+    else
+        -- Fire any hit sitting right at entry.start without baking +1 tick drift into entry.u
+        local hits, total = self:hitList(state, track)
+        local mode = ev.mode or "play"
+        local baseSample = (forceBase ~= nil) and forceBase
+            or ((Synth._eventSample and Synth._eventSample > 0) and Synth._eventSample or 0)
+        if mode == "roll" then
+            fireRoll(self, state, track, entry, entry.song, entry.song + 1e-4, baseSample)
+        else
+            local p = entry.start % total
+            for i = 1, #hits do
+                if math.abs(hits[i].tick - p) < 1e-6 then
+                    fireAtOffset(self, state, track, hits[i].role, hits[i].vel, 0, baseSample)
+                end
+            end
+            entry.skipStart = true
+        end
+    end
 end
 
-function Breaks:noteOff(ev, state)
+function Breaks:noteOff(ev, state, track, isPlayback)
+    local entry = state.segs[ev]
+    if entry and track and Looper.playing then
+        local loop = Looper:getLoopTicks()
+        local offT = (isPlayback and ev.tick ~= nil and ev.len ~= nil)
+            and ((ev.tick + ev.len) % loop)
+            or Looper.tick
+        local d = (offT - entry.lastTick) % loop
+        if d > 0 and d < loop * 0.5 then
+            self:advance(entry, state, track, d)
+        end
+    end
     state.segs[ev] = nil
 end
 
@@ -341,7 +382,7 @@ function Breaks:updateVisuals(dt, state, controlsBlocked, isActive)
     end
     local live = state.seg and state.segs[state.seg.ev]
     if live then
-        local total = (Library.byId[state.breakId] or Library.byId[Library.ORDER[1]]).bars * Looper.BAR_TICKS
+        local total = self:getBreak(state).ticks
         state.viewPos = (live.pos or 0) / total
         state.viewMode = live.ev.mode
     else

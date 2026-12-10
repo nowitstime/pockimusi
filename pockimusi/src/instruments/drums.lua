@@ -84,8 +84,9 @@ function Drums:newState()
         variation = "OFF",         -- Track page VARIATION row
         padTune = { B = 0, Y = 0, A = 0, X = 0 },          -- Track page TUNE row, per pad (semitones)
         padLevel = { B = 1.0, Y = 1.0, A = 1.0, X = 1.0 }, -- Track page LEVEL row, per pad
-        rolled = {},               -- [ev] = plays this pass? (a flam's grace note and hit share one roll)
+        rolled = setmetatable({}, { __mode = "k" }), -- [ev] = plays this pass? (a flam's grace note and hit share one roll)
         fillStep = nil,            -- the last step considered for a fill
+        lastRepeatSteps = nil,
         skipTick = {},             -- per pad: repeat tick already played by an early press
         pendingTick = {},          -- per pad: repeat tick that should play even if the pad was released
     }
@@ -339,6 +340,7 @@ function Drums:updateInput(dt, state, track, emitEvent)
     if not stepsPerBar or not Looper.playing then
         -- One-shot: every press plays immediately
         state.skipTick, state.pendingTick = {}, {}
+        state.lastRepeatSteps = nil
         for _, btn in ipairs(self.PADS) do
             if self:padPressed(btn) then
                 state.lastPad = btn
@@ -346,6 +348,11 @@ function Drums:updateInput(dt, state, track, emitEvent)
             end
         end
         return
+    end
+
+    if state.lastRepeatSteps ~= stepsPerBar then
+        state.skipTick, state.pendingTick = {}, {}
+        state.lastRepeatSteps = stepsPerBar
     end
 
     local total = stepsPerBar * Looper.bars
@@ -515,7 +522,15 @@ function Drums:updateVoices(dt, state, track)
     table.sort(pads)
     local pad = pads[math.min(#pads, math_floor(self.random() * #pads) + 1)]
     local vel = self.FILL_VEL[1] + self.random() * (self.FILL_VEL[2] - self.FILL_VEL[1])
-    self:hit({ action = pad, soundId = self:getPadSound(state, pad).id }, state, track, vel, 0.65)
+    local fillEv = { action = pad, soundId = self:getPadSound(state, pad).id }
+    if Looper.playing and (Looper.frameBaseSample or 0) > 0 then
+        local atSample = Looper:sampleAtTick(step * stepTicks, Looper.prevTick, Looper:getLoopTicks())
+        Synth:withTimestamp(atSample, function()
+            self:hit(fillEv, state, track, vel, 0.65)
+        end)
+    else
+        self:hit(fillEv, state, track, vel, 0.65)
+    end
     state.padFlash[pad] = math_max(state.padFlash[pad] or 0, 0.5)
     state.lastFill = { pad = pad, step = step }
 end
