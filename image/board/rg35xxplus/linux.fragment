@@ -11,3 +11,7 @@ CONFIG_LOCALVERSION="-pockimusi"
 CONFIG_CRYPTO_DEV_SUN8I_CE=y
 CONFIG_CRYPTO_DEV_SUN8I_CE_TRNG=y
 CONFIG_HW_RANDOM=y
+# USB updates over the USB-C port (device mode, configfs gadget; see
+# /sbin/pocki-usb): a serial port for the web updater, and USB-drive mode
+# (mass storage, already on in linux.config)
+CONFIG_USB_CONFIGFS_ACM=y

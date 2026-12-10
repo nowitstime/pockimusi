@@ -27,6 +27,41 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
   DEV=$(findfs LABEL=POCKIMUSI 2>/dev/null) && break
   sleep 0.1
 done
+# ---- USB-drive mode: Select held at power-on ---------------------------------
+# The POCKIMUSI partition opens on the PC as a removable drive (Pockimusi.love,
+# saves, logs, conf). Ejecting it on the PC, or pressing Start, carries on
+# into the game. Not mounted here meanwhile: only one side may own it.
+if [ -n "$DEV" ] && pocki-powerd --held 314; then   # 314 = BTN_SELECT
+  printf '\033[2J\033[H' > /dev/tty1
+  { echo "USB drive mode"; echo
+    echo "Connect the USB-C port to a computer:"
+    echo "POCKIMUSI opens as a drive."; echo
+    echo "Eject it on the computer when done,"
+    echo "or press Start, to play."; } > /dev/tty1
+  if pocki-usb drive "$DEV" 2> /tmp/usb.txt; then
+    last=
+    while ! pocki-usb ejected && ! pocki-powerd --held 315; do   # 315 = BTN_START
+      st=$(pocki-usb state)
+      if [ "$st" != "$last" ]; then
+        case "$st" in
+          configured) msg="Connected" ;;
+          "not attached") msg="Waiting for the cable..." ;;
+          *) msg="USB: $st" ;;
+        esac
+        printf '\033[9;1H\033[K%s' "$msg" > /dev/tty1
+        last=$st
+      fi
+      sleep 0.2
+    done
+    pocki-usb stop
+    sync
+  else
+    echo "USB device mode failed: $(cat /tmp/usb.txt)" > /dev/tty1
+    sleep 5
+  fi
+  printf '\033[2J\033[H' > /dev/tty1
+fi
+
 # Linux marks a FAT volume dirty while mounted and clears it on a clean unmount;
 # only after a power cut is it still set, so only then run the (slower) check.
 # FAT32 keeps that flag at byte 0x41 of the boot sector.
@@ -146,6 +181,11 @@ GOV=schedutil
       [ "$f" -ge 1000000 ] && { echo "$f" > "$p/scaling_min_freq"; break; }
     done
   done ) &
+
+# ---- USB serial port for the web updater (after launch, so it costs boot
+# nothing; the port then waits for a cable without using any CPU) -------------
+( sleep 3; pocki-usb serial > "$LOGDIR/usb.txt" 2>&1
+  pocki-usb state >> "$LOGDIR/usb.txt" 2>&1 ) &
 
 printf '\033[?25l\033[2J' > /dev/tty1
 while true; do

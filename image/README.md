@@ -53,6 +53,8 @@ Use a **spare** microSD card. Your muOS card stays as it is: going back is just 
    - **Debugging:** `POCKIMUSI/logs/perf.txt` has CPU/GPU speed, temperature and `top` 10 s and 30 s after launch. With the word `strace` in `POCKIMUSI/conf/debug.txt`, the app's start is traced to `logs/strace.txt`.
    - **CPU speed:** full speed while starting, then the `schedutil` governor 15 s after launch, with a floor of about 1 GHz. The GPU is capped at 600 MHz, as ROCKNIX does. To keep full speed, put the word `performance` in `POCKIMUSI/conf/governor.txt`.
    - **Update the app:** copy a newer `Pockimusi.love` to the root of the `POCKIMUSI` drive. It wins over the built-in copy.
+   - **USB-drive mode (`pocki-usb`):** hold **Select** while pressing power. The screen says *USB drive mode*; connect the USB-C port to a computer and `POCKIMUSI` opens as a removable drive. Copy files, then **eject** it on the computer (or press **Start**) and the device carries on into the game.
+   - **USB serial port:** 3 s after launch the USB-C port also becomes a USB serial device (CDC ACM, "Pockimusi"; no driver needed on Windows 10+, macOS or Linux), for the coming web updater. The result is in `POCKIMUSI/logs/usb.txt`. With no cable it uses no CPU.
    - **Saves & shader cache:** `POCKIMUSI/conf/love/pockimusi/` (saves) and `POCKIMUSI/cache/mesa/` (Mesa shader cache so boots after the first skip shader compiles).
    - **Logs:** `POCKIMUSI/logs/boot.txt` (system + `dmesg`, plus boot times counted from power-on and from kernel start), `POCKIMUSI/logs/pockimusi.txt` (app output), and `POCKIMUSI/logs/powerd.txt` (system keys daemon). If the app exits with an error, the tail of its log stays on screen for 20 s before powering off.
 
