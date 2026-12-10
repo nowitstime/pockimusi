@@ -421,7 +421,7 @@ function Chrome:mockModeBackdrop(def, instCol, mode)
     self:setColor(Config.shade(instCol, 0.65), 0.45)
     love.graphics.polygon("line", chamferPts(X + 3, Y + 3, W - 6, Hh - 6, CH - 2))
     self:mockGlowPoly(chamferPts(X, Y, W, Hh, CH), edge, 0.45)
-    if self.drawStageOrnament then self:drawStageOrnament(X, Y, W, 272, C.SILVER, true) end
+    if self.drawStageOrnament then self:drawStageOrnament(X, Y, W, Hh, C.SILVER, true) end
 end
 
 -- ----------------------------------------------------------------------------

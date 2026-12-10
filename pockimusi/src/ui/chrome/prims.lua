@@ -28,42 +28,33 @@ return function(Chrome)
 -- CELESTIAL VECTOR PRIMITIVES
 -- ============================================================================
 
--- 4-point concave star glint sparkle (✦)
+-- 4-point concave star glint sparkle (✦) — zero per-call table allocation
 function Chrome:drawStarGlint(cx, cy, r, col, alpha)
     alpha = alpha or 1.0
     self:setColor(col, alpha)
     local inner = r * 0.22
-    local pts = {
-        cx, cy - r,
-        cx + inner, cy - inner,
-        cx + r, cy,
-        cx + inner, cy + inner,
-        cx, cy + r,
-        cx - inner, cy + inner,
-        cx - r, cy,
-        cx - inner, cy - inner,
-    }
-    -- Fill as 8 convex triangles from center to avoid non-convex triangulation overlapping
-    for i = 1, 8 do
-        local p1x = pts[(i - 1) * 2 + 1]
-        local p1y = pts[(i - 1) * 2 + 2]
-        local nextIdx = (i % 8) + 1
-        local p2x = pts[(nextIdx - 1) * 2 + 1]
-        local p2y = pts[(nextIdx - 1) * 2 + 2]
-        love.graphics.polygon("fill", cx, cy, p1x, p1y, p2x, p2y)
-    end
+    local poly = love.graphics.polygon
+    local lx, rx, ty, by = cx - r, cx + r, cy - r, cy + r
+    local ilx, irx, ity, iby = cx - inner, cx + inner, cy - inner, cy + inner
+    poly("fill", cx, cy, cx,  ty,  irx, ity)
+    poly("fill", cx, cy, irx, ity, rx,  cy)
+    poly("fill", cx, cy, rx,  cy,  irx, iby)
+    poly("fill", cx, cy, irx, iby, cx,  by)
+    poly("fill", cx, cy, cx,  by,  ilx, iby)
+    poly("fill", cx, cy, ilx, iby, lx,  cy)
+    poly("fill", cx, cy, lx,  cy,  ilx, ity)
+    poly("fill", cx, cy, ilx, ity, cx,  ty)
 end
 
--- Crisp 4-vertex diamond (◇ / ◆)
+-- Crisp 4-vertex diamond (◇ / ◆) — raw coords, zero table allocation
 function Chrome:drawDiamond(cx, cy, r, fillCol, strokeCol)
-    local pts = { cx, cy - r, cx + r, cy, cx, cy + r, cx - r, cy }
     if fillCol then
         self:setColor(fillCol)
-        love.graphics.polygon("fill", pts)
+        love.graphics.polygon("fill", cx, cy - r, cx + r, cy, cx, cy + r, cx - r, cy)
     end
     if strokeCol then
         self:setColor(strokeCol)
-        love.graphics.polygon("line", pts)
+        love.graphics.polygon("line", cx, cy - r, cx + r, cy, cx, cy + r, cx - r, cy)
     end
 end
 

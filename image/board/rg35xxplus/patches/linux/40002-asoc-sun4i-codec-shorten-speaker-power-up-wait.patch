@@ -1,0 +1,29 @@
+From: Pockimusi appliance image
+Subject: [PATCH] ASoC: sun4i-codec: shorten the speaker power-up wait
+
+sun4i_codec_spk_event() sleeps 700 ms when the Speaker widget powers up.
+That runs inside the first snd_pcm_prepare/start, so the app waited
+0.8 s (with the 100 ms supply settle) for its audio device at boot.
+
+---
+--- a/sound/soc/sunxi/sun4i-codec.c
++++ b/sound/soc/sunxi/sun4i-codec.c
+@@ -1738,11 +1738,14 @@
+ 
+ 	if (SND_SOC_DAPM_EVENT_ON(event)) {
+ 		/*
+-		 * Need a delay to wait for DAC to push the data. 700ms seems
+-		 * to be the best compromise not to feel this delay while
+-		 * playing a sound.
++		 * Let the DAC start pushing data before the speaker plays.
++		 * Upstream waits 700 ms here, which an app that opens its
++		 * stream at start-up waits through before its first sound
++		 * (and on every headphone unplug). The amplifier supply
++		 * already settles for SUN4I_CODEC_PA_SETTLE_MS above, so a
++		 * short wait is enough.
+ 		 */
+-		msleep(700);
++		msleep(20);
+ 	}
+ 
+ 	return 0;

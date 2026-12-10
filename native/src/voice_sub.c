@@ -150,25 +150,28 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
         pocki_svf_set(&v->filter_r, pocki_clampf(fc * 1.03f, 65.0f, 18000.0f), q, sr);
     }
 
-    /* Base & detuned oscillator phase increments */
+    /* Base & detuned oscillator phase increments (skip exp2/divs on mono oscillators) */
     const float inc = pocki_clampf(freq * dt, 0.0001f, 0.45f);
     const float sub_inc = inc * 0.5f;
-    const float det_cents = v->detune_cents * (1.0f + 0.55f * v->move);
-    const float d1 = pocki_exp2f(det_cents * (1.0f / 1200.0f));
-    const float d2 = pocki_exp2f(det_cents * (0.45f / 1200.0f));
-    float inc_lo  = pocki_clampf(inc / d1, 0.0001f, 0.45f);
-    float inc_hi  = pocki_clampf(inc * d1, 0.0001f, 0.45f);
-    float inc_mlo = pocki_clampf(inc / d2, 0.0001f, 0.45f);
-    float inc_mhi = pocki_clampf(inc * d2, 0.0001f, 0.45f);
-    float inc_mid = inc;
-    if (v->osc_mode == SUB_OSC_SWARM3) {
+    const uint8_t osc_mode = v->osc_mode;
+    float inc_lo = inc, inc_hi = inc, inc_mlo = inc, inc_mhi = inc, inc_mid = inc;
+    if (osc_mode == SUB_OSC_SWARM3) {
         /* odd_swarm: microtonal chaotic per-oscillator drifting swarm */
+        const float det_cents = v->detune_cents * (1.0f + 0.55f * v->move);
         float c0 = -det_cents * (0.85f + 0.55f * pocki_sinf(v->age * 4.58f + 0.3f));
         float c1 =  det_cents * (0.37f * pocki_sinf(v->age * 7.47f + 1.9f));
         float c2 =  det_cents * (1.12f + 0.52f * pocki_sinf(v->age * 3.21f + 3.7f));
         inc_lo  = pocki_clampf(inc * pocki_exp2f(c0 * (1.0f / 1200.0f)), 0.0001f, 0.45f);
         inc_mid = pocki_clampf(inc * pocki_exp2f(c1 * (1.0f / 1200.0f)), 0.0001f, 0.45f);
         inc_hi  = pocki_clampf(inc * pocki_exp2f(c2 * (1.0f / 1200.0f)), 0.0001f, 0.45f);
+    } else if (osc_mode >= SUB_OSC_UNISON2 && osc_mode != SUB_OSC_TRI) {
+        const float det_cents = v->detune_cents * (1.0f + 0.55f * v->move);
+        const float d1 = pocki_exp2f(det_cents * (1.0f / 1200.0f));
+        const float d2 = pocki_exp2f(det_cents * (0.45f / 1200.0f));
+        inc_lo  = pocki_clampf(inc / d1, 0.0001f, 0.45f);
+        inc_hi  = pocki_clampf(inc * d1, 0.0001f, 0.45f);
+        inc_mlo = pocki_clampf(inc / d2, 0.0001f, 0.45f);
+        inc_mhi = pocki_clampf(inc * d2, 0.0001f, 0.45f);
     }
 
     const float pw = pocki_clampf(v->fparam[0] + pocki_sinf(v->drift_phase * POCKI_TWO_PI) * 0.06f * v->move, 0.15f, 0.85f);
@@ -184,7 +187,6 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
     const float sw = v->stereo_width;
     const float drive = v->drive;
     const float sub_mix = v->sub_mix;
-    const uint8_t osc_mode = v->osc_mode;
     const uint8_t sub_wave = v->sub_wave;
 
     float p0 = v->phase[0], p1 = v->phase[1], p2 = v->phase[2], p3 = v->phase[3], p4 = v->phase[4];
@@ -199,9 +201,13 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
     const float ra1 = v->filter_r.a1, ra2 = v->filter_r.a2, ra3 = v->filter_r.a3;
     float ic1_r = v->filter_r.ic1eq, ic2_r = v->filter_r.ic2eq;
     const int is_stereo = (sw > 0.05f);
+    const int is_bass_sub = (osc_mode == SUB_OSC_SINE && v->patch_idx == 2u);
+    float sub2_e = is_bass_sub ? pocki_expf(-age * 6.0f) : 0.0f;
+    const float sub2_m = is_bass_sub ? pocki_expf(-dt * 6.0f) : 1.0f;
 
     for (uint32_t n = 0; n < frames; n++) {
         age += dt;
+        if (is_bass_sub) sub2_e *= sub2_m;
         if (stage == ENV_ATTACK) {
             env += atk_step;
             if (env >= 1.0f) { env = 1.0f; stage = ENV_SUSTAIN; }
@@ -236,7 +242,7 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
             p0 += inc; if (p0 >= 1.0f) p0 -= 1.0f;
             float s = pocki_sinf(p0 * POCKI_TWO_PI);
             if (v->patch_idx == 2u) { /* bass_sub: warm decaying 2nd harmonic body */
-                s += pocki_sinf(p0 * (POCKI_TWO_PI * 2.0f)) * (0.07f + 0.12f * pocki_expf(-age * 6.0f));
+                s += pocki_sinf(p0 * (POCKI_TWO_PI * 2.0f)) * (0.07f + 0.12f * sub2_e);
             } else if (v->patch_idx == 6u) { /* bass_dnbsub: punchy harmonic saturation */
                 s += pocki_sinf(p0 * (POCKI_TWO_PI * 2.0f)) * 0.26f
                    + pocki_sinf(p0 * (POCKI_TWO_PI * 3.0f)) * 0.12f;

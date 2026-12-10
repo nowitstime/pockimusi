@@ -213,12 +213,24 @@ function Menu:runBench(blockFrames, scene)
     local Synth = require("src.synth")
     self.benchBlock  = blockFrames or self.benchBlock or 256
     self.benchScene  = scene or self.benchScene or "typical"
+    local clock = love and love.timer and love.timer.getTime
+    local t0 = clock and clock() or 0
     self.benchResult = Synth:runAudioBench(1.0, self.benchBlock, self.benchScene)
+    local tookMs = clock and (clock() - t0) * 1000.0 or 0
     self.benchDiag   = Synth:getAudioDiagnostics()
-    if self.benchResult and self.benchResult.ok then
+    local r = self.benchResult
+    if r and r.ok then
         self:say(string.format("%s %df: %.1f%% CPU - %s",
-            self.benchScene:upper(), self.benchBlock, self.benchResult.cpuPct,
-            self.benchResult.pass and "PASS" or "FAIL"))
+            self.benchScene:upper(), self.benchBlock, r.cpuPct,
+            r.pass and "PASS" or "FAIL"))
+        -- The app stands still while the bench runs (on purpose): the log
+        -- says so, next to the result, so the pause isn't taken for lag
+        if print then
+            print(string.format("[Pockimusi] audio bench %s %d frames: %.1f%% CPU (limit %.0f%%) %s, "
+                .. "silent %.1f%%, idle %.2f ms/s, took %.0f ms (the app waits while it runs)",
+                tostring(r.scene or self.benchScene), self.benchBlock, r.cpuPct or 0, r.gatePct or 0,
+                r.pass and "PASS" or "FAIL", r.silentCpuPct or 0, r.idleMs or 0, tookMs))
+        end
     else
         self:say("NATIVE LIB NOT FOUND IN libs/")
     end

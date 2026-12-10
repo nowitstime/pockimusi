@@ -95,17 +95,28 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
         const float e1_mul = pocki_expf(-dt * m1_dec);
         float e2 = (m2_base > 0.001f) ? pocki_expf(-age * m2_dec) : 0.0f;
         const float e2_mul = (m2_base > 0.001f) ? pocki_expf(-dt * m2_dec) : 1.0f;
+        const int is_harp = (v->patch_idx == 21u);
+        float hp_e1 = is_harp ? pocki_expf(-age * 2.8f) : 0.0f;
+        const float hp_m1 = is_harp ? pocki_expf(-dt * 2.8f) : 1.0f;
+        float hp_e2 = is_harp ? pocki_expf(-age * 0.95f) : 0.0f;
+        const float hp_m2 = is_harp ? pocki_expf(-dt * 0.95f) : 1.0f;
+        float hp_mt = is_harp ? pocki_expf(-age * 2.5f) : 1.0f;
+        const float hp_mt_m = is_harp ? pocki_expf(-dt * 2.5f) : 1.0f;
+        float sub_e = (sub_mix > 0.001f) ? pocki_expf(-age * 3.8f) : 0.0f;
+        const float sub_m = (sub_mix > 0.001f) ? pocki_expf(-dt * 3.8f) : 1.0f;
 
         for (uint32_t n = 0; n < frames; n++) {
             age += dt;
+            if (is_harp) { hp_e1 *= hp_m1; hp_e2 *= hp_m2; hp_mt *= hp_mt_m; }
+            if (sub_mix > 0.001f) sub_e *= sub_m;
             if (stage == ENV_ATTACK) {
                 env += atk_step;
                 if (env >= 1.0f) { env = 1.0f; stage = ENV_SUSTAIN; }
             } else if (stage == ENV_SUSTAIN) {
                 if (one_shot) {
-                    if (v->patch_idx == 21u) {
+                    if (is_harp) {
                         /* harp: dual-stage Starlight pluck ring-out matching v1 */
-                        env = 0.72f * pocki_expf(-age * 2.8f) + 0.28f * pocki_expf(-age * 0.95f);
+                        env = 0.72f * hp_e1 + 0.28f * hp_e2;
                         if (age >= 1.45f || env <= 0.0005f) { env = 0.0f; v->kind = VOICE_OFF; break; }
                     } else {
                         env -= env * (dt / pocki_maxf(v->decay_sec, 0.05f));
@@ -123,7 +134,7 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
             pm1 += m1_inc; if (pm1 >= 1.0f) pm1 -= 1.0f;
             pc2 += c2_inc; if (pc2 >= 1.0f) pc2 -= 1.0f;
 
-            float m1_tail = (v->patch_idx == 21u) ? (m1_sus * pocki_expf(-age * 2.5f)) : m1_sus;
+            float m1_tail = is_harp ? (m1_sus * hp_mt) : m1_sus;
             float mod = pocki_sinf(pm1 * POCKI_TWO_PI + fb * fb_amt) * (m1_base * e1 + m1_tail);
             e1 *= e1_mul;
 
@@ -146,7 +157,7 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
             float mid  = (car1 * 0.72f + car2 * 0.28f) + tine;
             float side = (car1 - car2) * 0.36f * sw;
 
-            if (v->patch_idx == 21u && age < 0.010f) {
+            if (is_harp && age < 0.010f) {
                 /* Crisp harp string pluck micro-transient */
                 float plk = pocki_noise(rng) * 0.14f * pocki_expf(-age * 380.0f);
                 mid += plk;
@@ -154,7 +165,7 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
 
             if (sub_mix > 0.001f) {
                 psub += sub_inc; if (psub >= 1.0f) psub -= 1.0f;
-                float sub = pocki_sinf(psub * POCKI_TWO_PI) * sub_mix * pocki_expf(-age * 3.8f);
+                float sub = pocki_sinf(psub * POCKI_TWO_PI) * sub_mix * sub_e;
                 mid += sub;
             }
 
@@ -261,10 +272,20 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
         const float br_scale = 0.65f + 0.85f * bright;
 
         float pc = v->phase[0];
+        const float r0 = dur - age;
+        float rm_e = pocki_expf(-r0 * 11.0f);
+        const float rm_m = pocki_expf(dt * 11.0f);
+        float re1  = pocki_expf(-r0 * 4.5f);
+        const float re1_m = pocki_expf(dt * 4.5f);
+        float re2  = pocki_expf(-r0 * 1.6f);
+        const float re2_m = pocki_expf(dt * 1.6f);
         for (uint32_t n = 0; n < frames; n++) {
             age += dt;
             if (age >= dur) { env = 0.0f; v->kind = VOICE_OFF; break; }
             float r = dur - age;
+            rm_e *= rm_m;
+            re1  *= re1_m;
+            re2  *= re2_m;
             if (stage == ENV_RELEASE) {
                 env -= rel_from * rel_step;
                 if (env <= 0.0002f) { env = 0.0f; v->kind = VOICE_OFF; break; }
@@ -277,8 +298,8 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
 
             /* Exact phase-locked 2:1 FM reverse pluck building to sharp cliff */
             float w = pc * POCKI_TWO_PI;
-            float mod = pocki_sinf(w * 2.0f) * (2.9f * pocki_expf(-r * 11.0f) + 0.25f) * br_scale;
-            float rev_env = (0.75f * pocki_expf(-r * 4.5f) + 0.25f * pocki_expf(-r * 1.6f));
+            float mod = pocki_sinf(w * 2.0f) * (2.9f * rm_e + 0.25f) * br_scale;
+            float rev_env = (0.75f * re1 + 0.25f * re2);
             float win = pocki_clampf(r * 250.0f, 0.0f, 1.0f) * pocki_clampf(age * 50.0f, 0.0f, 1.0f);
             float s_l = pocki_sinf(w + mod);
             float s_r = pocki_sinf(w + mod * (1.0f - 0.12f * sw));

@@ -208,12 +208,22 @@ end
 -- ---------------------------------------------------------------------------
 -- The lane's chords
 -- ---------------------------------------------------------------------------
+local function cmpTick(a, b) return a.tick < b.tick end
+
 local function chordEvents(track)
+    local events = track.events
+    local rev = track.rev
+    local c = track._chordCache
+    if c and c.events == events and c.rev == rev then
+        return c.list
+    end
     local list = {}
-    for _, ev in ipairs(track.events) do
+    for i = 1, #events do
+        local ev = events[i]
         if ev.chord and not ev.open then list[#list + 1] = ev end
     end
-    table.sort(list, function(a, b) return a.tick < b.tick end)
+    table.sort(list, cmpTick)
+    track._chordCache = { events = events, rev = rev, list = list }
     return list
 end
 Lane.chordEvents = chordEvents
@@ -292,8 +302,11 @@ function Lane:write(track, chord, pos, len, via, takeId)
         out[#out + 1] = { tick = endPos, len = 0, action = "B", via = active.via, chord = active.chord,
                           vel = active.vel or 0.75, takeId = active.takeId }
     end
-    out[#out + 1] = { tick = pos, len = 0, action = "B", via = via or "B", chord = chord, vel = 0.75,
-                      takeId = takeId or Looper.currentTakeId }
+    local newEv = { tick = pos, len = 0, action = "B", via = via or "B", chord = chord, vel = 0.75,
+                    takeId = takeId or Looper.currentTakeId }
+    out[#out + 1] = newEv
+    local Stats = package.loaded["src.stats"]
+    if Stats and Stats.note then Stats:note(track, newEv, self) end
     return self:setEvents(track, out)
 end
 
@@ -342,8 +355,7 @@ function Lane:setBars(state, track, bars)
                 offset = offset + oldT
             end
         end
-        track.events = out
-        Looper:touch(track)
+        self:setEvents(track, out)
     end
     Looper:showToast(string.format("TRACK C: %d BARS%s", bars, newT > oldT and " (REPEATED)" or ""), "state")
 end

@@ -1,0 +1,162 @@
+-- ============================================================================
+-- src/filewriter.lua — Save files without stopping the music or the picture
+--
+-- On the handheld a small file written to the SD card can take 100–250 ms,
+-- and the autosave writes two every 10 seconds: each one was a frozen frame.
+-- Here the writes go to a background thread, in order. Until a write is
+-- done, FileWriter.read / exists answer from what is waiting to be written,
+-- so the rest of the app sees the file as already saved.
+--
+-- Where there are no threads (the browser, the tests) it writes straight away,
+-- exactly as before. FileWriter.flush() waits for everything (on quit).
+-- ============================================================================
+
+local FileWriter = {
+    async = nil,          -- nil until first use decides
+    pending = {},         -- name -> { id, text } or { id, removed = true }
+    callbacks = {},       -- id -> function(ok, err)
+    outstanding = 0,
+    nextId = 0,
+}
+
+local function log(msg)
+    if print then print("[Pockimusi] " .. msg) end
+end
+
+function FileWriter:start()
+    if self.async ~= nil then return self.async end
+    self.async = false
+    local th = love and love.thread
+    local sys = love and love.system
+    if not (th and th.newThread and th.newChannel and love.filesystem) then return false end
+    if sys and sys.getOS and sys.getOS() == "Web" then return false end
+    local ok, thread = pcall(th.newThread, "src/filewriter_thread.lua")
+    if not ok or not thread then return false end
+    self.jobs, self.done = th.newChannel(), th.newChannel()
+    local started = pcall(thread.start, thread, self.jobs, self.done)
+    if not started then return false end
+    self.thread = thread
+    self.async = true
+    return true
+end
+
+-- Answer one finished job
+function FileWriter:_finish(msg)
+    if type(msg) ~= "table" then return end
+    self.outstanding = math.max(0, self.outstanding - 1)
+    local p = self.pending[msg.name]
+    if p and p.id == msg.id then self.pending[msg.name] = nil end
+    local cb = self.callbacks[msg.id]
+    self.callbacks[msg.id] = nil
+    if not msg.ok then log("couldn't write " .. tostring(msg.name) .. ": " .. tostring(msg.err)) end
+    if cb then cb(msg.ok, msg.err) end
+end
+
+-- The thread died: write what is still waiting here, and stop using it
+function FileWriter:_fallBack()
+    local err = self.thread and self.thread:getError()
+    log("file writer stopped (" .. tostring(err) .. "), writing directly")
+    self.async = false
+    local fs = love.filesystem
+    for name, p in pairs(self.pending) do
+        if p.removed then pcall(fs.remove, name) else pcall(fs.write, name, p.text) end
+    end
+    self.pending, self.outstanding = {}, 0
+    for id, cb in pairs(self.callbacks) do
+        self.callbacks[id] = nil
+        cb(true)
+    end
+end
+
+-- Write `text` to `name` in the save folder. onDone(ok, err) is called once
+-- it is on the card (on the main thread, from FileWriter:update). Returns
+-- true when the write was taken (sync: whether it worked, and the error).
+function FileWriter:write(name, text, onDone)
+    if not self:start() then
+        local fs = love and love.filesystem
+        local okCall, written, err = pcall(fs.write, name, text)
+        local ok = okCall and written and true or false
+        if not okCall then err = written end
+        if onDone then onDone(ok, err) end
+        return ok, err
+    end
+    self.nextId = self.nextId + 1
+    local id = self.nextId
+    self.pending[name] = { id = id, text = text }
+    if onDone then self.callbacks[id] = onDone end
+    self.outstanding = self.outstanding + 1
+    self.jobs:push({ id = id, name = name, text = text })
+    return true
+end
+
+-- Remove `name` (after any write to it that is still waiting)
+function FileWriter:remove(name)
+    if not self:start() then
+        local fs = love and love.filesystem
+        if fs and fs.remove then pcall(fs.remove, name) end
+        return true
+    end
+    self.nextId = self.nextId + 1
+    local id = self.nextId
+    self.pending[name] = { id = id, removed = true }
+    self.outstanding = self.outstanding + 1
+    self.jobs:push({ id = id, name = name, remove = true })
+    return true
+end
+
+-- Whether `name` exists, counting writes and removes still waiting
+function FileWriter:exists(name)
+    local p = self.pending[name]
+    if p then return not p.removed end
+    local fs = love and love.filesystem
+    return (fs and fs.getInfo and fs.getInfo(name)) and true or false
+end
+
+-- The text of `name`, counting writes still waiting (nil if there is none)
+function FileWriter:read(name)
+    local p = self.pending[name]
+    if p then
+        if p.removed then return nil end
+        return p.text
+    end
+    local fs = love and love.filesystem
+    if not (fs and fs.read) then return nil end
+    local ok, text = pcall(fs.read, name)
+    return ok and text or nil
+end
+
+-- Once a frame: hand back finished writes
+function FileWriter:update()
+    if not self.async then return end
+    local msg = self.done:pop()
+    while msg do
+        self:_finish(msg)
+        msg = self.done:pop()
+    end
+    if self.outstanding > 0 and self.thread and not self.thread:isRunning() then
+        self:_fallBack()
+    end
+end
+
+-- Wait (up to timeout seconds) until everything asked for is on the card
+function FileWriter:flush(timeout)
+    if not self.async then return true end
+    local timer = love.timer
+    local deadline = timer.getTime() + (timeout or 5.0)
+    while self.outstanding > 0 do
+        local left = deadline - timer.getTime()
+        if left <= 0 then
+            log(string.format("file writer: %d writes still waiting at quit", self.outstanding))
+            return false
+        end
+        local msg = self.done:demand(math.min(left, 0.25))
+        if msg then
+            self:_finish(msg)
+        elseif self.thread and not self.thread:isRunning() then
+            self:_fallBack()
+        end
+    end
+    return true
+end
+
+return FileWriter

@@ -77,15 +77,16 @@ function Chrome:installTextWrapper()
     local g = love.graphics
     if rawget(g, "__pgTextWrapped") then return end
     local rawPrint, rawPrintf, getFont = g.print, g.printf, g.getFont
-    g.print = function(text, x, y, ...)
+    -- Fixed positional args (no `...` varargs, which are NYI in LuaJIT)
+    g.print = function(text, x, y, r, sx, sy, ox, oy, kx, ky)
         x, y = x or 0, (y or 0) + Fonts:offsetOf(getFont and getFont())
         if Display.snap then x, y = Display:snapPoint(x, y) end
-        return rawPrint(text, x, y, ...)
+        return rawPrint(text, x, y, r, sx, sy, ox, oy, kx, ky)
     end
-    g.printf = function(text, x, y, ...)
+    g.printf = function(text, x, y, limit, align, r, sx, sy, ox, oy, kx, ky)
         x, y = x or 0, (y or 0) + Fonts:offsetOf(getFont and getFont())
         if Display.snap then x, y = Display:snapPoint(x, y) end
-        return rawPrintf(text, x, y, ...)
+        return rawPrintf(text, x, y, limit, align, r, sx, sy, ox, oy, kx, ky)
     end
     rawset(g, "__pgTextWrapped", true)
 end
@@ -138,14 +139,17 @@ for _, part in ipairs({
     "menu_help",
     "soundcheck",
     "stats",
+    "osd",
 }) do
     require("src.ui.chrome." .. part)(Chrome)
 end
 
 function Chrome:drawScreen()
-    if self.motionUpdate then self:motionUpdate() end
     -- while the boot screen hides everything, draw only it (TEST: BOOT SCREEN)
-    if self.bootCovering and self:bootCovering() then return self:drawBoot() end
+    if self.bootCovering and self:bootCovering() then
+        self:drawBoot()
+        return self:drawOsd()
+    end
     local floor = self:geom().floor
     if floor then self:drawCornersTopBar() else self:drawTopBar() end
     -- a page that just opened rises and fades in (TEST: MOTION)
@@ -169,6 +173,7 @@ function Chrome:drawScreen()
     self:drawMenu()
     self:drawStats()
     if self.drawBoot then self:drawBoot() end
+    self:drawOsd()
 end
 
 -- Fitted to the window, black bars around it (src/ui/display.lua)

@@ -1,0 +1,15 @@
+config BR2_PACKAGE_LOVE
+	bool "love"
+	depends on BR2_PACKAGE_LUAJIT
+	depends on BR2_PACKAGE_SDL2_OPENGLES
+	depends on BR2_INSTALL_LIBSTDCPP
+	select BR2_PACKAGE_OPENAL
+	select BR2_PACKAGE_FREETYPE
+	select BR2_PACKAGE_ZLIB
+	select BR2_PACKAGE_LIBMODPLUG
+	select BR2_PACKAGE_LIBVORBIS
+	select BR2_PACKAGE_LIBTHEORA
+	help
+	  LÖVE 11.5, the 2D game framework Pockimusi runs on.
+
+	  https://love2d.org
