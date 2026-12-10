@@ -13,6 +13,13 @@ mount -t tmpfs tmp /tmp
 mount -t tmpfs run /run
 [ -n "$T0" ] || T0=$(cut -d' ' -f1 /proc/uptime)
 echo performance > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null
+# Read the big libraries LÖVE loads into the page cache on another core while
+# init carries on (sequential reads beat page faults from squashfs)
+cat /usr/lib/libgallium-*.so /usr/lib/liblove-11.5.so /usr/lib/libSDL2-2.0.so.0* \
+    /usr/lib/libluajit-5.1.so.2* /usr/lib/libstdc++.so.6* /usr/bin/love > /dev/null 2>&1 &
+# GPU: at most 600 MHz, like ROCKNIX on the H700 (the 648 MHz point is an
+# overclock there)
+echo 600000000 > /sys/class/devfreq/1800000.gpu/max_freq 2>/dev/null
 
 # ---- Data partition (POCKIMUSI) ----------------------------------------------
 DATA=/mnt/POCKIMUSI
@@ -131,8 +138,13 @@ perf_snapshot() {
 GOV=schedutil
 [ -f "$DATA/conf/governor.txt" ] && GOV=$(tr -d ' \r\n' < "$DATA/conf/governor.txt")
 ( sleep 15
-  for p in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do
-    echo "$GOV" > "$p" 2>/dev/null
+  for p in /sys/devices/system/cpu/cpufreq/policy*; do
+    echo "$GOV" > "$p/scaling_governor" 2>/dev/null
+    # a floor of about 1 GHz under schedutil, so the UI thread never crawls
+    # (the audio thread is real-time, which schedutil already runs at max)
+    [ "$GOV" = schedutil ] && for f in $(cat "$p/scaling_available_frequencies" 2>/dev/null); do
+      [ "$f" -ge 1000000 ] && { echo "$f" > "$p/scaling_min_freq"; break; }
+    done
   done ) &
 
 printf '\033[?25l\033[2J' > /dev/tty1
