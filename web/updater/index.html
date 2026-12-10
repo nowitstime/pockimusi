@@ -49,6 +49,33 @@
   #log { font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; color: var(--dim);
          white-space: pre-wrap; max-height: 160px; overflow: auto; margin: 0; }
   .hidden { display: none; }
+
+  .slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .slot { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-height: 92px;
+          display: flex; flex-direction: column; gap: 2px; background: #181724; }
+  .slot .letter { font-weight: 700; font-size: 18px; display: flex; justify-content: space-between; align-items: center; }
+  .slot .tag { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px; }
+  .slot .meta { font-size: 12px; color: var(--dim); line-height: 1.35; }
+  .slot.empty { background: transparent; border-style: dashed; }
+  .slot.empty .letter { color: var(--dim); }
+  .slot.removing { opacity: 0.55; }
+  .slot.removing .tag { background: #3a1d24; color: var(--bad); }
+  .slot.adding { border-color: var(--accent); }
+  .slot.adding .tag { background: #2a2350; color: var(--accent); }
+  .slot .acts { margin-top: auto; display: flex; gap: 4px; flex-wrap: wrap; padding-top: 4px; }
+  .slot .acts button, .lib button, .lib select { padding: 2px 8px; font-size: 12px; border-radius: 6px; }
+  select { font: inherit; color: var(--text); background: #232133; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+  .lib { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+  .libitem { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: #181724;
+             display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .libitem .info { flex: 1 1 200px; min-width: 0; }
+  .libitem .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .libitem .meta { font-size: 12px; color: var(--dim); }
+  .libitem .acts { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+  .pending { position: sticky; bottom: 12px; margin-top: 16px; background: #1d1a33; border: 1px solid var(--accent);
+             border-radius: 12px; padding: 12px 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+             box-shadow: 0 8px 30px rgba(0,0,0,0.5); }
+  .pending .what { flex: 1 1 240px; font-size: 14px; }
 </style>
 </head>
 <body>
@@ -81,8 +108,28 @@
   </section>
 
   <section>
-    <h2>3. Saves</h2>
-    <p class="dim">Backups download as one .zip. Restoring restarts the game: it saves first, then the restored files go in.</p>
+    <h2>3. Patterns on the device</h2>
+    <p class="dim">Slots A–Z as the game shows them. Save a pattern to this browser, remove it from the device, or put one from your browser library into any empty or filled letter. Changes wait below until you apply them (the game saves, then restarts once).</p>
+    <div id="slots" class="slots"><p class="dim">Connect to see patterns.</p></div>
+    <div class="row">
+      <button id="saveall" disabled>Save all patterns to browser</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>4. Pattern library (this browser)</h2>
+    <p class="dim">Kept in this browser on this computer, so it stays when the device doesn't have the pattern any more. Rename them, put them back in any letter, or download them as files.</p>
+    <div id="lib" class="lib"></div>
+    <div class="row">
+      <button id="libimport">Add pattern files…</button>
+      <input id="libfile" type="file" accept=".txt" multiple class="hidden">
+      <button id="libexport">Download whole library</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>5. Other saves and backups</h2>
+    <p class="dim">Session autosaves and other files. A backup is one .zip of everything in the save folder (patterns too); restoring it restarts the game.</p>
     <table><tbody id="saves"><tr><td class="dim">Connect to see saves.</td></tr></tbody></table>
     <div class="row">
       <button id="backup" disabled>Back up all saves</button>
@@ -90,6 +137,12 @@
       <input id="restorefile" type="file" accept=".zip,.txt" multiple class="hidden">
     </div>
   </section>
+
+  <div id="pending" class="pending hidden">
+    <div class="what" id="pendingtext"></div>
+    <button id="discard">Discard</button>
+    <button id="apply" class="primary">Apply (game restarts)</button>
+  </div>
 
   <section>
     <h2>Log</h2>
@@ -222,10 +275,10 @@ async function commit() {
 // One device operation at a time; buttons are disabled meanwhile
 async function run(label, fn) {
   if (busy || !port) return;
-  busy = true; setButtons();
+  busy = true; renderAll();
   try { await fn(); }
   catch (e) { log(`${label} failed: ${e.message}`); setMsg(`${label} failed: ${e.message}`, "bad"); }
-  finally { busy = false; setButtons(); }
+  finally { busy = false; renderAll(); }
 }
 
 function setMsg(text, cls = "dim") { const m = $("sendmsg"); m.textContent = text; m.className = cls; }
@@ -261,36 +314,239 @@ async function refresh() {
     $("status").textContent = `Connected · ${what}` + (bat && bat !== "?" ? ` · battery ${bat}%` : "");
     $("status").className = "ok";
     const items = (await list(SAVE_DIR).catch(() => [])).filter((i) => !i.dir);
-    renderSaves(items);
+    saves = items.sort((a, b) => a.name.localeCompare(b.name));
+    devicePatterns = {};
+    for (const f of saves) {
+      const m = f.name.match(/^pattern_([a-z])\.txt$/);
+      if (!m) continue;
+      const text = dec.decode(await getFile(`${SAVE_DIR}/${f.name}`));
+      devicePatterns[m[1].toUpperCase()] = { text, mtime: f.mtime };
+    }
+    pending = {};
+    renderAll();
   });
 }
 
+// ---- patterns --------------------------------------------------------------------
+// pattern_<a-z>.txt: {slot="A",saved=<os.time>,session={...}} (src/patterns.lua)
+const LETTERS = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const SCALES = ["Major", "Minor", "Dorian", "Mixolydian"];
+const LIB_KEY = "pockimusi.patternLibrary.v1";
 let saves = [];
-function renderSaves(items) {
-  saves = items.sort((a, b) => a.name.localeCompare(b.name));
-  const tb = $("saves");
-  tb.textContent = "";
-  if (!saves.length) {
-    tb.innerHTML = '<tr><td class="dim">No saves yet.</td></tr>';
+let devicePatterns = {};   // letter -> { text, mtime }
+let pending = {};          // letter -> { text, label } to write, or { remove: true }
+
+function summarize(text) {
+  const num = (k) => { const m = text.match(new RegExp(`[,{]${k}=(-?[\\d.]+)`)); return m ? Number(m[1]) : null; };
+  const bpm = num("bpm"), bars = num("bars") === 4 ? 4 : 2;
+  const root = NOTE_NAMES[(num("rootIndex") || 1) - 1] || "?";
+  const scale = SCALES[(num("scaleIndex") || 1) - 1] || "";
+  const inst = [...text.matchAll(/instrumentId="([a-z_0-9]+)"/g)].map((m) => m[1].toUpperCase()).slice(0, 4);
+  const saved = num("saved");
+  const notes = (text.match(/tick=/g) || []).length;
+  return { bpm, bars, key: `${root} ${scale}`.trim(), inst, saved, notes };
+}
+
+function withSlot(text, letter) {
+  return /^\s*\{\s*slot="[A-Z]"/.test(text) ? text.replace(/slot="[A-Z]"/, `slot="${letter}"`) : text;
+}
+
+function isPattern(text) { return /session=\{/.test(text); }
+
+function metaLine(sum) {
+  const parts = [];
+  if (sum.bpm) parts.push(`${sum.bpm} BPM`);
+  parts.push(sum.key, `${sum.bars} bars`);
+  return parts.join(" · ");
+}
+
+function savedLabel(sum, fallbackMtime) {
+  const t = sum.saved || fallbackMtime;
+  return t ? new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+}
+
+// ---- browser library (localStorage) ----------------------------------------------
+function loadLib() {
+  try { return JSON.parse(localStorage.getItem(LIB_KEY)) || []; } catch { return []; }
+}
+function saveLib(lib) {
+  try { localStorage.setItem(LIB_KEY, JSON.stringify(lib)); return true; }
+  catch (e) { log(`Couldn't save the library in this browser: ${e.message}`); return false; }
+}
+function addToLib(text, from, label) {
+  const lib = loadLib();
+  const dup = lib.find((p) => p.text === text);
+  if (dup) { log(`Already in your library as "${dup.label}"`); return dup; }
+  const sum = summarize(text);
+  const item = {
+    id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    label: label || `Pattern ${from}${sum.bpm ? ` · ${sum.bpm} BPM` : ""}`,
+    from, added: Date.now(), text,
+  };
+  lib.unshift(item);
+  if (saveLib(lib)) log(`Saved pattern ${from} to the library`);
+  return item;
+}
+
+// ---- rendering -------------------------------------------------------------------
+function el(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+function btn(text, onclick, title) { const b = el("button", { textContent: text, onclick }); if (title) b.title = title; b.disabled = busy; return b; }
+
+function renderAll() { renderSlots(); renderLib(); renderSaves(); renderPending(); setButtons(); }
+
+function renderSlots() {
+  const box = $("slots");
+  box.textContent = "";
+  if (!port) { box.append(el("p", { className: "dim", textContent: "Connect to see patterns." })); return; }
+  for (const L of LETTERS) {
+    const dev = devicePatterns[L], pend = pending[L];
+    const shown = pend && !pend.remove ? { text: pend.text } : dev;
+    const card = el("div", { className: "slot" });
+    const tag = pend ? el("span", { className: "tag", textContent: pend.remove ? "remove" : dev ? "replace" : "add" }) : null;
+    card.append(el("div", { className: "letter" }, L, tag));
+    if (pend && pend.remove) card.classList.add("removing");
+    else if (pend) card.classList.add("adding");
+    if (!shown) {
+      card.classList.add("empty");
+      card.append(el("div", { className: "meta", textContent: "Empty" }));
+      const lib = loadLib();
+      if (lib.length && !pend) {
+        const sel = el("select", { title: `Put a pattern from your library in slot ${L}` });
+        sel.append(el("option", { value: "", textContent: "From library…" }));
+        for (const it of lib) sel.append(el("option", { value: it.id, textContent: it.label }));
+        sel.disabled = busy;
+        sel.style.cssText = "padding:2px 6px;font-size:12px;border-radius:6px;max-width:100%";
+        sel.onchange = () => {
+          const it = loadLib().find((p) => p.id === sel.value);
+          if (it) { pending[L] = { text: withSlot(it.text, L), label: it.label }; renderAll(); }
+        };
+        card.append(el("div", { className: "acts" }, sel));
+      }
+    } else {
+      const sum = summarize(shown.text);
+      if (pend && !pend.remove && pend.label) card.append(el("div", { className: "meta", textContent: pend.label }));
+      card.append(el("div", { className: "meta", textContent: metaLine(sum) }));
+      if (sum.inst.length) card.append(el("div", { className: "meta", textContent: sum.inst.join(" · ") }));
+      const when = savedLabel(sum, dev && dev.mtime);
+      if (when && !(pend && !pend.remove)) card.append(el("div", { className: "meta", textContent: `Saved ${when}` }));
+    }
+    const acts = el("div", { className: "acts" });
+    if (pend) {
+      acts.append(btn("Undo", () => { delete pending[L]; renderAll(); }));
+    } else if (dev) {
+      acts.append(
+        btn("Save to browser", () => { addToLib(dev.text, L); renderAll(); }, "Copy this pattern into the library in this browser"),
+        btn("Download", () => download(`pattern_${L.toLowerCase()}.txt`, enc.encode(dev.text))),
+        btn("Remove", () => {
+          const inLib = loadLib().some((p) => p.text === dev.text);
+          if (!inLib && confirm(`Pattern ${L} isn't in your browser library yet. Save a copy there before removing it from the device?`)) addToLib(dev.text, L);
+          pending[L] = { remove: true }; renderAll();
+        }, "Remove from the device (applied with the button below)"),
+      );
+    }
+    card.append(acts);
+    box.append(card);
+  }
+}
+
+function slotPicker(onPick) {
+  const sel = el("select", { title: "Put this pattern in a slot on the device" });
+  sel.append(el("option", { value: "", textContent: "Put in slot…" }));
+  for (const L of LETTERS) {
+    const used = (devicePatterns[L] && !(pending[L] && pending[L].remove)) || (pending[L] && !pending[L].remove);
+    sel.append(el("option", { value: L, textContent: used ? `${L} (replace)` : `${L} (empty)` }));
+  }
+  sel.disabled = !port || busy;
+  sel.onchange = () => { if (sel.value) onPick(sel.value); };
+  return sel;
+}
+
+function renderLib() {
+  const box = $("lib");
+  box.textContent = "";
+  const lib = loadLib();
+  if (!lib.length) {
+    box.append(el("p", { className: "dim", textContent: "Nothing saved here yet. Use “Save to browser” on a pattern above, or add pattern files." }));
     return;
   }
-  for (const f of saves) {
-    const tr = document.createElement("tr");
-    const name = document.createElement("td"); name.textContent = f.name;
-    const when = document.createElement("td"); when.className = "num"; when.textContent = new Date(f.mtime * 1000).toLocaleString();
-    const size = document.createElement("td"); size.className = "num"; size.textContent = f.size < 1024 ? `${f.size} B` : `${(f.size / 1024).toFixed(1)} KB`;
-    const act = document.createElement("td"); act.className = "act";
-    const dl = document.createElement("button"); dl.textContent = "Download";
-    dl.onclick = () => run("Download", async () => download(f.name, await getFile(`${SAVE_DIR}/${f.name}`)));
-    const del = document.createElement("button"); del.textContent = "Delete";
-    del.onclick = () => {
-      if (!confirm(`Delete ${f.name} from the device? The game restarts.`)) return;
-      run("Delete", async () => { await command(`DEL ${SAVE_DIR}/${f.name}`); await commit(); setTimeout(refresh, 6000); });
-    };
-    act.append(dl, " ", del);
-    tr.append(name, when, size, act);
-    tb.append(tr);
+  for (const item of lib) {
+    const sum = summarize(item.text);
+    const info = el("div", { className: "info" },
+      el("div", { className: "name", textContent: item.label, title: item.label }),
+      el("div", { className: "meta", textContent: [metaLine(sum), sum.inst.join(" · ")].filter(Boolean).join(" · ") }),
+      el("div", { className: "meta", textContent: `From slot ${item.from || "?"} · saved to browser ${new Date(item.added).toLocaleDateString()}` }));
+    const acts = el("div", { className: "acts" },
+      slotPicker((L) => {
+        if (devicePatterns[L] && !loadLib().some((p) => p.text === devicePatterns[L].text) &&
+            !confirm(`Slot ${L} already has a pattern that isn't in your library. Replace it anyway?`)) { renderLib(); return; }
+        pending[L] = { text: withSlot(item.text, L), label: item.label };
+        renderAll();
+      }),
+      btn("Rename", () => {
+        const name = prompt("Name for this pattern", item.label);
+        if (!name) return;
+        const l = loadLib(); const it = l.find((p) => p.id === item.id);
+        if (it) { it.label = name.trim().slice(0, 80); saveLib(l); renderAll(); }
+      }),
+      btn("Download", () => download(`${item.label.replace(/[^\w\- ]+/g, "").trim() || "pattern"}.txt`, enc.encode(item.text))),
+      btn("Delete", () => {
+        if (!confirm(`Delete "${item.label}" from this browser? The device isn't changed.`)) return;
+        saveLib(loadLib().filter((p) => p.id !== item.id)); renderAll();
+      }));
+    acts.querySelectorAll("button").forEach((b) => { b.disabled = false; });  // library-only actions
+    box.append(el("div", { className: "libitem" }, info, acts));
   }
+}
+
+function renderSaves() {
+  const tb = $("saves");
+  tb.textContent = "";
+  const others = saves.filter((f) => !/^pattern_[a-z]\.txt$/.test(f.name));
+  if (!port) { tb.append(el("tr", {}, el("td", { className: "dim", textContent: "Connect to see saves." }))); return; }
+  if (!others.length) { tb.append(el("tr", {}, el("td", { className: "dim", textContent: "No other saves yet." }))); return; }
+  for (const f of others) {
+    const size = f.size < 1024 ? `${f.size} B` : `${(f.size / 1024).toFixed(1)} KB`;
+    tb.append(el("tr", {},
+      el("td", { textContent: f.name }),
+      el("td", { className: "num", textContent: new Date(f.mtime * 1000).toLocaleString() }),
+      el("td", { className: "num", textContent: size }),
+      el("td", { className: "act" },
+        btn("Download", () => run("Download", async () => download(f.name, await getFile(`${SAVE_DIR}/${f.name}`)))))));
+  }
+}
+
+function renderPending() {
+  const keys = Object.keys(pending).sort();
+  $("pending").classList.toggle("hidden", !keys.length);
+  if (!keys.length) return;
+  const adds = keys.filter((k) => !pending[k].remove), rems = keys.filter((k) => pending[k].remove);
+  const parts = [];
+  if (adds.length) parts.push(`put ${adds.join(", ")}`);
+  if (rems.length) parts.push(`remove ${rems.join(", ")}`);
+  $("pendingtext").textContent = `Waiting to ${parts.join(" and ")}.`;
+  $("apply").disabled = !port || busy;
+}
+
+async function applyPending() {
+  const keys = Object.keys(pending).sort();
+  if (!keys.length) return;
+  await run("Apply", async () => {
+    for (const L of keys) {
+      const path = `${SAVE_DIR}/pattern_${L.toLowerCase()}.txt`;
+      if (pending[L].remove) await command(`DEL ${path}`);
+      else await putFile(path, enc.encode(pending[L].text));
+    }
+    await commit();
+    log(`Applied pattern changes: ${keys.join(", ")}`);
+    pending = {};
+    renderPending();
+  });
+  setTimeout(refresh, 6000);
 }
 
 function download(name, bytes) {
@@ -351,7 +607,8 @@ function readZip(bytes) {
 // ---- UI wiring --------------------------------------------------------------------
 function setButtons() {
   const on = !!port && !busy;
-  for (const id of ["latest", "builtin", "restart", "backup", "restore"]) $(id).disabled = !on;
+  for (const id of ["latest", "builtin", "restart", "backup", "restore", "saveall"]) $(id).disabled = !on;
+  if (!$("pending").classList.contains("hidden")) $("apply").disabled = !on;
   $("drop").style.opacity = on ? 1 : 0.5;
   $("connect").classList.toggle("hidden", !!port);
   $("disconnect").classList.toggle("hidden", !port);
@@ -379,8 +636,9 @@ async function disconnect() {
   try { if (port) await port.close(); } catch {}
   port = reader = writer = null;
   busy = false;
+  saves = []; devicePatterns = {}; pending = {};
   $("status").textContent = "Not connected"; $("status").className = "dim";
-  setButtons();
+  renderAll();
 }
 
 if (!("serial" in navigator)) {
@@ -430,6 +688,38 @@ $("builtin").onclick = () => {
 
 $("restart").onclick = () => run("Restart", async () => { await commit(); setMsg("Game restarting.", "ok"); });
 
+$("saveall").onclick = () => {
+  const letters = Object.keys(devicePatterns).sort();
+  if (!letters.length) { log("No patterns on the device"); return; }
+  for (const L of letters) addToLib(devicePatterns[L].text, L);
+  renderAll();
+};
+$("apply").onclick = applyPending;
+$("discard").onclick = () => { pending = {}; renderAll(); };
+$("libimport").onclick = () => $("libfile").click();
+$("libfile").onchange = async (e) => {
+  for (const f of [...e.target.files]) {
+    const text = await f.text();
+    if (!isPattern(text)) { log(`${f.name} isn't a Pockimusi pattern file`); continue; }
+    const from = (text.match(/slot="([A-Z])"/) || [])[1] || "?";
+    addToLib(text, from, f.name.replace(/\.txt$/i, ""));
+  }
+  e.target.value = "";
+  renderAll();
+};
+$("libexport").onclick = () => {
+  const lib = loadLib();
+  if (!lib.length) { log("The library is empty"); return; }
+  const used = new Set();
+  const files = lib.map((p) => {
+    let n = (p.label.replace(/[^\w\- ]+/g, "").trim() || "pattern"), name = `${n}.txt`, i = 2;
+    while (used.has(name)) name = `${n} ${i++}.txt`;
+    used.add(name);
+    return { name, bytes: enc.encode(p.text) };
+  });
+  download("pockimusi-pattern-library.zip", makeZip(files));
+};
+
 $("backup").onclick = () => run("Backup", async () => {
   const files = [];
   for (const f of saves) files.push({ name: f.name, bytes: await getFile(`${SAVE_DIR}/${f.name}`) });
@@ -463,7 +753,7 @@ $("restorefile").onchange = async (e) => {
   });
 };
 
-setButtons();
+renderAll();
 </script>
 </body>
 </html>
