@@ -5,6 +5,7 @@ BR2_cortex_a53=y
 BR2_DL_DIR="$(BR2_EXTERNAL_POCKIMUSI_PATH)/../.buildroot-dl"
 BR2_CCACHE=y
 BR2_CCACHE_DIR="$(BR2_EXTERNAL_POCKIMUSI_PATH)/../.buildroot-ccache"
+BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_POCKIMUSI_PATH)/patches"
 
 # Toolchain: prebuilt Bootlin glibc (libpockidsp and LÖVE want glibc)
 BR2_TOOLCHAIN_EXTERNAL=y

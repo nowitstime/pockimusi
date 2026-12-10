@@ -78,8 +78,8 @@ export SDL_VIDEODRIVER=kmsdrm
 export SDL_AUDIODRIVER=alsa
 export LOVE_GRAPHICS_USE_OPENGLES=1
 export POCKIMUSI_UP0=$(cut -d' ' -f1 /proc/uptime)
-# The built-in buttons (gpio-keys-gamepad), labels as printed on the device
-export SDL_GAMECONTROLLERCONFIG="19000000010000000100000000010000,RG35XX Plus,a:b1,b:b0,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9,guide:b10,dpup:b11,dpdown:b12,dpleft:b13,dpright:b14,platform:Linux,"
+# The built-in buttons (gpio-keys-gamepad), by position like other pads: a = bottom (B), b = right (A), x = left (Y), y = top (X)
+export SDL_GAMECONTROLLERCONFIG="19000000010000000100000000010000,RG35XX Plus,a:b0,b:b1,x:b3,y:b2,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9,guide:b10,dpup:b11,dpdown:b12,dpleft:b13,dpright:b14,platform:Linux,"
 
 printf '\033[?25l\033[2J' > /dev/tty1
 while true; do
