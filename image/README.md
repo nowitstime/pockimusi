@@ -29,6 +29,10 @@ make -C /tmp/buildroot-2026.11 BR2_EXTERNAL=$PWD/image O=$PWD/image-out all
 
 Downloads and target ccache go to `.buildroot-dl/` and `.buildroot-ccache/` at the repo root. *(Splitting CI into a cached base OS build + fast repack step is tracked in Step 4.2 of [docs/APPLIANCE_IMAGE.md](../docs/APPLIANCE_IMAGE.md).)*
 
+## CI
+
+[image.yml](../.github/workflows/image.yml) builds in two stages. The base (toolchain, LLVM/Clang for Mesa, kernel, U-Boot, packages) is built only when its inputs change: the defconfig, kernel/U-Boot/BusyBox configs and fragments, patches or packages other than `pocki-powerd`. It is then cached as one bundle. Everything else (`pocki-init` and the rest of the overlay, `boot.cmd`, `genimage.cfg`, `post-build.sh`/`post-image.sh`, `pocki-powerd`, `pockimusi/Pockimusi.love`) only reassembles the image from that bundle, which takes a few minutes in CI. On a `v*` tag the image and a `legal-info` tarball are attached to the release.
+
 ## Flash and boot
 
 Use a **spare** microSD card. Your muOS card stays as it is: going back is just swapping cards.
