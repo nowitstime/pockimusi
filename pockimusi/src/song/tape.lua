@@ -363,6 +363,7 @@ function Song:beginRecording()
     self.armed = false
     self.data = { steps = { newStep(Session.patternSlot or "A", 0) } }
     self.stepIdx, self.stepPos, self.stepFresh, self.lastTick = 1, 0, true, 0
+    self:keepOwnMutes()
     self.playing = true
     self:rolling(true)
     Looper:showToast("SONG REC", "state")

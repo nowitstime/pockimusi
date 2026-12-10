@@ -173,8 +173,17 @@ end
 -- The loop on screen as session text, as if it lived in `slot`
 local function encodeAs(slot)
     local prev = Session.patternSlot
+    -- while a song plays, its mutes are on the tracks: write the pattern's own
+    local Song = package.loaded["src.song"]
+    local own = Song and Song.mutesToSave and Song:mutesToSave(prev)
     Session.patternSlot = slot
-    local ok, text = pcall(Save.encode, Session.snapshot())
+    local ok, text = pcall(function()
+        local snap = Session.snapshot()
+        if own then
+            for i = 1, 4 do snap.tracks[i].muted = own[i] end
+        end
+        return Save.encode(snap)
+    end)
     Session.patternSlot = prev
     if not ok then log("pattern encode failed: " .. tostring(text)) end
     return ok and text or nil

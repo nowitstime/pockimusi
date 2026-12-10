@@ -1502,7 +1502,6 @@ static int test_pcm_bank_blob_roundtrip(void) {
 }
 
 static int test_pcm_bank_copy(void) {
-    const float SR = 44100.0f;
     size_t sz = pocki_mem_size();
     PockiEngine *src = (PockiEngine *)calloc(1, sz);
     PockiEngine *dst = (PockiEngine *)calloc(1, sz);

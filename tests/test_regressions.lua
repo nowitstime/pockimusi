@@ -526,6 +526,40 @@ return {
         H.falsy(afterA.session.tracks[1].muted, "pattern A on disk stays unmuted during song playback")
     end },
 
+    { "an edit made while the song plays is kept in its pattern, without the song's mutes", function()
+        local M = H.loadMain()
+        local L, Song, Patterns = M.Looper, require("src.song"), require("src.patterns")
+        local Autosave = require("src.autosave")
+        L.tracks[1].muted, L.tracks[2].muted = false, true
+        Patterns.save("A"); Patterns.save("B"); Patterns.goTo("A")
+        local function step(slot, mutes)
+            return { slot = slot, start = 0, len = L:getLoopTicks(), mutes = mutes, moves = {}, takes = {} }
+        end
+        Song.data = { atEnd = "STOP", steps = { step("A", { true, false, false, false }),
+                                                step("B", { false, false, true, false }) } }
+        H.truthy(Song:playFromTop(), "song playing")
+        L.tracks[3].events = { { action = "B", tick = 0, len = 120, vel = 0.8 } }
+        L:touch(L.tracks[3])
+        Autosave:saveNow()
+        local a = Patterns.read("A").session.tracks
+        H.eq(#a[3].events, 1, "the autosave writes the edit into the slot")
+        H.falsy(a[1].muted, "not the song's mute")
+        H.truthy(a[2].muted, "the pattern's own mute stays")
+        H.truthy(L.tracks[1].muted and not L.tracks[2].muted, "the song's mutes still play")
+
+        L.tracks[4].events = { { action = "B", tick = 240, len = 120, vel = 0.8 } }
+        L:touch(L.tracks[4])
+        Song:nextStep(L:getLoopTicks())
+        a = Patterns.read("A").session.tracks
+        H.eq(#a[4].events, 1, "and so does the switch to the next step")
+        H.falsy(a[1].muted, "still without the song's mute")
+        H.truthy(a[2].muted, "still with its own")
+        Song:refreshSummaries()
+        local b = Patterns.read("B").session.tracks
+        H.falsy(b[3].muted, "B keeps its own mutes too")
+        Song:stop()
+    end },
+
     { "Song looped overdub clears m.fresh when leaving a step", function()
         local M = H.loadMain()
         local L, Song, Patterns = M.Looper, require("src.song"), require("src.patterns")

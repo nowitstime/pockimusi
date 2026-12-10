@@ -368,7 +368,7 @@ local function drawMoonLineArt(self, def, instCol, lx, ly, rx, ry)
     line = { (line[1] + s[1]) * 0.5, (line[2] + s[2]) * 0.5, (line[3] + s[3]) * 0.5 }
     local drawn = false
     asLineArt(function()
-        drawn = self:drawStageMood(def, WHITE, lx, ly, rx, ry)
+        drawn = self:drawStageMoodDirect(def, WHITE, lx, ly, rx, ry)
     end, ground, line)
     love.graphics.setColor(1, 1, 1, 1)
     return drawn

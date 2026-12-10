@@ -413,6 +413,10 @@ function Chrome:drawStageMood(def, col, lx, ly, rx, ry)
     return drawPlayStageMood(self, def, col, lx, ly, rx, ry)
 end
 
+-- The same, always drawn shape by shape: for a stage that is itself being
+-- drawn into the kept picture (there is one, so it can't hold both)
+Chrome.drawStageMoodDirect = drawPlayStageMood
+
 -- MOCK-UP (chrome/modeplate.lua): one zone's halo alone, in a given colour
 function Chrome.mockHalo(self, halo, cx, cy, col)
     H[halo](self, cx, cy, col, Config.shade)
