@@ -40,6 +40,7 @@ function M.mark(name) M.t[name] = now() end
 --             of love.conf (conf.lua leaves them in love._pockiBoot)
 --   mainUp:   device uptime at the top of main.lua
 --   code, load, audio, frame, bootScreen: durations of each step
+--   precompiled: how many modules came from bc/ (src/bytecode.lua)
 --   toPlayable: main.lua -> playable
 function M.format(p)
     local parts = {}
@@ -57,7 +58,10 @@ function M.format(p)
             add("launcher to LÖVE %.2fs", launchToMain)
         end
     end
-    if p.code then add("code %.2fs", p.code) end
+    if p.code then
+        if p.precompiled and p.precompiled > 0 then add("code %.2fs (%d precompiled)", p.code, p.precompiled)
+        else add("code %.2fs", p.code) end
+    end
     if p.load then
         if p.audio then add("load %.2fs (audio %.2fs)", p.load, p.audio)
         else add("load %.2fs", p.load) end
@@ -101,6 +105,7 @@ function M.report()
         audio      = span(t.audio0, t.audio1),
         frame      = span(t.loaded, t.frame),
         bootScreen = t.frame and (tPlay - t.frame > 0.05) and (tPlay - t.frame) or nil,
+        precompiled = package.loaded["src.bytecode"] and package.loaded["src.bytecode"].used or nil,
         toPlayable = tPlay - M.tMain,
     })
     if print then print(line) end

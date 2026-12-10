@@ -328,7 +328,8 @@ return {
 
     { "hand-written msaa= and audio_block= survive a save and audio_block is read", function()
         H.keepFiles = true
-        H.files["display.txt"] = "prefs=3\nstyle=CRISP\nfullscreen=0\nfont=NEON\naudio_v2=1\naudio_shim=MINIAUDIO\n"
+        -- audio_v2=0: no real sound device in the tests (see H.loadMain)
+        H.files["display.txt"] = "prefs=3\nstyle=CRISP\nfullscreen=0\nfont=NEON\naudio_v2=0\naudio_shim=MINIAUDIO\n"
             .. "msaa=2\naudio_block=512\n"
         boot(640, 480)
         local D = require("src.ui.display")
@@ -336,7 +337,7 @@ return {
         D:save()
         H.truthy(H.files["display.txt"]:find("msaa=2\n", 1, true), "msaa kept: " .. H.files["display.txt"])
         H.truthy(H.files["display.txt"]:find("audio_block=512\n", 1, true), "audio_block kept")
-        H.files["display.txt"] = "prefs=3\nstyle=CRISP\naudio_block=300\n"
+        H.files["display.txt"] = "prefs=3\nstyle=CRISP\naudio_v2=0\naudio_block=300\n"
         boot(640, 480)
         H.eq(require("src.ui.display").audioBlock, nil, "not a power of two: ignored")
         H.keepFiles = false

@@ -12,6 +12,9 @@ local function uptimeNow()
 end
 if love then love._pockiBoot = { confUp = uptimeNow() } end
 
+-- Precompiled Lua (build.py --bytecode) for main.lua and everything after
+pcall(function() require("src.bytecode").install() end)
+
 -- Windows with display scaling (125%, 150%...) stretches an app that doesn't
 -- say it handles DPI itself, which blurs and jags everything. This one scales
 -- its own picture (src/ui/display.lua), so say so before the window opens.

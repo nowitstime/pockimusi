@@ -25,10 +25,14 @@
 #include "miniaudio.h"
 
 #if defined(__linux__) && !defined(__ANDROID__)
-#include <pthread.h>
 #include <sched.h>
 #include <stdlib.h>
 #define POCKI_RT_AUDIO 1
+#endif
+
+#if !defined(_WIN32)
+#include <pthread.h>
+#define POCKI_ASYNC_OPEN 1
 #endif
 
 #include <stdatomic.h>
@@ -49,6 +53,10 @@ static int g_context_ready = 0;
 static char g_describe[192];
 /* Real-time priority of the audio thread: -1 not tried yet, 0 normal, >0 FIFO priority */
 static _Atomic int g_rt_prio = -1;
+/* Opening in the background (pocki_host_start_async): 0 idle, 1 opening,
+ * 2 opened, 3 failed. g_open_ms: how long the open took. */
+static _Atomic int g_open_state = 0;
+static _Atomic int g_open_ms = 0;
 
 #ifdef POCKI_RT_AUDIO
 /* Once per device, from the audio thread itself: ask for SCHED_FIFO so the
@@ -154,14 +162,14 @@ static int pocki_host_open(PockiEngine *eng, float sample_rate, uint32_t period_
     return 1;
 }
 
-int pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames) {
-    if (!eng) return 0;
-    if (atomic_load_explicit(&g_want_running, memory_order_acquire)
-        || atomic_load_explicit(&g_running, memory_order_acquire)) {
-        pocki_host_stop();
-    }
+static int pocki_host_start_now(PockiEngine *eng, float sample_rate, uint32_t period_frames) {
     g_retry_countdown = 0u;
-    if (!pocki_host_open(eng, sample_rate, period_frames)) {
+    ma_timer timer;
+    ma_timer_init(&timer);
+    int ok = pocki_host_open(eng, sample_rate, period_frames);
+    atomic_store_explicit(&g_open_ms, (int)(ma_timer_get_time_in_seconds(&timer) * 1000.0 + 0.5),
+                          memory_order_relaxed);
+    if (!ok) {
         atomic_store_explicit(&g_engine, NULL, memory_order_release);
         return 0;
     }
@@ -169,7 +177,85 @@ int pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames
     return 1;
 }
 
+#ifdef POCKI_ASYNC_OPEN
+static pthread_t g_open_thread;
+static int g_open_thread_live = 0;   /* main thread only */
+static PockiEngine *g_open_eng = NULL;
+static float g_open_rate = 44100.0f;
+static uint32_t g_open_period = 256u;
+
+static void *pocki_open_main(void *arg) {
+    (void)arg;
+    int ok = pocki_host_start_now(g_open_eng, g_open_rate, g_open_period);
+    atomic_store_explicit(&g_open_state, ok ? 2 : 3, memory_order_release);
+    return NULL;
+}
+
+/* Main thread: wait for a background open to end, if one is running */
+static void pocki_open_join(void) {
+    if (g_open_thread_live) {
+        pthread_join(g_open_thread, NULL);
+        g_open_thread_live = 0;
+    }
+}
+#else
+static void pocki_open_join(void) {}
+#endif
+
+int pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames) {
+    if (!eng) return 0;
+    pocki_open_join();
+    if (atomic_load_explicit(&g_want_running, memory_order_acquire)
+        || atomic_load_explicit(&g_running, memory_order_acquire)) {
+        pocki_host_stop();
+    }
+    int ok = pocki_host_start_now(eng, sample_rate, period_frames);
+    atomic_store_explicit(&g_open_state, ok ? 2 : 3, memory_order_release);
+    return ok;
+}
+
+/* Open the sound device on a helper thread and return at once: some codecs
+ * take a few hundred ms to power up (the speaker amplifier), and the app can
+ * draw its first frames meanwhile. The engine takes commands from now on; it
+ * renders them once the device runs. pocki_host_start_status() tells when it
+ * is done. Without threads here it opens straight away. */
+int pocki_host_start_async(PockiEngine *eng, float sample_rate, uint32_t period_frames) {
+    if (!eng) return 0;
+#ifdef POCKI_ASYNC_OPEN
+    pocki_open_join();
+    if (atomic_load_explicit(&g_want_running, memory_order_acquire)
+        || atomic_load_explicit(&g_running, memory_order_acquire)) {
+        pocki_host_stop();
+    }
+    g_open_eng = eng;
+    g_open_rate = sample_rate;
+    g_open_period = period_frames;
+    atomic_store_explicit(&g_open_state, 1, memory_order_release);
+    if (pthread_create(&g_open_thread, NULL, pocki_open_main, NULL) == 0) {
+        g_open_thread_live = 1;
+        return 1;
+    }
+    /* no thread: open here */
+#endif
+    return pocki_host_start(eng, sample_rate, period_frames);
+}
+
+/* 0 still opening, 1 open and running, -1 failed (or never started) */
+int pocki_host_start_status(void) {
+    int st = atomic_load_explicit(&g_open_state, memory_order_acquire);
+    if (st == 1) return 0;
+    pocki_open_join();
+    return st == 2 ? 1 : -1;
+}
+
+/* How long the last open took, in ms (on whichever thread did it) */
+int pocki_host_open_ms(void) {
+    return atomic_load_explicit(&g_open_ms, memory_order_relaxed);
+}
+
 void pocki_host_stop(void) {
+    pocki_open_join();               /* a background open finishes first */
+    atomic_store_explicit(&g_open_state, 0, memory_order_release);
     atomic_store_explicit(&g_want_running, 0, memory_order_release);
     atomic_store_explicit(&g_stopping, 1, memory_order_release);
     atomic_store_explicit(&g_need_restart, 0, memory_order_release);

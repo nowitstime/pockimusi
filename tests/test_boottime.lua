@@ -42,6 +42,9 @@ return {
             .. "playable 0.26s after main.lua (21.8s after power-on)", "Linux without the launcher")
         H.eq(B.format({ code = 0.03, toPlayable = 0.26 }),
             "[Pockimusi] boot timeline: code 0.03s, playable 0.26s after main.lua", "no uptime (Windows)")
+        H.eq(B.format({ code = 0.03, precompiled = 104, toPlayable = 0.26 }),
+            "[Pockimusi] boot timeline: code 0.03s (104 precompiled), playable 0.26s after main.lua",
+            "modules loaded from bytecode")
 
         local path = os.tmpname()
         local f = io.open(path, "wb"); f:write("123.45 456.78\n"); f:close()

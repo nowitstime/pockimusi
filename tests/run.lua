@@ -39,6 +39,7 @@ local FILES = {
     "test_perf",
     "test_perflog",
     "test_filewriter",
+    "test_bytecode",
     "test_boottime",
     "test_osd",
     "test_stats",

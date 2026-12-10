@@ -145,8 +145,26 @@ function BackendNative:_startQueueableShim(blockFrames)
     return false
 end
 
-function BackendNative:_startMiniaudioShim(blockFrames)
-    local ok = self._lib.pocki_host_start(self._eng, Config.SAMPLE_RATE, blockFrames)
+-- Whether this library build can open the device in the background (older
+-- ones, still in a save folder, can't)
+local function hasAsyncStart(lib)
+    local ok, fn = pcall(function() return lib.pocki_host_start_async and lib.pocki_host_start_status end)
+    return ok and fn ~= nil
+end
+
+-- async: open the sound device on a helper thread and carry on (some codecs
+-- take a few hundred ms to power the speaker up); update() picks up the end
+function BackendNative:_startMiniaudioShim(blockFrames, async)
+    local lib = self._lib
+    if async and hasAsyncStart(lib) then
+        if lib.pocki_host_start_async(self._eng, Config.SAMPLE_RATE, blockFrames) == 1 then
+            self._shimActive = "miniaudio"
+            self._opening = { blockFrames = blockFrames }
+            self._lastError = nil
+            return true
+        end
+    end
+    local ok = lib.pocki_host_start(self._eng, Config.SAMPLE_RATE, blockFrames)
     if ok == 1 then
         self._shimActive = "miniaudio"
         self._lastError = nil
@@ -156,7 +174,32 @@ function BackendNative:_startMiniaudioShim(blockFrames)
     return false
 end
 
+-- Once a frame while the device opens in the background: when it is done,
+-- say how long it took; if it failed, fall back as a blocking start would
+function BackendNative:_checkOpening(facade)
+    local opening = self._opening
+    if not opening then return end
+    local st = self._lib.pocki_host_start_status()
+    if st == 0 then return end
+    self._opening = nil
+    local okMs, ms = pcall(function() return tonumber(self._lib.pocki_host_open_ms()) end)
+    ms = okMs and ms or 0
+    self.openMs = ms
+    if st == 1 then
+        if print then print(string.format("[Pockimusi] sound device open: %d ms (in the background)", ms)) end
+        return
+    end
+    self._shimActive = "none"
+    self._lastError = "pocki_host_start failed"
+    if print then print("[Pockimusi] sound device didn't open (" .. ms .. " ms)") end
+    if love and love.audio and self:_startQueueableShim(opening.blockFrames) then return end
+    if facade then
+        facade.bootWarning = "AUDIO V2 SHIM FAILED (" .. tostring(self._lastError or "unknown") .. ") - CHECK AUDIO SHIM IN MENU"
+    end
+end
+
 function BackendNative:shutdown()
+    self._opening = nil
     if self._thread then
         local ctrl = love and love.thread and love.thread.getChannel("pocki_audio_ctrl")
         if ctrl then ctrl:push("stop") end
@@ -223,7 +266,7 @@ function BackendNative:init(facade, opts)
     if opts.headless or wantShim == "headless" or not (love and love.timer) then
         self._shimActive = "headless"
     elseif wantShim == "miniaudio" then
-        if not self:_startMiniaudioShim(blockFrames) then
+        if not self:_startMiniaudioShim(blockFrames, opts.asyncDevice ~= false) then
             -- Fallback to Shim A if love.audio is still available
             if love and love.audio then
                 self:_startQueueableShim(blockFrames)
@@ -249,8 +292,9 @@ function BackendNative:init(facade, opts)
             tostring(self._bankSource), self._bankSaved and ", saved for next launch" or ""))
         print(string.format("[Pockimusi] native audio core ready (%s, shim=%s, arena=%d bytes)",
             tostring(path), self._shimActive, sz))
-        print(string.format("[Pockimusi] audio start: library %.0f ms, engine %.0f ms, sound device %.0f ms",
-            self._startMs.lib, self._startMs.engine, self._startMs.device))
+        print(string.format("[Pockimusi] audio start: library %.0f ms, engine %.0f ms, sound device %.0f ms%s",
+            self._startMs.lib, self._startMs.engine, self._startMs.device,
+            self._opening and " (opening in the background)" or ""))
 
     end
     return true
@@ -515,8 +559,9 @@ end
 function BackendNative:update(facade, dt)
     facade:runScheduled()
 
+    if self._opening then self:_checkOpening(facade) end
     -- Poll miniaudio device restart flag (handles headphone reroute / suspend recovery safely)
-    if self._lib and self._shimActive == "miniaudio" then
+    if self._lib and self._shimActive == "miniaudio" and not self._opening then
         if self._lib.pocki_host_poll() == 1 and print then
             print("[Pockimusi] miniaudio recovered from device stop/reroute")
         end

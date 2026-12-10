@@ -1115,4 +1115,52 @@ return {
         S:selectBackend("love")
         if not ok then error(err, 0) end
     end },
+
+    { "native backend: the sound device opens in the background, with a fallback if it fails", function()
+        local BN = require("src.synth.backend_native")
+        local state = { status = 0, calls = {} }
+        local lib = {
+            pocki_host_start_async = function() state.calls[#state.calls + 1] = "async"; return 1 end,
+            pocki_host_start_status = function() return state.status end,
+            pocki_host_open_ms = function() return 280 end,
+            pocki_host_start = function() state.calls[#state.calls + 1] = "sync"; return 1 end,
+        }
+        local b = setmetatable({ _lib = lib, _eng = {}, _shimActive = "none" }, { __index = BN })
+        local realPrint, realAudio, lines = print, love.audio, {}
+        print = function(s) lines[#lines + 1] = s end
+        local ok, err = pcall(function()
+            H.truthy(b:_startMiniaudioShim(256, true), "taken")
+            H.eq(state.calls[1], "async", "opened on the helper thread")
+            H.eq(b._shimActive, "miniaudio", "the clock is the device's from now on")
+            H.truthy(b:hasHardwareClock(), "the looper waits for it")
+            b:_checkOpening({})
+            H.truthy(b._opening, "still opening")
+            state.status = 1
+            b:_checkOpening({})
+            H.falsy(b._opening, "done")
+            H.eq(b.openMs, 280)
+            H.truthy(lines[#lines]:find("sound device open: 280 ms", 1, true), "logged: " .. tostring(lines[#lines]))
+
+            -- it failed, and there is no OpenAL to fall back on
+            love.audio = nil
+            state.status = 0
+            H.truthy(b:_startMiniaudioShim(256, true))
+            state.status = -1
+            local facade = {}
+            b:_checkOpening(facade)
+            H.eq(b._shimActive, "none", "no sound device")
+            H.truthy(facade.bootWarning, "says so on screen")
+            H.falsy(b:hasHardwareClock(), "the looper runs on its own clock again")
+
+            -- an older library (no async start): it opens straight away
+            lib.pocki_host_start_async = nil
+            state.calls = {}
+            H.truthy(b:_startMiniaudioShim(256, true))
+            H.eq(state.calls[1], "sync")
+            H.falsy(b._opening)
+        end)
+        print, love.audio = realPrint, realAudio
+        b._opening = nil
+        if not ok then error(err, 0) end
+    end },
 }

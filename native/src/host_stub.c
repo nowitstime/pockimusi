@@ -12,6 +12,18 @@ int pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames
     return 0;
 }
 
+int pocki_host_start_async(PockiEngine *eng, float sample_rate, uint32_t period_frames) {
+    return pocki_host_start(eng, sample_rate, period_frames);
+}
+
+int pocki_host_start_status(void) {
+    return -1;
+}
+
+int pocki_host_open_ms(void) {
+    return 0;
+}
+
 void pocki_host_stop(void) {}
 
 int pocki_host_is_running(void) {
