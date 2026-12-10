@@ -387,7 +387,10 @@ function Chrome:drawTapeDeck()
         for _, ev in ipairs(track.events) do
             local x = lx + Looper:evPhase(ev) * laneW
             local len = ev.len or 0
-            if ev.open then len = (Looper.tick - ev.tick) % loopTicks end
+            if ev.open then
+                local raw = (Looper.tick - ev.tick) % loopTicks
+                len = (ev.skipOnce and raw > loopTicks * 0.5) and 0 or raw
+            end
             local ey = cy + self:eventRow(def, ev) * L.spread
             if len > 0 or ev.open then
                 local lit = track.sounding[ev] or ev.open
@@ -616,9 +619,11 @@ function Chrome:drawLaneStrip(lx, lw, opt)
 end
 
 function Chrome:dashedRect(x, y, w, h)
+    if w <= 0 or h <= 0 then return end
     local dash = 3
     local function seg(x1, y1, x2, y2)
         local len = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)
+        if len <= 1e-6 then return end
         local n = math_floor(len / (dash * 2))
         for i = 0, n do
             local a, b = (i * 2 * dash) / len, math_min(1, (i * 2 + 1) * dash / len)

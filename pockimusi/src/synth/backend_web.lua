@@ -193,7 +193,7 @@ function BackendWeb:noteOn(facade, patchId, semis, vel, opts)
     local br    = clamp(opts.bright or 0.5, 0.0, 1.0)
     local mv    = clamp(opts.move or 0.0, 0.0, 1.0)
     local flags = (opts.vibrato and 1 or 0) + (opts.noAttack and 2 or 0)
-    local bud   = opts.voiceBudget or 0
+    local bud   = opts.voiceBudget or opts.voices or 0
     local oct   = opts.register or patch.octave or 4
     local dec   = opts.decay or 1.0
     local vclamp = clamp(vel or 0.8, 0.0, 1.0)
@@ -226,6 +226,7 @@ function BackendWeb:noteOn(facade, patchId, semis, vel, opts)
         vel         = vclamp,
         env         = opts.noAttack and (patch.sustain or 0.60) or 0.0,
         age         = 0.0,
+        oneShotDur  = V2Voice.oneShotDuration(patch, opts),
         releasedAt  = nil,
         released    = false,
         dead        = false,
@@ -286,14 +287,17 @@ function BackendWeb:chokeTrack(facade, track, fadeSec)
         self:_push(string_fmt("K,%.0f,%d,%s", at, slot, fmtNum(fadeSec or 0.02)))
         for _, v in ipairs(self._voices) do
             if v.trackSlot == slot and not v.released then
-                v.released = true
-                v.releaseTime = math_min(v.releaseTime or 0.14, fadeSec or 0.02)
+                v:_markReleased(fadeSec or 0.02)
             end
         end
     end
 end
 
-function BackendWeb:getSamplePos()
+function BackendWeb:getSamplePos(facade)
+    if not self._polledThisFrame and self._helloSent then
+        self._polledThisFrame = true
+        self:_pollTelemetry(facade, 0)
+    end
     return self._lastSamplePos or 0
 end
 
@@ -424,11 +428,20 @@ function BackendWeb:_pollTelemetry(facade, dt)
     if vals[1] == -1 then
         -- Browser lacks AudioWorklet or WASM init failed: fall back cleanly to v1
         self._ready = false
+        self._voices = {}
+        self._queue = {}
+        self._customSent = nil
         if facade and facade.backend == self and (not love or love.audio) then
             local loveBackend = require("src.synth.backend_love")
             facade:setBackend(loveBackend, loveBackend.name)
             facade:init()
             facade:startPregen()
+            local Looper = package.loaded["src.looper"]
+            if Looper and Looper.tracks then
+                for i = 1, 4 do
+                    if Looper.tracks[i] then facade:configureTrackFx(Looper.tracks[i]) end
+                end
+            end
         end
         return false
     end
@@ -491,6 +504,7 @@ function BackendWeb:update(facade, dt)
 
     self:_flush()
     self:_pollTelemetry(facade, dt)
+    self._polledThisFrame = false
 end
 
 function BackendWeb:pumpGain(facade, track)

@@ -23,3 +23,8 @@ renders/
 native/zig-out/
 native/.zig-cache/
 pockimusi/libs/
+
+# Appliance image build (Buildroot downloads, ccache, output)
+/.buildroot-dl/
+/.buildroot-ccache/
+/image-out/

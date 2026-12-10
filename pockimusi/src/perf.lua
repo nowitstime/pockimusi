@@ -93,19 +93,26 @@ end
 
 local function findSysBattery(SYS)
     if not (io and io.open) then return false end
-    local names = {}
+    -- Probe well-known Linux/handheld battery supplies first (no shell spawn)
+    for i = 1, #KNOWN_SUPPLIES do
+        local dir = SYS .. KNOWN_SUPPLIES[i] .. "/"
+        if readFile(dir .. "type") == "Battery" and tonumber(readFile(dir .. "capacity")) then
+            return dir
+        end
+    end
     if io.popen then
         local ok, p = pcall(io.popen, "ls " .. SYS .. " 2>/dev/null")
         if ok and p then
-            for name in p:lines() do names[#names + 1] = name end
+            local found = false
+            for name in p:lines() do
+                local dir = SYS .. name .. "/"
+                if readFile(dir .. "type") == "Battery" and tonumber(readFile(dir .. "capacity")) then
+                    found = dir
+                    break
+                end
+            end
             p:close()
-        end
-    end
-    for _, n in ipairs(KNOWN_SUPPLIES) do names[#names + 1] = n end
-    for _, name in ipairs(names) do
-        local dir = SYS .. name .. "/"
-        if readFile(dir .. "type") == "Battery" and tonumber(readFile(dir .. "capacity")) then
-            return dir
+            if found then return found end
         end
     end
     return false
@@ -163,6 +170,12 @@ function Perf:update(dt)
         self:readBattery()
         self._batTimer = 0
     end
+end
+
+-- The whole app's CPU seconds so far (every thread), or nil where unknown
+function Perf:cpuSeconds()
+    if self._cpuReader == nil then self._cpuReader = makeCpuReader() end
+    return self._cpuReader and self._cpuReader() or nil
 end
 
 -- The overlay's two lines, e.g. { "60 FPS 16.7MS", "CPU 28%  BAT 84%+" }

@@ -32,7 +32,7 @@ local function savedFiles(fs)
 end
 
 local ANDROID_KNOWN_FILES = {
-    "session_a.txt", "session_b.txt", "display.txt", "soundcheck.txt", "song.txt",
+    "session_a.txt", "session_b.txt", "display.txt", "soundcheck.txt", "song.txt", "stats.txt",
 }
 for c = string.byte("a"), string.byte("z") do
     ANDROID_KNOWN_FILES[#ANDROID_KNOWN_FILES + 1] = "pattern_" .. string.char(c) .. ".txt"

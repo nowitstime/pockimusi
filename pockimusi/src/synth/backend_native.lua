@@ -9,6 +9,7 @@ local Config       = require("src.config")
 local Catalog      = require("src.synth.catalog")
 local NativeLoader = require("src.synth.native_loader")
 local NativeBench  = require("src.synth.native_bench")
+local DrumBankCache = require("src.synth.drum_bank_cache")
 local V2Voice      = require("src.synth.v2_voice")
 
 local clamp    = Config.clamp
@@ -138,12 +139,32 @@ function BackendNative:_startQueueableShim(blockFrames)
         self._lastError = nil
         return true
     end
+    -- Prevent a slow-starting audio thread from later racing with a fallback shim
+    ctrl:push("stop")
     self._lastError = (type(res) == "table" and res.err) or thr:getError() or "audio thread start timeout"
     return false
 end
 
-function BackendNative:_startMiniaudioShim(blockFrames)
-    local ok = self._lib.pocki_host_start(self._eng, Config.SAMPLE_RATE, blockFrames)
+-- Whether this library build can open the device in the background (older
+-- ones, still in a save folder, can't)
+local function hasAsyncStart(lib)
+    local ok, fn = pcall(function() return lib.pocki_host_start_async and lib.pocki_host_start_status end)
+    return ok and fn ~= nil
+end
+
+-- async: open the sound device on a helper thread and carry on (some codecs
+-- take a few hundred ms to power the speaker up); update() picks up the end
+function BackendNative:_startMiniaudioShim(blockFrames, async)
+    local lib = self._lib
+    if async and hasAsyncStart(lib) then
+        if lib.pocki_host_start_async(self._eng, Config.SAMPLE_RATE, blockFrames) == 1 then
+            self._shimActive = "miniaudio"
+            self._opening = { blockFrames = blockFrames }
+            self._lastError = nil
+            return true
+        end
+    end
+    local ok = lib.pocki_host_start(self._eng, Config.SAMPLE_RATE, blockFrames)
     if ok == 1 then
         self._shimActive = "miniaudio"
         self._lastError = nil
@@ -153,7 +174,32 @@ function BackendNative:_startMiniaudioShim(blockFrames)
     return false
 end
 
+-- Once a frame while the device opens in the background: when it is done,
+-- say how long it took; if it failed, fall back as a blocking start would
+function BackendNative:_checkOpening(facade)
+    local opening = self._opening
+    if not opening then return end
+    local st = self._lib.pocki_host_start_status()
+    if st == 0 then return end
+    self._opening = nil
+    local okMs, ms = pcall(function() return tonumber(self._lib.pocki_host_open_ms()) end)
+    ms = okMs and ms or 0
+    self.openMs = ms
+    if st == 1 then
+        if print then print(string.format("[Pockimusi] sound device open: %d ms (in the background)", ms)) end
+        return
+    end
+    self._shimActive = "none"
+    self._lastError = "pocki_host_start failed"
+    if print then print("[Pockimusi] sound device didn't open (" .. ms .. " ms)") end
+    if love and love.audio and self:_startQueueableShim(opening.blockFrames) then return end
+    if facade then
+        facade.bootWarning = "AUDIO V2 SHIM FAILED (" .. tostring(self._lastError or "unknown") .. ") - CHECK AUDIO SHIM IN MENU"
+    end
+end
+
 function BackendNative:shutdown()
+    self._opening = nil
     if self._thread then
         local ctrl = love and love.thread and love.thread.getChannel("pocki_audio_ctrl")
         if ctrl then ctrl:push("stop") end
@@ -163,6 +209,7 @@ function BackendNative:shutdown()
     if self._lib and self._shimActive == "miniaudio" then
         pcall(function() self._lib.pocki_host_stop() end)
     end
+    DrumBankCache.clearDonor()
     self._shimActive = "none"
 end
 
@@ -171,8 +218,12 @@ function BackendNative:init(facade, opts)
     self:shutdown()
     self._customSent = nil
     self._hasCustomCmd = nil
+    self._described = nil
 
+    local clock = love and love.timer and love.timer.getTime
+    local tLib0 = clock and clock() or 0
     local lib, path = loadNativeLib()
+    local libMs = clock and (clock() - tLib0) * 1000.0 or 0
     if not lib then
         self._lastError = "libpockidsp not found"
         return false
@@ -194,18 +245,28 @@ function BackendNative:init(facade, opts)
     local getTime = love and love.timer and love.timer.getTime
     local ti0 = getTime and getTime() or nil
     local ci0 = os and os.clock and os.clock() or 0
-    lib.pocki_init(self._eng, Config.SAMPLE_RATE, opts.seed or 0x504F434B)
+    -- The drum bank comes from the save folder when this library build saved
+    -- one before; otherwise pocki_init renders it (and it is saved below)
+    local sr = Config.SAMPLE_RATE
+    local bankSource = DrumBankCache.prefill(lib, self._eng, sr, { disk = true })
+    lib.pocki_init(self._eng, sr, opts.seed or 0x504F434B)
     local initSec = (ti0 and (getTime() - ti0)) or 0
     if initSec <= 0 and os and os.clock then initSec = os.clock() - ci0 end
     self._initMs = initSec * 1000.0
+    self._bankSource = bankSource
     self._lastNanResets = 0
+    DrumBankCache.setDonor(lib, self._eng, self._arena, sr)
+    local bankSaved = false
+    if bankSource == "render" then bankSaved = DrumBankCache.save(lib, self._eng, sr) end
+    self._bankSaved = bankSaved
 
+    local tDev0 = clock and clock() or 0
     local wantShim = opts.shim or Config.NATIVE_AUDIO_SHIM or "queueable"
     local blockFrames = opts.blockFrames or Config.NATIVE_BLOCK_FRAMES or 256
     if opts.headless or wantShim == "headless" or not (love and love.timer) then
         self._shimActive = "headless"
     elseif wantShim == "miniaudio" then
-        if not self:_startMiniaudioShim(blockFrames) then
+        if not self:_startMiniaudioShim(blockFrames, opts.asyncDevice ~= false) then
             -- Fallback to Shim A if love.audio is still available
             if love and love.audio then
                 self:_startQueueableShim(blockFrames)
@@ -218,14 +279,23 @@ function BackendNative:init(facade, opts)
         end
     end
 
+    -- Opening the sound device can be slow (some codecs wait for the speaker
+    -- amplifier before the first sound): the log says where the time went
+    self._startMs = { lib = libMs, engine = self._initMs or 0, device = clock and (clock() - tDev0) * 1000.0 or 0 }
+
     if self._shimActive == "none" then
         facade.bootWarning = "AUDIO V2 SHIM FAILED (" .. tostring(self._lastError or "unknown") .. ") - CHECK AUDIO SHIM IN MENU"
     end
 
     if print then
-        print(string.format("[Pockimusi] native init %.1f ms", self._initMs or 0.0))
+        print(string.format("[Pockimusi] native init %.1f ms (drum bank: %s%s)", self._initMs or 0.0,
+            tostring(self._bankSource), self._bankSaved and ", saved for next launch" or ""))
         print(string.format("[Pockimusi] native audio core ready (%s, shim=%s, arena=%d bytes)",
             tostring(path), self._shimActive, sz))
+        print(string.format("[Pockimusi] audio start: library %.0f ms, engine %.0f ms, sound device %.0f ms%s",
+            self._startMs.lib, self._startMs.engine, self._startMs.device,
+            self._opening and " (opening in the background)" or ""))
+
     end
     return true
 end
@@ -254,7 +324,7 @@ function BackendNative:noteOn(facade, patchId, semis, vel, opts)
     o.vibrato      = opts.vibrato and 1 or 0
     o.no_attack    = opts.noAttack and 1 or 0
     o.register_oct = opts.register or patch.octave or 4
-    o.voice_budget = opts.voiceBudget or 0
+    o.voice_budget = opts.voiceBudget or opts.voices or 0
     o.decay_mod    = opts.decay or 1.0
 
     local atSample = eventSampleOf(facade, opts.atSample)
@@ -280,6 +350,7 @@ function BackendNative:noteOn(facade, patchId, semis, vel, opts)
         vel         = clamp(vel or 0.8, 0.0, 1.0),
         env         = opts.noAttack and (patch.sustain or 0.60) or 0.0,
         age         = 0.0,
+        oneShotDur  = V2Voice.oneShotDuration(patch, opts),
         releasedAt  = nil,
         released    = false,
         dead        = false,
@@ -347,8 +418,7 @@ function BackendNative:chokeTrack(facade, track, fadeSec)
         self._lib.pocki_cmd_choke_track(self._eng, eventSampleOf(facade), slot, fadeSec or 0.02)
         for _, v in ipairs(self._voices) do
             if v.trackSlot == slot and not v.released then
-                v.released = true
-                v.releaseTime = math_min(v.releaseTime, fadeSec or 0.02)
+                v:_markReleased(fadeSec or 0.02)
             end
         end
     end
@@ -489,8 +559,9 @@ end
 function BackendNative:update(facade, dt)
     facade:runScheduled()
 
+    if self._opening then self:_checkOpening(facade) end
     -- Poll miniaudio device restart flag (handles headphone reroute / suspend recovery safely)
-    if self._lib and self._shimActive == "miniaudio" then
+    if self._lib and self._shimActive == "miniaudio" and not self._opening then
         if self._lib.pocki_host_poll() == 1 and print then
             print("[Pockimusi] miniaudio recovered from device stop/reroute")
         end
@@ -512,6 +583,14 @@ function BackendNative:update(facade, dt)
         self._lastXruns        = tonumber(t.xruns)
         self._lastCmdDrops     = tonumber(t.cmd_drops)
         self._lastNanResets    = tonumber(t.nan_resets)
+
+        -- Once sound is flowing: what the device really gave and the audio
+        -- thread's priority, to the log (older libraries don't say)
+        if not self._described and self._shimActive == "miniaudio" and self._lastSamplePos > 0 then
+            self._described = true
+            local okD, desc = pcall(function() return ffi.string(self._lib.pocki_host_describe()) end)
+            if okD and print then print("[Pockimusi] sound device: " .. desc) end
+        end
 
         local holdDecay = math_max(0, (dt or 0.016) * 0.75)
         for slot = 1, 4 do
@@ -570,6 +649,8 @@ function BackendNative.createOfflineEngine(seed)
     if not lib then return nil, nil, nil, NativeLoader.getLastError() or "libpockidsp not found" end
     local sz = tonumber(lib.pocki_mem_size())
     local arena, eng = allocAlignedEngine(sz)
+    -- Borrow the live engine's drum bank rather than render another copy
+    DrumBankCache.prefill(lib, eng, Config.SAMPLE_RATE, { disk = true })
     lib.pocki_init(eng, Config.SAMPLE_RATE, seed or 1337)
     return lib, eng, arena, path
 end

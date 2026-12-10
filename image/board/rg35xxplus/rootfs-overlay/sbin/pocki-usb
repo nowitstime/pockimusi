@@ -1,0 +1,86 @@
+#!/bin/sh
+# pocki-usb: the USB-C port as a USB device (gadget), for game updates.
+#
+#   pocki-usb serial         a serial port (CDC ACM, /dev/ttyGS0). Windows,
+#                            macOS and Linux need no driver; the web updater
+#                            page talks to it with Web Serial.
+#   pocki-usb drive <dev>    USB-drive mode: <dev> (the POCKIMUSI partition,
+#                            not mounted here) as a removable drive.
+#   pocki-usb ejected        exit 0 once the PC has ejected the drive
+#   pocki-usb state          the port's state (not attached, configured, ...)
+#   pocki-usb stop           remove the gadget
+#
+# Nothing here runs while the cable is out except the gadget's setup (a few
+# ms); the port detects the cable on its own (OTG ID pin and VBUS).
+G=/sys/kernel/config/usb_gadget/pocki
+VID=0x1d6b   # Linux Foundation
+PID=0x0104   # Multifunction Composite Gadget
+
+udc() { ls /sys/class/udc 2>/dev/null | head -n 1; }
+
+setup() {
+  grep -q " /sys/kernel/config " /proc/mounts || mount -t configfs none /sys/kernel/config || return 1
+  [ -d "$G" ] && stop
+  mkdir -p "$G/strings/0x409" "$G/configs/c.1/strings/0x409" || return 1
+  echo $VID > "$G/idVendor"
+  echo $PID > "$G/idProduct"
+  echo 0x0200 > "$G/bcdUSB"
+  echo "Pockimusi" > "$G/strings/0x409/manufacturer"
+  echo "$1" > "$G/strings/0x409/product"
+  serial=$(awk -F': *' '/^Serial/ {print $2}' /proc/cpuinfo)
+  echo "${serial:-0000}" > "$G/strings/0x409/serialnumber"
+  echo "$1" > "$G/configs/c.1/strings/0x409/configuration"
+  echo 500 > "$G/configs/c.1/MaxPower"
+}
+
+bind() {
+  u=$(udc)
+  [ -n "$u" ] || { echo "pocki-usb: no USB device controller" >&2; return 1; }
+  echo "$u" > "$G/UDC"
+}
+
+stop() {
+  [ -d "$G" ] || return 0
+  echo "" > "$G/UDC" 2>/dev/null
+  for l in "$G"/configs/c.1/*.*; do [ -L "$l" ] && rm "$l"; done
+  rmdir "$G"/configs/c.1/strings/0x409 "$G"/configs/c.1 2>/dev/null
+  for f in "$G"/functions/*; do [ -d "$f" ] && rmdir "$f"; done
+  rmdir "$G"/strings/0x409 "$G" 2>/dev/null
+  return 0
+}
+
+case "$1" in
+  serial)
+    setup "Pockimusi" || exit 1
+    mkdir -p "$G/functions/acm.usb0"
+    ln -s "$G/functions/acm.usb0" "$G/configs/c.1/"
+    bind
+    ;;
+  drive)
+    [ -b "$2" ] || { echo "usage: pocki-usb drive <block device>" >&2; exit 1; }
+    setup "Pockimusi drive" || exit 1
+    F=$G/functions/mass_storage.usb0
+    mkdir -p "$F"
+    echo 1 > "$F/stall"
+    echo 1 > "$F/lun.0/removable"
+    echo 0 > "$F/lun.0/ro"
+    echo "POCKIMUSI" > "$F/lun.0/inquiry_string" 2>/dev/null
+    echo "$2" > "$F/lun.0/file"
+    ln -s "$F" "$G/configs/c.1/"
+    bind
+    ;;
+  ejected)
+    # Ejecting on the PC (removable drive) closes the backing file
+    f=$(cat "$G/functions/mass_storage.usb0/lun.0/file" 2>/dev/null)
+    [ -d "$G/functions/mass_storage.usb0" ] && [ -z "$f" ]
+    ;;
+  state)
+    u=$(udc); cat "/sys/class/udc/$u/state" 2>/dev/null || echo "no controller"
+    ;;
+  stop)
+    stop
+    ;;
+  *)
+    echo "usage: pocki-usb serial|drive <dev>|ejected|state|stop" >&2; exit 2
+    ;;
+esac

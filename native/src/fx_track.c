@@ -204,17 +204,22 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
     const float inv_n   = 1.0f / (float)frames;
     const float fall    = pocki_maxf(0.0f, 1.0f - span_dt * 6.0f);
 
-    /* Detect active or non-finite track input before entering per-sample FX */
-    int in_active = 0;
+    /* Detect active or non-finite track input before entering per-sample FX.
+     * Branch-free so it vectorizes: OR of the magnitudes' bits (non-zero means
+     * a non-zero sample; -0.0 counts as silent, as before) and of an all-ones
+     * exponent (Inf or NaN). */
+    uint32_t any_bits = 0u, bad = 0u;
     for (uint32_t n = 0; n < frames; n++) {
-        float l = in_l[n], r = in_r[n];
-        if (!pocki_isfinite(l) || !pocki_isfinite(r)) {
-            pocki_fx_track_reset_one(eng, t);
-            atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
-            return;
-        }
-        if (l != 0.0f || r != 0.0f) in_active = 1;
+        union { float f; uint32_t u; } a = { in_l[n] }, c = { in_r[n] };
+        any_bits |= (a.u | c.u) & 0x7fffffffu;
+        bad |= ((a.u & 0x7f800000u) == 0x7f800000u) | ((c.u & 0x7f800000u) == 0x7f800000u);
     }
+    if (bad) {
+        pocki_fx_track_reset_one(eng, t);
+        atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
+        return;
+    }
+    const int in_active = (any_bits != 0u);
 
     const int wipe_pending_top =
         (!(b->chorus_on || b->chorus_wet > 1e-4f) && md->chorus_clean_rem > 0u) ||
@@ -298,116 +303,207 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
     const int do_space   = (b->space_on   || b->space_wet   > 1e-4f);
     const int do_shimmer = (b->shimmer_on || b->shimmer_wet > 1e-4f);
 
-    /* Filter saturation gains */
-    const float tone_sat = 1.0f + b->tone_p2 * 2.2f;
-    const float hpf_sat  = 1.0f + b->hpf_p2  * 2.0f;
-    const float radio_drv = 1.15f + b->radio_p1 * 2.65f;
+    /* Per-FX parameter setup — strictly guarded by do_* so idle pedals never
+     * run expf/exp2f/divisions on every 64-sample span. */
+    const float tone_sat     = 1.0f + b->tone_p2 * 2.2f;
+    const float tone_inv_sat = (do_tone && tone_sat > 1.02f) ? (1.0f / (0.65f + 0.35f * tone_sat)) : 1.0f;
+    const float hpf_sat      = 1.0f + b->hpf_p2  * 2.0f;
+    const float hpf_inv_sat  = (do_hpf  && hpf_sat  > 1.02f) ? (1.0f / (0.65f + 0.35f * hpf_sat))  : 1.0f;
+    const float radio_drv    = 1.15f + b->radio_p1 * 2.65f;
 
     /* DRIVE parameters: p0=GAIN, p1=TONE, p2=MIX */
-    const float drv_gain = 1.25f + b->drive_amt * 6.50f;
-    const float drv_auto = 1.0f / (1.0f + b->drive_amt * 0.42f);
-    const float drv_lp_a = 0.22f + b->drive_p1 * 0.74f;
-    const float drv_mix  = b->drive_p2;
+    float drv_gain = 1.25f, drv_auto = 1.0f, drv_lp_a = 0.5f, drv_mix = 1.0f;
+    if (do_drive) {
+        drv_gain = 1.25f + b->drive_amt * 6.50f;
+        drv_auto = 1.0f / (1.0f + b->drive_amt * 0.42f);
+        drv_lp_a = 0.22f + b->drive_p1 * 0.74f;
+        drv_mix  = b->drive_p2;
+    }
 
     /* PUNCH parameters: p0=SQUASH, p1=ATTACK, p2=RELEASE */
-    const float comp_thresh = 0.55f - b->punch_amt * 0.41f;
-    const float comp_slope  = 1.0f - 1.0f / (2.5f + b->punch_amt * 5.5f);
-    const float comp_makeup = 1.0f + b->punch_amt * 0.52f;
-    const float comp_atk_s  = 0.0010f + b->punch_p1 * 0.0240f;
-    const float comp_rel_s  = 0.0300f + b->punch_p2 * 0.1900f;
-    const float comp_atk_c  = 1.0f - pocki_expf(-dt / comp_atk_s);
-    const float comp_rel_c  = 1.0f - pocki_expf(-dt / comp_rel_s);
+    float comp_thresh = 0.55f, comp_slope = 0.6f, comp_makeup = 1.0f;
+    float comp_atk_c = 0.01f, comp_rel_c = 0.001f;
+    if (do_punch) {
+        comp_thresh = 0.55f - b->punch_amt * 0.41f;
+        comp_slope  = 1.0f - 1.0f / (2.5f + b->punch_amt * 5.5f);
+        comp_makeup = 1.0f + b->punch_amt * 0.52f;
+        float comp_atk_s = 0.0010f + b->punch_p1 * 0.0240f;
+        float comp_rel_s = 0.0300f + b->punch_p2 * 0.1900f;
+        comp_atk_c  = 1.0f - pocki_expf(-dt / comp_atk_s);
+        comp_rel_c  = 1.0f - pocki_expf(-dt / comp_rel_s);
+    }
 
     /* CRUSH parameters: p0=BITS, p1=RATE (S&H decimator), p2=MIX */
-    const float crush_bits   = 14.0f - b->crush_amt * 11.5f; /* 14 -> 2.5 bits */
-    const float crush_steps  = pocki_exp2f(crush_bits - 1.0f);
-    const float crush_inv_st = 1.0f / pocki_maxf(crush_steps, 1.0f);
-    const float crush_div    = 1.0f + b->crush_p1 * b->crush_p1 * 22.0f; /* 1x .. 23x S&H */
-    const float crush_inc    = 1.0f / crush_div;
-    const float crush_mix    = b->crush_p2;
+    float crush_steps = 128.0f, crush_inv_st = 1.0f / 128.0f, crush_inc = 1.0f, crush_mix = 0.85f;
+    if (do_crush) {
+        float crush_bits = 14.0f - b->crush_amt * 11.5f; /* 14 -> 2.5 bits */
+        crush_steps  = pocki_exp2f(crush_bits - 1.0f);
+        crush_inv_st = 1.0f / pocki_maxf(crush_steps, 1.0f);
+        float crush_div = 1.0f + b->crush_p1 * b->crush_p1 * 22.0f; /* 1x .. 23x S&H */
+        crush_inc    = 1.0f / crush_div;
+        crush_mix    = b->crush_p2;
+    }
 
-    /* TAPE parameters: p0=WARM (saturation), p1=FLUTTER (wow/flutter), p2=AGE (HF rolloff) */
-    const float tape_drv   = 1.15f + b->tape_amt * 3.40f;
-    const float tape_auto  = 1.0f / (1.0f + b->tape_amt * 0.45f);
-    const float tape_max_d = (float)(POCKI_TAPE_MAX_SAMPLES - 4u);
-    const float tape_depth = pocki_minf((0.00025f + b->tape_p1 * 0.0026f) * sr, tape_max_d * 0.35f);
-    const float tape_base  = pocki_clampf(0.0045f * sr, tape_depth + 2.0f, tape_max_d - tape_depth);
-    const float tape_f_inc = (3.4f + b->tape_p1 * 3.2f) * dt;
-    const float tape_w_inc = (0.45f + b->tape_p1 * 0.55f) * dt;
-    const float tape_fc    = 16000.0f * pocki_exp2f(-b->tape_p2 * 3.6f); /* 16 kHz -> 1.3 kHz */
-    const float tape_lp_c  = 1.0f - pocki_expf(-POCKI_TWO_PI * tape_fc * dt);
+    /* TAPE parameters + span-start complex phasor LFOs */
+    float tape_drv = 1.15f, tape_auto = 1.0f, tape_depth = 0.0f, tape_base = 2.0f;
+    float tape_f_inc = 0.0f, tape_w_inc = 0.0f, tape_lp_c = 1.0f;
+    float tf_re = 1.0f, tf_im = 0.0f, tf_dr = 1.0f, tf_di = 0.0f;
+    float tw_re = 1.0f, tw_im = 0.0f, tw_dr = 1.0f, tw_di = 0.0f;
+    if (do_tape) {
+        tape_drv   = 1.15f + b->tape_amt * 3.40f;
+        tape_auto  = 1.0f / (1.0f + b->tape_amt * 0.45f);
+        float tape_max_d = (float)(POCKI_TAPE_MAX_SAMPLES - 4u);
+        tape_depth = pocki_minf((0.00025f + b->tape_p1 * 0.0026f) * sr, tape_max_d * 0.35f);
+        tape_base  = pocki_clampf(0.0045f * sr, tape_depth + 2.0f, tape_max_d - tape_depth);
+        tape_f_inc = (3.4f + b->tape_p1 * 3.2f) * dt;
+        tape_w_inc = (0.45f + b->tape_p1 * 0.55f) * dt;
+        float tape_fc = 16000.0f * pocki_exp2f(-b->tape_p2 * 3.6f); /* 16 kHz -> 1.3 kHz */
+        tape_lp_c  = 1.0f - pocki_expf(-POCKI_TWO_PI * tape_fc * dt);
+        float fw = b->tape_lfo * POCKI_TWO_PI, fdw = tape_f_inc * POCKI_TWO_PI;
+        tf_re = pocki_cosf(fw); tf_im = pocki_sinf(fw);
+        tf_dr = pocki_cosf(fdw); tf_di = pocki_sinf(fdw);
+        float ww = b->tape_wow * POCKI_TWO_PI, wdw = tape_w_inc * POCKI_TWO_PI;
+        tw_re = pocki_cosf(ww); tw_im = pocki_sinf(ww);
+        tw_dr = pocki_cosf(wdw); tw_di = pocki_sinf(wdw);
+    }
 
-    /* CHORUS parameters: p0=DEPTH, p1=RATE, p2=MIX */
-    const float cho_inc   = (0.20f + b->chorus_p1 * 3.40f) * dt;
-    const float cho_max_d = (float)(POCKI_CHORUS_MAX_SAMPLES - 3u);
-    const float cho_depth = pocki_minf((0.0018f + b->chorus_amt * 0.0056f) * sr, cho_max_d * 0.35f);
-    const float cho_base  = pocki_clampf(0.0135f * sr, cho_depth + 2.0f, cho_max_d - cho_depth);
-    const float cho_fb    = 0.14f + b->chorus_amt * 0.22f;
-    const float cho_mix   = 0.12f + b->chorus_p2 * 0.72f;
+    /* CHORUS parameters + span-start complex phasor LFO */
+    float cho_inc = 0.0f, cho_depth = 0.0f, cho_base = 2.0f, cho_fb = 0.14f, cho_mix = 0.5f;
+    float ch_re = 1.0f, ch_im = 0.0f, ch_dr = 1.0f, ch_di = 0.0f;
+    if (do_chorus) {
+        cho_inc   = (0.20f + b->chorus_p1 * 3.40f) * dt;
+        float cho_max_d = (float)(POCKI_CHORUS_MAX_SAMPLES - 3u);
+        cho_depth = pocki_minf((0.0018f + b->chorus_amt * 0.0056f) * sr, cho_max_d * 0.35f);
+        cho_base  = pocki_clampf(0.0135f * sr, cho_depth + 2.0f, cho_max_d - cho_depth);
+        cho_fb    = 0.14f + b->chorus_amt * 0.22f;
+        cho_mix   = 0.12f + b->chorus_p2 * 0.72f;
+        float cw = b->chorus_phase * POCKI_TWO_PI, cdw = cho_inc * POCKI_TWO_PI;
+        ch_re = pocki_cosf(cw); ch_im = pocki_sinf(cw);
+        ch_dr = pocki_cosf(cdw); ch_di = pocki_sinf(cdw);
+    }
 
-    /* FLANGE parameters: p0=DEPTH, p1=RATE, p2=FDBK */
-    const float flg_inc   = (0.08f + b->flange_p1 * 2.10f) * dt;
-    const float flg_max_d = (float)(POCKI_FLANGE_MAX_SAMPLES - 3u);
-    const float flg_min   = pocki_clampf(0.00035f * sr, 2.0f, flg_max_d * 0.20f);
-    const float flg_span  = pocki_minf((0.0014f + b->flange_amt * 0.0044f) * sr, flg_max_d - flg_min);
-    const float flg_fb    = 0.05f + b->flange_p2 * 0.80f;
-    const float flg_mix   = 0.36f + b->flange_amt * 0.38f;
+    /* FLANGE parameters + span-start complex phasor LFO */
+    float flg_inc = 0.0f, flg_min = 2.0f, flg_span = 0.0f, flg_fb = 0.05f, flg_mix = 0.36f;
+    float fl_re = 1.0f, fl_im = 0.0f, fl_dr = 1.0f, fl_di = 0.0f;
+    if (do_flange) {
+        flg_inc   = (0.08f + b->flange_p1 * 2.10f) * dt;
+        float flg_max_d = (float)(POCKI_FLANGE_MAX_SAMPLES - 3u);
+        flg_min   = pocki_clampf(0.00035f * sr, 2.0f, flg_max_d * 0.20f);
+        flg_span  = pocki_minf((0.0014f + b->flange_amt * 0.0044f) * sr, flg_max_d - flg_min);
+        flg_fb    = 0.05f + b->flange_p2 * 0.80f;
+        flg_mix   = 0.36f + b->flange_amt * 0.38f;
+        float gw = b->flange_phase * POCKI_TWO_PI, gdw = flg_inc * POCKI_TWO_PI;
+        fl_re = pocki_cosf(gw); fl_im = pocki_sinf(gw);
+        fl_dr = pocki_cosf(gdw); fl_di = pocki_sinf(gdw);
+    }
 
-    /* PHASER parameters: p0=RATE, p1=DEPTH, p2=FDBK (4-stage stereo allpass) */
-    const float phs_inc   = (0.12f + b->phaser_amt * 4.20f) * dt;
-    const float phs_depth = 0.25f + b->phaser_p1 * 0.75f;
-    const float phs_fb    = b->phaser_p2 * 0.76f;
+    /* PHASER parameters: span-rate allpass coeff ramp (0 sinf/exp2f/div per sample) */
+    float phs_inc = 0.0f, phs_fb = 0.0f;
+    float phs_al = 0.0f, phs_ar = 0.0f, phs_al_step = 0.0f, phs_ar_step = 0.0f;
+    if (do_phaser) {
+        phs_inc   = (0.12f + b->phaser_amt * 4.20f) * dt;
+        float phs_depth = 0.25f + b->phaser_p1 * 0.75f;
+        phs_fb    = b->phaser_p2 * 0.76f;
+        float ph0 = b->phaser_phase + phs_inc;
+        float ph1 = b->phaser_phase + phs_inc * (float)frames;
+        float lfo_l0 = 0.5f + 0.5f * pocki_sinf(ph0 * POCKI_TWO_PI);
+        float lfo_r0 = 0.5f + 0.5f * pocki_cosf(ph0 * POCKI_TWO_PI);
+        float w_l0 = pocki_clampf(POCKI_PI * 220.0f * pocki_exp2f(lfo_l0 * 4.2f * phs_depth) * dt, 0.005f, 0.9f);
+        float w_r0 = pocki_clampf(POCKI_PI * 220.0f * pocki_exp2f(lfo_r0 * 4.2f * phs_depth) * dt, 0.005f, 0.9f);
+        phs_al = (1.0f - w_l0) / (1.0f + w_l0);
+        phs_ar = (1.0f - w_r0) / (1.0f + w_r0);
+        if (frames > 1u) {
+            float lfo_l1 = 0.5f + 0.5f * pocki_sinf(ph1 * POCKI_TWO_PI);
+            float lfo_r1 = 0.5f + 0.5f * pocki_cosf(ph1 * POCKI_TWO_PI);
+            float w_l1 = pocki_clampf(POCKI_PI * 220.0f * pocki_exp2f(lfo_l1 * 4.2f * phs_depth) * dt, 0.005f, 0.9f);
+            float w_r1 = pocki_clampf(POCKI_PI * 220.0f * pocki_exp2f(lfo_r1 * 4.2f * phs_depth) * dt, 0.005f, 0.9f);
+            float al1 = (1.0f - w_l1) / (1.0f + w_l1);
+            float ar1 = (1.0f - w_r1) / (1.0f + w_r1);
+            float inv_nm1 = 1.0f / (float)(frames - 1u);
+            phs_al_step = (al1 - phs_al) * inv_nm1;
+            phs_ar_step = (ar1 - phs_ar) * inv_nm1;
+        }
+    }
 
     /* RING parameters: p0=FREQ, p1=TONE, p2=MIX */
-    const float rng_hz    = 60.0f * pocki_exp2f(b->ring_amt * 3.91f);
-    const float rng_inc   = pocki_clampf(rng_hz * dt, 0.0001f, 0.45f);
-    const float rng_fc    = 900.0f * pocki_exp2f(b->ring_p1 * 3.3f);
-    const float rng_lp_c  = 1.0f - pocki_expf(-POCKI_TWO_PI * rng_fc * dt);
-    const float rng_mix   = 0.15f + b->ring_p2 * 0.85f;
+    float rng_inc = 0.0f, rng_lp_c = 1.0f, rng_mix = 0.70f;
+    if (do_ring) {
+        float rng_hz = 60.0f * pocki_exp2f(b->ring_amt * 3.91f);
+        rng_inc   = pocki_clampf(rng_hz * dt, 0.0001f, 0.45f);
+        float rng_fc = 900.0f * pocki_exp2f(b->ring_p1 * 3.3f);
+        rng_lp_c  = 1.0f - pocki_expf(-POCKI_TWO_PI * rng_fc * dt);
+        rng_mix   = 0.15f + b->ring_p2 * 0.85f;
+    }
 
-    /* TREM parameters: p0=DEPTH, p1=RATE, p2=PAN (stereo auto-pan spread) */
-    const float trm_depth = b->trem_amt;
-    const float trm_hz    = 0.8f * pocki_exp2f(b->trem_p1 * 4.1f); /* 0.8 .. 13.7 Hz */
-    const float trm_inc   = trm_hz * dt;
-    const float trm_pan   = b->trem_p2;
+    /* TREM parameters + span-start complex phasor LFO */
+    float trm_depth = 0.0f, trm_inc = 0.0f;
+    float tr_re = 1.0f, tr_im = 0.0f, tr_dr = 1.0f, tr_di = 0.0f;
+    float tr_pan_c = 1.0f, tr_pan_s = 0.0f;
+    if (do_trem) {
+        trm_depth = b->trem_amt;
+        float trm_hz = 0.8f * pocki_exp2f(b->trem_p1 * 4.1f); /* 0.8 .. 13.7 Hz */
+        trm_inc   = trm_hz * dt;
+        float tw = b->trem_phase * POCKI_TWO_PI, tdw = trm_inc * POCKI_TWO_PI;
+        tr_re = pocki_cosf(tw); tr_im = pocki_sinf(tw);
+        tr_dr = pocki_cosf(tdw); tr_di = pocki_sinf(tdw);
+        float pan_w = 0.5f * b->trem_p2 * POCKI_TWO_PI;
+        tr_pan_c = pocki_cosf(pan_w);
+        tr_pan_s = pocki_sinf(pan_w);
+    }
 
     /* GATE parameters: p0=DEPTH, p1=PATTERN (0..4), p2=SMOOTH */
-    const float gate_depth = b->gate_amt;
-    int gate_pat_i = (int)(b->gate_p1 * 4.99f);
-    if (gate_pat_i < 0) gate_pat_i = 0;
-    if (gate_pat_i > 4) gate_pat_i = 4;
-    const uint16_t gate_mask = GATE_MASKS[gate_pat_i];
-    const float gate_smooth_s = 0.0018f + b->gate_p2 * 0.028f;
-    const float gate_smooth_c = 1.0f - pocki_expf(-dt / gate_smooth_s);
+    float gate_depth = 0.0f, gate_smooth_c = 1.0f;
+    uint16_t gate_mask = 0xFFFFu;
+    uint64_t gate_beat_samps = 1u, gate_rem = 0u;
+    uint32_t gate_free_step = 0u;
+    if (do_gate) {
+        gate_depth = b->gate_amt;
+        int gate_pat_i = (int)(b->gate_p1 * 4.99f);
+        if (gate_pat_i < 0) gate_pat_i = 0;
+        if (gate_pat_i > 4) gate_pat_i = 4;
+        gate_mask = GATE_MASKS[gate_pat_i];
+        float gate_smooth_s = 0.0018f + b->gate_p2 * 0.028f;
+        gate_smooth_c = 1.0f - pocki_expf(-dt / gate_smooth_s);
+        if (!eng->playing) {
+            gate_beat_samps = (uint64_t)pocki_maxf(beat_sec * sr, 1.0f);
+            uint64_t pos4 = eng->sample_pos * 4u;
+            gate_free_step = (uint32_t)(pos4 / gate_beat_samps) & 15u;
+            gate_rem = pos4 % gate_beat_samps;
+        }
+    }
 
     /* ECHO parameters: p0=MIX, p1=TIME (5 BPM divisions), p2=FDBK */
-    static const float echo_divs[5] = { 0.50f, 0.75f, 1.00f, 1.50f, 2.00f };
-    int echo_div_i = (int)(b->echo_p1 * 4.99f);
-    if (echo_div_i < 0) echo_div_i = 0;
-    if (echo_div_i > 4) echo_div_i = 4;
-    float echo_tgt_l = pocki_clampf(echo_divs[echo_div_i] * beat_sec * sr, 64.0f,
-                                    (float)(POCKI_ECHO_MAX_SAMPLES - 4u));
-    float echo_tgt_r = pocki_maxf(48.0f, echo_tgt_l * (2.0f / 3.0f));
-    const float echo_fb = 0.12f + b->echo_p2 * 0.72f;
-    const float echo_wt = 0.16f + b->echo_amt * 0.62f;
-    if (ec->delay_l_cur < 32.0f) {
-        ec->delay_l_cur = echo_tgt_l;
-        ec->delay_r_cur = echo_tgt_r;
+    float echo_tgt_l = ec->delay_l_cur, echo_tgt_r = ec->delay_r_cur;
+    float echo_fb = 0.12f, echo_wt = 0.16f;
+    if (do_echo) {
+        static const float echo_divs[5] = { 0.50f, 0.75f, 1.00f, 1.50f, 2.00f };
+        int echo_div_i = (int)(b->echo_p1 * 4.99f);
+        if (echo_div_i < 0) echo_div_i = 0;
+        if (echo_div_i > 4) echo_div_i = 4;
+        echo_tgt_l = pocki_clampf(echo_divs[echo_div_i] * beat_sec * sr, 64.0f,
+                                  (float)(POCKI_ECHO_MAX_SAMPLES - 4u));
+        echo_tgt_r = pocki_maxf(48.0f, echo_tgt_l * (2.0f / 3.0f));
+        echo_fb = 0.12f + b->echo_p2 * 0.72f;
+        echo_wt = 0.16f + b->echo_amt * 0.62f;
+        if (ec->delay_l_cur < 32.0f) {
+            ec->delay_l_cur = echo_tgt_l;
+            ec->delay_r_cur = echo_tgt_r;
+        }
     }
 
     /* SPACE & SHIMMER send levels */
     const float sp_send  = 0.16f + b->space_amt   * 0.62f;
     const float shm_send = 0.18f + b->shimmer_amt * 0.68f;
 
-    /* Audio-rate sidechain PUMP parameters */
+    /* Audio-rate sidechain PUMP parameters (coeffs precomputed in pocki_init) */
     const uint8_t p_lvl   = (b->pump_level >= 2u && b->pump_level <= 4u) ? b->pump_level : 0u;
     const float   p_depth = PUMP_DEPTHS[p_lvl];
     const float   p_rec   = (p_lvl && pump_fallback)
         ? pocki_minf(PUMP_RECOVS[p_lvl], beat_sec * 0.9f)
         : PUMP_RECOVS[p_lvl];
-    const float   p_inv_rec = (p_rec > 0.001f) ? (1.0f / p_rec) : 1.0f;
-    const float   p_atk_c   = 1.0f - pocki_expf(-dt / 0.0010f);
-    const float   p_rel_c   = 1.0f - pocki_expf(-dt / 0.0060f);
+    const float   p_inv_rec = (p_lvl && p_rec > 0.001f) ? (1.0f / p_rec) : 1.0f;
+    const float   p_atk_c   = eng->pump_atk_c;
+    const float   p_rel_c   = eng->pump_rel_c;
 
     /* Pull hot state into registers */
     float vol_now    = b->vol_now;
@@ -488,8 +584,8 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
             pocki_svf_step(&b->hpf_svf_l, xl, NULL, NULL, &fl);
             pocki_svf_step(&b->hpf_svf_r, xr, NULL, NULL, &fr);
             if (hpf_sat > 1.02f) {
-                fl = pocki_tanhf(fl * hpf_sat) / (0.65f + 0.35f * hpf_sat);
-                fr = pocki_tanhf(fr * hpf_sat) / (0.65f + 0.35f * hpf_sat);
+                fl = pocki_tanhf(fl * hpf_sat) * hpf_inv_sat;
+                fr = pocki_tanhf(fr * hpf_sat) * hpf_inv_sat;
             }
             xl += (fl - xl) * hpf_wet;
             xr += (fr - xr) * hpf_wet;
@@ -502,8 +598,8 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
             pocki_svf_step(&b->tone_svf_l, xl, &fl, NULL, NULL);
             pocki_svf_step(&b->tone_svf_r, xr, &fr, NULL, NULL);
             if (tone_sat > 1.02f) {
-                fl = pocki_tanhf(fl * tone_sat) / (0.65f + 0.35f * tone_sat);
-                fr = pocki_tanhf(fr * tone_sat) / (0.65f + 0.35f * tone_sat);
+                fl = pocki_tanhf(fl * tone_sat) * tone_inv_sat;
+                fr = pocki_tanhf(fr * tone_sat) * tone_inv_sat;
             }
             xl += (fl - xl) * tone_wet;
             xr += (fr - xr) * tone_wet;
@@ -558,10 +654,10 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
         /* 2C. GRIT: TAPE (warm asymmetric tape saturation + stereo wow/flutter + vintage age LP) */
         if (do_tape) {
             tap_wet += (tap_tgt - tap_wet) * wet_step;
-            tap_lfo += tape_f_inc; if (tap_lfo >= 1.0f) tap_lfo -= 1.0f;
-            tap_wow += tape_w_inc; if (tap_wow >= 1.0f) tap_wow -= 1.0f;
-            float mod_l = 0.65f * pocki_sinf(tap_wow * POCKI_TWO_PI) + 0.35f * pocki_sinf(tap_lfo * POCKI_TWO_PI);
-            float mod_r = 0.65f * pocki_sinf((tap_wow + 0.06f) * POCKI_TWO_PI) + 0.35f * pocki_cosf(tap_lfo * POCKI_TWO_PI);
+            float ntf = tf_re * tf_dr - tf_im * tf_di; tf_im = tf_re * tf_di + tf_im * tf_dr; tf_re = ntf;
+            float ntw = tw_re * tw_dr - tw_im * tw_di; tw_im = tw_re * tw_di + tw_im * tw_dr; tw_re = ntw;
+            float mod_l = 0.65f * tw_im + 0.35f * tf_im;
+            float mod_r = 0.65f * (tw_im * 0.929776486f + tw_re * 0.368124553f) + 0.35f * tf_re;
             md->tape_l[tap_wp] = b->tape_on ? xl : 0.0f;
             md->tape_r[tap_wp] = b->tape_on ? xr : 0.0f;
             float dl = mod_read_frac(md->tape_l, tap_mask, tap_wp, tape_base + mod_l * tape_depth);
@@ -605,10 +701,9 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
         /* 4A. MOD: CHORUS (quadrature +/-90 deg dual-tap stereo modulated delay) */
         if (do_chorus) {
             cho_wet += (cho_tgt - cho_wet) * wet_step;
-            cho_ph += cho_inc;
-            if (cho_ph >= 1.0f) cho_ph -= 1.0f;
-            float lfo_l = pocki_sinf(cho_ph * POCKI_TWO_PI);
-            float lfo_r = pocki_cosf(cho_ph * POCKI_TWO_PI);
+            float nch = ch_re * ch_dr - ch_im * ch_di; ch_im = ch_re * ch_di + ch_im * ch_dr; ch_re = nch;
+            float lfo_l = ch_im;
+            float lfo_r = ch_re;
             float dl = mod_read_frac(md->chorus_l, cho_mask, cho_wp, cho_base + lfo_l * cho_depth);
             float dr = mod_read_frac(md->chorus_r, cho_mask, cho_wp, cho_base + lfo_r * cho_depth);
             float feed_scale = b->chorus_on ? 1.0f : 0.0f;
@@ -629,10 +724,9 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
         /* 4B. MOD: FLANGE (short 0.35-6 ms stereo jet comb delay with resonant feedback) */
         if (do_flange) {
             flg_wet += (flg_tgt - flg_wet) * wet_step;
-            flg_ph += flg_inc;
-            if (flg_ph >= 1.0f) flg_ph -= 1.0f;
-            float s_l = 0.5f + 0.5f * pocki_sinf(flg_ph * POCKI_TWO_PI);
-            float s_r = 0.5f + 0.5f * pocki_cosf(flg_ph * POCKI_TWO_PI);
+            float nfl = fl_re * fl_dr - fl_im * fl_di; fl_im = fl_re * fl_di + fl_im * fl_dr; fl_re = nfl;
+            float s_l = 0.5f + 0.5f * fl_im;
+            float s_r = 0.5f + 0.5f * fl_re;
             float dl = mod_read_frac(md->flange_l, flg_mask, flg_wp, flg_min + s_l * flg_span);
             float dr = mod_read_frac(md->flange_r, flg_mask, flg_wp, flg_min + s_r * flg_span);
             float feed_scale = b->flange_on ? 1.0f : 0.0f;
@@ -653,16 +747,10 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
         /* 4C. MOD: PHASER (4-stage stereo allpass notch sweep with resonant feedback) */
         if (do_phaser) {
             phs_wet += (phs_tgt - phs_wet) * wet_step;
-            phs_ph += phs_inc;
-            if (phs_ph >= 1.0f) phs_ph -= 1.0f;
-            float lfo_l = 0.5f + 0.5f * pocki_sinf(phs_ph * POCKI_TWO_PI);
-            float lfo_r = 0.5f + 0.5f * pocki_cosf(phs_ph * POCKI_TWO_PI);
-            float f_l = 220.0f * pocki_exp2f(lfo_l * 4.2f * phs_depth);
-            float f_r = 220.0f * pocki_exp2f(lfo_r * 4.2f * phs_depth);
-            float w_l = pocki_clampf(POCKI_PI * f_l * dt, 0.005f, 0.9f);
-            float w_r = pocki_clampf(POCKI_PI * f_r * dt, 0.005f, 0.9f);
-            float a_l = (1.0f - w_l) / (1.0f + w_l);
-            float a_r = (1.0f - w_r) / (1.0f + w_r);
+            float a_l = phs_al;
+            float a_r = phs_ar;
+            phs_al += phs_al_step;
+            phs_ar += phs_ar_step;
 
             float yl = pocki_clampf(xl + phs_fbl * phs_fb, -2.0f, 2.0f);
             float yr = pocki_clampf(xr + phs_fbr * phs_fb, -2.0f, 2.0f);
@@ -700,10 +788,9 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
         /* 4E. MOD: TREM (stereo tremolo & quadrature auto-pan) */
         if (do_trem) {
             trm_wet += (trm_tgt - trm_wet) * wet_step;
-            trm_ph += trm_inc;
-            if (trm_ph >= 1.0f) trm_ph -= 1.0f;
-            float s_l = 0.5f + 0.5f * pocki_sinf(trm_ph * POCKI_TWO_PI);
-            float s_r = 0.5f + 0.5f * pocki_sinf((trm_ph + 0.5f * trm_pan) * POCKI_TWO_PI);
+            float ntr = tr_re * tr_dr - tr_im * tr_di; tr_im = tr_re * tr_di + tr_im * tr_dr; tr_re = ntr;
+            float s_l = 0.5f + 0.5f * tr_im;
+            float s_r = 0.5f + 0.5f * (tr_im * tr_pan_c + tr_re * tr_pan_s);
             float g_l = 1.0f - trm_depth * trm_wet * (1.0f - s_l);
             float g_r = 1.0f - trm_depth * trm_wet * (1.0f - s_r);
             xl *= g_l;
@@ -722,9 +809,13 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
                 if (sub > 3u) sub = 3u;
                 bar_step = (beat_i * 4u + sub) & 15u;
             } else {
-                /* Stopped: free-run from the engine clock */
-                bar_step = (uint32_t)(((uint64_t)(eng->sample_pos + n) * 4u) /
-                           (uint64_t)pocki_maxf(beat_sec * sr, 1.0f)) & 15u;
+                /* Stopped: free-run accumulator (0 64-bit divisions per sample) */
+                bar_step = gate_free_step;
+                gate_rem += 4u;
+                while (gate_rem >= gate_beat_samps) {
+                    gate_rem -= gate_beat_samps;
+                    gate_free_step = (gate_free_step + 1u) & 15u;
+                }
             }
             float step_open = ((gate_mask >> bar_step) & 1u) ? 1.0f : 0.0f;
             float tgt_g = 1.0f - gate_depth * (1.0f - step_open);
@@ -807,6 +898,25 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
 
         mix_l[n] += xl;
         mix_r[n] += xr;
+    }
+
+    /* Advance scalar LFO phases once per span (zero phasor drift) */
+    const float f_frames = (float)frames;
+    if (do_tape) {
+        tap_lfo += tape_f_inc * f_frames; tap_lfo -= pocki_floorf(tap_lfo);
+        tap_wow += tape_w_inc * f_frames; tap_wow -= pocki_floorf(tap_wow);
+    }
+    if (do_chorus) {
+        cho_ph += cho_inc * f_frames; cho_ph -= pocki_floorf(cho_ph);
+    }
+    if (do_flange) {
+        flg_ph += flg_inc * f_frames; flg_ph -= pocki_floorf(flg_ph);
+    }
+    if (do_phaser) {
+        phs_ph += phs_inc * f_frames; phs_ph -= pocki_floorf(phs_ph);
+    }
+    if (do_trem) {
+        trm_ph += trm_inc * f_frames; trm_ph -= pocki_floorf(trm_ph);
     }
 
     /* Commit state back to engine structs */

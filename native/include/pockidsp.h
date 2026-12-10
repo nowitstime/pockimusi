@@ -134,6 +134,20 @@ POCKI_API uint32_t pocki_fx_count(void);
 POCKI_API int      pocki_init(PockiEngine *eng, float sample_rate, uint32_t seed);
 POCKI_API void     pocki_reset(PockiEngine *eng);
 
+/* The pre-rendered drum bank as one blob, kept between launches so pocki_init
+ * needn't render it again (most of its time). After a first pocki_init:
+ * pocki_pcm_bank_blob_size() bytes from pocki_pcm_bank_export(). Next launch,
+ * on a fresh arena BEFORE pocki_init: pocki_pcm_bank_import() returns 1 if
+ * the blob is whole and for this sample rate (pocki_init then keeps it), 0
+ * otherwise (pocki_init renders the bank as usual). Only hand a blob back to
+ * the same library build that made it. */
+POCKI_API uint32_t pocki_pcm_bank_blob_size(const PockiEngine *eng);
+POCKI_API uint32_t pocki_pcm_bank_export(const PockiEngine *eng, void *out, uint32_t cap);
+POCKI_API int      pocki_pcm_bank_import(PockiEngine *eng, const void *blob, uint32_t len,
+                                         float sample_rate);
+POCKI_API int      pocki_pcm_bank_copy(PockiEngine *dst, const PockiEngine *src,
+                                       float sample_rate);
+
 /* Lock-free command queue (at_sample == 0 means ASAP / next block offset 0).
  * Returns 1 on success, 0 if queue full. */
 POCKI_API int pocki_cmd_note_on(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,
@@ -181,10 +195,17 @@ POCKI_API void pocki_bench_setup_heavy(PockiEngine *eng);
 /* Optional native audio output shim (Shim B: miniaudio.h).
  * Available in desktop/PortMaster shared libs; stubbed out on wasm32/MCU. */
 POCKI_API int  pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames);
+/* Open the device on a helper thread and return at once (1: taken). Then
+ * pocki_host_start_status(): 0 still opening, 1 running, -1 failed. */
+POCKI_API int  pocki_host_start_async(PockiEngine *eng, float sample_rate, uint32_t period_frames);
+POCKI_API int  pocki_host_start_status(void);
+POCKI_API int  pocki_host_open_ms(void);
 POCKI_API void pocki_host_stop(void);
 POCKI_API int  pocki_host_is_running(void);
 POCKI_API int  pocki_host_poll(void);
 POCKI_API const char *pocki_host_backend_name(void);
+/* The open sound device: backend, rate, format, periods x frames, buffer ms */
+POCKI_API const char *pocki_host_describe(void);
 
 #ifdef __cplusplus
 }

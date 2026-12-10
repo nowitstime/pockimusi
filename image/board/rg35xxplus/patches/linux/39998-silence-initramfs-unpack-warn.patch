@@ -1,0 +1,13 @@
+diff --git a/init/initramfs.c b/init/initramfs.c
+index 3cee8b50a..f7db6a66f 100644
+--- a/init/initramfs.c
++++ b/init/initramfs.c
+@@ -737,7 +737,7 @@ static void __init unpack_initramfs(async_cookie_t cookie)
+ #ifdef CONFIG_BLK_DEV_RAM
+ 		populate_initrd_image(err);
+ #else
+-		printk(KERN_EMERG "Initramfs unpacking failed: %s\n", err);
++		printk(KERN_DEBUG "Initramfs unpacking failed: %s\n", err);
+ #endif
+ 	}
+ }

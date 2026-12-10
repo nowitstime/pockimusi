@@ -1,0 +1,20 @@
+From: Pockimusi appliance image
+Subject: [PATCH] lj_prng: do not block on getrandom() before the kernel crng is ready
+
+lua_newstate() seeds LuaJIT's PRNG with getrandom(..., 0), which blocks
+until the kernel crng is initialised. On the RG35XX Plus with no seed that
+is ~3 s after boot, and LOVE cannot start until then. GRND_INSECURE (Linux
+5.6+) returns at once; the seed only randomises JIT/hash choices.
+
+---
+--- a/src/lj_prng.c
++++ b/src/lj_prng.c
+@@ -207,7 +207,7 @@
+ 
+ #if LJ_TARGET_LINUX && defined(SYS_getrandom)
+ 
+-  if (syscall(SYS_getrandom, rs->u, sizeof(rs->u), 0) == (long)sizeof(rs->u))
++  if (syscall(SYS_getrandom, rs->u, sizeof(rs->u), 0x0004 /* GRND_INSECURE: never block at boot */) == (long)sizeof(rs->u))
+     goto ok;
+ 
+ #elif LJ_TARGET_HAS_GETENTROPY

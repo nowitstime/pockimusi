@@ -60,6 +60,7 @@ function Display:load()
     if data.font then Fonts:setByName(data.font) end
     if data.audioEngine then self.audioEngine = data.audioEngine end
     if data.audioShim then self.audioShim = data.audioShim end
+    self.audioBlock = data.audioBlock
     self.mockOpts = data.mockOpts
     self.recent = data.recent
 end
@@ -157,7 +158,7 @@ end
 function Display:snapPoint(x, y)
     local g = love.graphics
     if not (g.transformPoint and g.inverseTransformPoint) then return x, y end
-    local d = dpiScale()
+    local d = self._dpi or dpiScale()
     local sx, sy = g.transformPoint(x, y)
     if not sy then return x, y end
     sx = math_floor(sx * d + 0.5) / d
@@ -208,7 +209,9 @@ function Display:draw(drawFn)
         return
     end
 
-    local px = self.scale * dpiScale()       -- screen pixels per layout pixel
+    local d = dpiScale()
+    self._dpi = d
+    local px = self.scale * d                -- screen pixels per layout pixel
     self:setFontScale(px)
     -- At exactly 1:1 every layout position is already a whole pixel
     self.snap = math.abs(px - 1) > 0.001
@@ -225,8 +228,12 @@ function Display:draw(drawFn)
     love.graphics.pop()
 end
 
+-- Zero-allocation scissor clip stack
+local clipStack = {}
+local clipTop = 0
+
 -- Clip what is drawn next to a rectangle of the 640x480 picture (inside any
--- clip already set). Returns what to hand back to popClip.
+-- clip already set). Returns an integer token to hand back to popClip.
 function Display:pushClip(x, y, w, h)
     local px, py, pw, ph = love.graphics.getScissor()
     if self.onCanvas then
@@ -235,12 +242,34 @@ function Display:pushClip(x, y, w, h)
         local s = self.scale or 1
         love.graphics.intersectScissor((self.offsetX or 0) + x * s, (self.offsetY or 0) + y * s, w * s, h * s)
     end
-    return { px, py, pw, ph }
+    local idx = clipTop * 4
+    clipStack[idx + 1] = px
+    clipStack[idx + 2] = py
+    clipStack[idx + 3] = pw
+    clipStack[idx + 4] = ph
+    clipTop = clipTop + 1
+    return clipTop
 end
 
 function Display:popClip(prev)
-    if prev and prev[1] then
-        love.graphics.setScissor(prev[1], prev[2], prev[3], prev[4])
+    if type(prev) == "table" then
+        if prev[1] then
+            love.graphics.setScissor(prev[1], prev[2], prev[3], prev[4])
+        else
+            love.graphics.setScissor()
+        end
+        return
+    end
+    if clipTop <= 0 then
+        love.graphics.setScissor()
+        return
+    end
+    local target = (type(prev) == "number" and prev >= 1 and prev <= clipTop) and prev or clipTop
+    clipTop = target - 1
+    local idx = clipTop * 4
+    local px = clipStack[idx + 1]
+    if px then
+        love.graphics.setScissor(px, clipStack[idx + 2], clipStack[idx + 3], clipStack[idx + 4])
     else
         love.graphics.setScissor()
     end

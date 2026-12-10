@@ -489,8 +489,9 @@ function Chrome:drawCornersTopBar()
     local door = self.mockOpt and self.mockOpt.DOOR or "OFF"
     local capW = (door == "ON") and (self:drawUnifiedCap(0, { "START" }, C.MUTED, true) + 9) or 0
     local room = rx - lx - 16 - capW
-    local withChord = self:drawTopMiddle(0, true, true) <= room
-    local w = self:drawTopMiddle(0, withChord, true) + capW
+    local wChord = self:drawTopMiddle(0, true, true)
+    local withChord = wChord <= room
+    local w = (withChord and wChord or self:drawTopMiddle(0, false, true)) + capW
     local x = self:topMiddleLeft(lx, rx, w) + capW
     self:drawTempoDoor(x, capW, door, mode)
     self:drawTopMiddle(x, withChord)

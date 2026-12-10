@@ -36,6 +36,11 @@ local function stageKind(self, mode, Menu)
     return nil
 end
 
+local RIPPLE_BTNS = {
+    { "X", 538, 134, 24 }, { "Y", 484, 188, 24 }, { "A", 592, 188, 24 }, { "B", 538, 242, 24 },
+    { "UP", 102, 133, 8 }, { "DOWN", 102, 243, 8 }, { "LEFT", 47, 188, 8 }, { "RIGHT", 157, 188, 8 },
+}
+
 -- Called once per frame before the stage: notes a page change and new presses
 function Chrome:motionUpdate()
     local now = love.timer.getTime()
@@ -56,14 +61,12 @@ function Chrome:motionUpdate()
     if not motionOn(self) then self.ripples = nil; return end
     self.ripples = self.ripples or {}
     if Menu and Menu.open then return end
-    local face = { X = { 538, 134 }, Y = { 484, 188 }, A = { 592, 188 }, B = { 538, 242 } }
-    local dirs = { UP = { 102, 133 }, DOWN = { 102, 243 }, LEFT = { 47, 188 }, RIGHT = { 157, 188 } }
     local col = self:trackColor(Looper.activeTrack)
-    for btn, p in pairs(face) do
-        if Input.pressed[btn] then self.ripples[#self.ripples + 1] = { x = p[1], y = p[2], t0 = now, col = col, r = 24 } end
-    end
-    for btn, p in pairs(dirs) do
-        if Input.pressed[btn] then self.ripples[#self.ripples + 1] = { x = p[1], y = p[2], t0 = now, col = col, r = 8 } end
+    for i = 1, #RIPPLE_BTNS do
+        local b = RIPPLE_BTNS[i]
+        if Input.pressed[b[1]] then
+            self.ripples[#self.ripples + 1] = { x = b[2], y = b[3], t0 = now, col = col, r = b[4] }
+        end
     end
 end
 
