@@ -1,0 +1,63 @@
+name: Appliance image
+
+# Builds the RG35XX Plus SD card image (image/, Buildroot) and uploads it as
+# a workflow artifact. Releases come later (docs/APPLIANCE_IMAGE.md).
+on:
+  push:
+    branches: [main]
+    paths: ["image/**", ".github/workflows/image.yml"]
+  pull_request:
+    paths: ["image/**", ".github/workflows/image.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUILDROOT_VERSION: "2026.11"
+
+jobs:
+  rg35xxplus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bc bison flex cpio rsync file unzip \
+            swig libssl-dev libgnutls28-dev python3-dev
+
+      - name: Cache downloads and ccache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .buildroot-dl
+            .buildroot-ccache
+          key: buildroot-${{ env.BUILDROOT_VERSION }}-${{ hashFiles('image/**') }}
+          restore-keys: buildroot-${{ env.BUILDROOT_VERSION }}-
+
+      - name: Get Buildroot
+        run: |
+          mkdir -p /tmp/br
+          curl -sSfL "https://buildroot.org/downloads/buildroot-${BUILDROOT_VERSION}.tar.xz" \
+            | tar xJ -C /tmp/br
+
+      - name: Build
+        run: |
+          make -C /tmp/br/buildroot-${BUILDROOT_VERSION} BR2_EXTERNAL=$PWD/image O=$PWD/image-out rg35xxplus_defconfig
+          make -C /tmp/br/buildroot-${BUILDROOT_VERSION} BR2_EXTERNAL=$PWD/image O=$PWD/image-out all
+
+      - name: Compress image
+        run: |
+          cd image-out/images
+          gzip -9 -k pockimusi-rg35xxplus.img
+          ls -la
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pockimusi-rg35xxplus-img
+          path: image-out/images/pockimusi-rg35xxplus.img.gz
+          compression-level: 0
