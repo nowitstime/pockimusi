@@ -84,6 +84,7 @@ local Menu = {
         { id = "OPT", key = "CHSTARS",  label = "CHORDS: STARS",  hint = "TRACK C: THE LANE'S CHORDS DRAWN AS A CONSTELLATION ON THE D-PAD" },
         { id = "OPT", key = "CHFIT",    label = "CHORDS: FIT",    hint = "TRACK C: THE D-PAD LIGHTS THE CHORDS THAT FIT WHERE B WRITES" },
         { id = "OPT", key = "CHDPAD",   label = "CHORDS: D-PAD",  hint = "TRACK C: THE D-PAD SHOWS CHORD NAMES OR NUMERALS" },
+        { id = "OPT", key = "LEADSKY",  label = "LEAD: NOTE SKY", hint = "LEAD'S LOWER BOX: STARS FLY IN AND PLAY AT THE LEFT EDGE (FIVE LOOKS), OR THE OLD PITCH TRACE" },
         { id = "AUDIO_BENCH",           label = "AUDIO BENCH",    hint = "V2 C99 DSP BENCHMARK & DIAGNOSTICS" },
         { id = "SOUND_CHECK",           label = "SOUND CHECK",    hint = "A/B EVERY SOUND, V1 VS V2" },
         { id = "AUDIO_ENGINE",          label = "AUDIO ENGINE",   hint = "V2 (DEFAULT) OR V1 ON NEXT BOOT" },

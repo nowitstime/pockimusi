@@ -551,6 +551,22 @@ function Lead:startVoice(ev, state, track, semis, glideFrom)
     })
 end
 
+-- Every note that sounds, live or playback, lands on the note sky's edge
+-- (testing: LEAD: NOTE SKY); the last few are kept with their time
+function Lead:noteOn(ev, state, track, isPlayback)
+    Bass.noteOn(self, ev, state, track, isPlayback)
+    local hits = state.skyHits
+    if not hits then hits = {}; state.skyHits = hits end
+    local semis = ev.semis or 0
+    if isPlayback and state.follow and ev.degree then
+        local p = state.playing and state.playing[ev]
+        if p then semis = p.semis end
+    end
+    local vel = ev.vel or 0.8
+    hits[#hits + 1] = { t = state.skyClock or 0, semis = semis, deg = ev.degree or 1, accent = vel >= 0.9 }
+    if #hits > 8 then table.remove(hits, 1) end
+end
+
 -- ---------------------------------------------------------------------------
 -- Live input
 -- ---------------------------------------------------------------------------
@@ -613,6 +629,7 @@ function Lead:updateInput(dt, state, track, play, hold)
     local both = Input.down.L1 and Input.down.R1
     local octave = both and 0 or ((Input.down.L1 and -1 or 0) + (Input.down.R1 and 1 or 0))
     state.arpDouble = both and true or false
+    state.liveOctave = octave             -- (the note sky's coming arp steps)
     local chordNow = state.follow and Harmony:chordAt(Looper.tick, self.CHORD_LOOKAHEAD) or nil
 
     self:forgetFinished(state)
@@ -850,6 +867,7 @@ end
 
 function Lead:updateVisuals(dt, state, controlsBlocked, isActive)
     Bass.updateVisuals(self, dt, state)
+    state.skyClock = (state.skyClock or 0) + dt   -- the note sky's clock (seconds)
     if not isActive or controlsBlocked then
         state.arpBtn, state.arpSkip, state.arpPos = nil, nil, nil
         state.arpLastWasSlide = false

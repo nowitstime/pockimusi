@@ -62,6 +62,9 @@ Chrome.MOCK_OPTS = {
     CHSTARS  = { "ON", "OFF" },
     CHFIT    = { "ON", "OFF" },
     CHDPAD   = { "NAMES", "NUMERALS" },
+    -- Lead's lower box (2026-12-10): the old pitch trace, or stars that fly
+    -- in from the right and play at the left edge, in five looks
+    LEADSKY  = { "POLISHED", "LANES", "MOON", "WARP", "GRID", "TRACE" },
 }
 
 Chrome.MOCK_OPT_ORDER = {
@@ -71,6 +74,7 @@ Chrome.MOCK_OPT_ORDER = {
     "HINTS", "LAYOUT", "FILL", "DOOR", "TOASTS", "TRACKC", "TOPBAR",
     "STAR", "LINE", "CLOCKHINT", "UNDOHINT",
     "CHVIEW", "CHX", "CHSTARS", "CHFIT", "CHDPAD",
+    "LEADSKY",
 }
 
 Chrome.mockOpt = {
@@ -86,6 +90,7 @@ Chrome.mockOpt = {
     TOPBAR = "PULSE", STAR = "ONE", LINE = "ON", CLOCKHINT = "IDLE",
     UNDOHINT = "TAKE",
     CHVIEW = "ORBIT", CHX = "LIST", CHSTARS = "ON", CHFIT = "ON", CHDPAD = "NAMES",
+    LEADSKY = "POLISHED",
 }
 
 Chrome.MOCK_WING_QUIET = { 0.54, 0.58, 0.66, 1.0 }

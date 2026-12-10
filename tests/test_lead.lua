@@ -457,6 +457,26 @@ return {
         H.eq(semisOf(arp(M, L, "X", 6)), "19 16 12 7 4 0", "RUSH runs down from an octave up")
     end },
 
+    { "note sky: played notes land on the edge; every look draws with recorded and coming notes", function()
+        local M, L, st = boot()
+        local Chrome = require("src.ui.chrome")
+        H.tap("L2"); arp(M, L, "A", 8); H.tap("L2")
+        H.truthy(st.skyHits and #st.skyHits > 0, "live notes recorded as sky hits")
+        H.truthy(st.skyClock and st.skyClock > 0, "the sky's clock runs")
+        local before = #st.skyHits
+        H.play(0.5)
+        H.truthy(#st.skyHits >= math.min(8, before), "playback lands too")
+        local def = M.Instruments:getDefinition("lead")
+        H.hold("Y"); H.play(0.1)
+        for _, look in ipairs(Chrome.MOCK_OPTS.LEADSKY) do
+            Chrome:setMockOpt("LEADSKY", look)
+            local ok, err = pcall(function() love.draw() end)
+            H.truthy(ok, "draws " .. look .. ": " .. tostring(err))
+        end
+        H.release("Y"); H.play(0.05)
+        Chrome:setMockOpt("LEADSKY", "POLISHED")
+    end },
+
     { "face labels and action labels follow the active ARP STYLE", function()
         local M, L, st = boot()
         local def = M.Instruments:getDefinition("lead")
