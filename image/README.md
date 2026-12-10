@@ -49,7 +49,9 @@ Use a **spare** microSD card. Your muOS card stays as it is: going back is just 
      - **Low battery (≤ 3 %, not charging):** saves and turns off.
      - **Headphones:** the speaker turns off while headphones are plugged in.
      - Volume and brightness are saved in `POCKIMUSI/conf/system.txt`; daemon log is `POCKIMUSI/logs/powerd.txt`.
-   - **CPU speed:** full speed while starting, then the `schedutil` governor 15 s after launch. To keep full speed, put the word `performance` in `POCKIMUSI/conf/governor.txt`.
+   - **Time zone:** put a POSIX TZ string in `POCKIMUSI/conf/timezone.txt`, e.g. `CST6CDT,M3.2.0,M11.1.0` for US Central (no file: UTC). Pockimusi uses it for "saved at" times and per-day stats.
+   - **Debugging:** `POCKIMUSI/logs/perf.txt` has CPU/GPU speed, temperature and `top` 10 s and 30 s after launch. With the word `strace` in `POCKIMUSI/conf/debug.txt`, the app's start is traced to `logs/strace.txt`.
+   - **CPU speed:** full speed while starting, then the `schedutil` governor 15 s after launch, with a floor of about 1 GHz. The GPU is capped at 600 MHz, as ROCKNIX does. To keep full speed, put the word `performance` in `POCKIMUSI/conf/governor.txt`.
    - **Update the app:** copy a newer `Pockimusi.love` to the root of the `POCKIMUSI` drive. It wins over the built-in copy.
    - **Saves & shader cache:** `POCKIMUSI/conf/love/pockimusi/` (saves) and `POCKIMUSI/cache/mesa/` (Mesa shader cache so boots after the first skip shader compiles).
    - **Logs:** `POCKIMUSI/logs/boot.txt` (system + `dmesg`, plus boot times counted from power-on and from kernel start), `POCKIMUSI/logs/pockimusi.txt` (app output), and `POCKIMUSI/logs/powerd.txt` (system keys daemon). If the app exits with an error, the tail of its log stays on screen for 20 s before powering off.
