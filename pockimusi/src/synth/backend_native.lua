@@ -176,7 +176,10 @@ function BackendNative:init(facade, opts)
     self._customSent = nil
     self._hasCustomCmd = nil
 
+    local clock = love and love.timer and love.timer.getTime
+    local tLib0 = clock and clock() or 0
     local lib, path = loadNativeLib()
+    local libMs = clock and (clock() - tLib0) * 1000.0 or 0
     if not lib then
         self._lastError = "libpockidsp not found"
         return false
@@ -213,6 +216,7 @@ function BackendNative:init(facade, opts)
     if bankSource == "render" then bankSaved = DrumBankCache.save(lib, self._eng, sr) end
     self._bankSaved = bankSaved
 
+    local tDev0 = clock and clock() or 0
     local wantShim = opts.shim or Config.NATIVE_AUDIO_SHIM or "queueable"
     local blockFrames = opts.blockFrames or Config.NATIVE_BLOCK_FRAMES or 256
     if opts.headless or wantShim == "headless" or not (love and love.timer) then
@@ -231,6 +235,10 @@ function BackendNative:init(facade, opts)
         end
     end
 
+    -- Opening the sound device can be slow (some codecs wait for the speaker
+    -- amplifier before the first sound): the log says where the time went
+    self._startMs = { lib = libMs, engine = self._initMs or 0, device = clock and (clock() - tDev0) * 1000.0 or 0 }
+
     if self._shimActive == "none" then
         facade.bootWarning = "AUDIO V2 SHIM FAILED (" .. tostring(self._lastError or "unknown") .. ") - CHECK AUDIO SHIM IN MENU"
     end
@@ -240,6 +248,8 @@ function BackendNative:init(facade, opts)
             tostring(self._bankSource), self._bankSaved and ", saved for next launch" or ""))
         print(string.format("[Pockimusi] native audio core ready (%s, shim=%s, arena=%d bytes)",
             tostring(path), self._shimActive, sz))
+        print(string.format("[Pockimusi] audio start: library %.0f ms, engine %.0f ms, sound device %.0f ms",
+            self._startMs.lib, self._startMs.engine, self._startMs.device))
     end
     return true
 end

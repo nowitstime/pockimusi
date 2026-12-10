@@ -78,6 +78,12 @@ function Prefs.write(state)
     if state.recent then
         text = text .. "recent=" .. table.concat(state.recent, ",") .. "\n"
     end
+    -- msaa=N is set by hand (conf.lua reads it before the window opens): keep it
+    if fs.getInfo and fs.read and fs.getInfo(Prefs.FILE) then
+        local okOld, old = pcall(fs.read, Prefs.FILE)
+        local msaa = okOld and type(old) == "string" and old:match("msaa=(%d+)")
+        if msaa then text = text .. "msaa=" .. msaa .. "\n" end
+    end
     local ok, written = pcall(fs.write, Prefs.FILE, text)
     return ok and written and true or false
 end

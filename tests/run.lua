@@ -37,6 +37,7 @@ local FILES = {
     "test_autosave",
     "test_migrate",
     "test_perf",
+    "test_perflog",
     "test_boottime",
     "test_osd",
     "test_stats",

@@ -32,6 +32,11 @@ return {
         H.eq(full, "[Pockimusi] boot timeline: device on 20.0s at launch, launcher to LÖVE 1.50s, code 0.03s, "
             .. "load 0.21s (audio 0.05s), first frame 0.02s, boot screen 6.40s, "
             .. "playable 8.20s after launch (28.2s after power-on)", "on the handheld")
+        H.eq(B.format({ launchUp = 2.0, confUp = 4.1, confDoneUp = 4.2, mainUp = 5.5, code = 0.16,
+            toPlayable = 0.2 }),
+            "[Pockimusi] boot timeline: device on 2.0s at launch, launcher to LÖVE 3.50s "
+            .. "(runtime start 2.10s, window 1.30s), code 0.16s, "
+            .. "playable 3.70s after launch (5.7s after power-on)", "conf.lua's marks split the start")
         H.eq(B.format({ mainUp = 21.5, code = 0.03, load = 0.21, frame = 0.02, toPlayable = 0.26 }),
             "[Pockimusi] boot timeline: code 0.03s, load 0.21s, first frame 0.02s, "
             .. "playable 0.26s after main.lua (21.8s after power-on)", "Linux without the launcher")

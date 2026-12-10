@@ -172,6 +172,12 @@ function Perf:update(dt)
     end
 end
 
+-- The whole app's CPU seconds so far (every thread), or nil where unknown
+function Perf:cpuSeconds()
+    if self._cpuReader == nil then self._cpuReader = makeCpuReader() end
+    return self._cpuReader and self._cpuReader() or nil
+end
+
 -- The overlay's two lines, e.g. { "60 FPS 16.7MS", "CPU 28%  BAT 84%+" }
 function Perf:lines()
     local out = { string.format("%d FPS %.1fMS", self.fps or 0, self.frameMs or 0) }

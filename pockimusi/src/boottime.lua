@@ -36,6 +36,8 @@ function M.mark(name) M.t[name] = now() end
 
 -- Pure: the timeline line from times in seconds (nil parts are left out)
 --   launchUp: device uptime when the launcher started (POCKIMUSI_UP0)
+--   confUp, confDoneUp: device uptime at the top of conf.lua and at the end
+--             of love.conf (conf.lua leaves them in love._pockiBoot)
 --   mainUp:   device uptime at the top of main.lua
 --   code, load, audio, frame, bootScreen: durations of each step
 --   toPlayable: main.lua -> playable
@@ -44,7 +46,17 @@ function M.format(p)
     local function add(fmt, ...) parts[#parts + 1] = string.format(fmt, ...) end
     local launchToMain = (p.launchUp and p.mainUp) and (p.mainUp - p.launchUp) or nil
     if p.launchUp then add("device on %.1fs at launch", p.launchUp) end
-    if launchToMain then add("launcher to LÖVE %.2fs", launchToMain) end
+    if launchToMain then
+        -- conf.lua's uptime marks split it: the runtime starting (libraries,
+        -- the .love opening) up to conf.lua, then the window and GPU set up
+        local start = (p.confUp and p.launchUp) and (p.confUp - p.launchUp) or nil
+        local window = (p.confDoneUp and p.mainUp) and (p.mainUp - p.confDoneUp) or nil
+        if start and window then
+            add("launcher to LÖVE %.2fs (runtime start %.2fs, window %.2fs)", launchToMain, start, window)
+        else
+            add("launcher to LÖVE %.2fs", launchToMain)
+        end
+    end
     if p.code then add("code %.2fs", p.code) end
     if p.load then
         if p.audio then add("load %.2fs (audio %.2fs)", p.load, p.audio)
@@ -78,8 +90,11 @@ function M.report()
     M.reported = true
     local t, tPlay = M.t, now()
     local env = os and os.getenv and os.getenv("POCKIMUSI_UP0")
+    local marks = love and love._pockiBoot or {}
     local line = M.format({
         launchUp   = tonumber(env or ""),
+        confUp     = marks.confUp,
+        confDoneUp = marks.confDoneUp,
         mainUp     = M.upMain,
         code       = span(M.tMain, t.load),
         load       = span(t.load, t.loaded),

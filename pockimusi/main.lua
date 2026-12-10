@@ -32,6 +32,7 @@ local Patterns    = require("src.patterns")
 local Song        = require("src.song")
 local Migrate     = require("src.migrate")
 local Osd         = require("src.osd")
+local PerfLog     = require("src.perflog")
 
 local math_min = math.min
 
@@ -97,6 +98,8 @@ function love.joystickadded() Input:refreshJoysticks() end
 function love.joystickremoved() Input:refreshJoysticks() end
 
 function love.update(dt)
+    PerfLog:frame(dt, Synth)   -- handheld: a smoothness line in the log every 5 s
+    PerfLog:beginUpdate()
     dt = math_min(dt, 0.05)
     Instruments:endDrawMemo()      -- rows shared within a draw are never reused after it
 
@@ -114,12 +117,15 @@ function love.update(dt)
     Autosave:update(dt)
     Stats:update(dt)
     Osd:update(dt)
+    PerfLog:endUpdate()
 end
 
 function love.draw()
+    PerfLog:beginDraw()
     Instruments:beginDrawMemo()
     Chrome:draw()
     Instruments:endDrawMemo()
+    PerfLog:endDraw()
     if not BootTime.reported then
         if not BootTime.t.frame then BootTime.mark("frame") end
         -- the app takes input once the boot screen (if on) is over
