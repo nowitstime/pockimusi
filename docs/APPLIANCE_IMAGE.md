@@ -8,7 +8,7 @@ Part of [FUTURE_PLANS.md](FUTURE_PLANS.md) §10 (Hardware). 🚧 **Started 2026-
 2. ✅ **Mainline card that boots.** Buildroot 2026.11 `br2-external` tree in [image/](../image/README.md): TF-A BL31, mainline U-Boot v2026.01 (ROCKNIX LPDDR4 settings + AXP717 charge-only boot), Linux 7.3.5 + ROCKNIX H700 patches + AXP717 power-off fix (`0x27`), LZ4 squashfs rootfs, `/sbin/pocki-init`.
 3. ✅ **Pockimusi runs.** Mesa Panfrost (+ persistent shader cache in `POCKIMUSI/cache/mesa`), SDL2 (KMS/DRM + button-only gamepad patch), LÖVE 11.5 (`image/package/love`), ALSA, controller mapping, saves on `POCKIMUSI`, and `pocki-powerd` (`image/package/pocki-powerd`) for power, volume, brightness, and 3 % low-battery shutdown.
 4. 🚧 **Review fixes, OSD pop-up, fast CI & kernel cleanup.** Fix runtime edge cases found in the review (Boot 1 ALSA contention, `pocki-powerd` shutdown/unmount race & repeat handling, FAT32 `fsck.fat`, SDL2 patch ordering), add a volume/brightness pop-up OSD in Pockimusi, split CI so app/init tweaks rebuild in ~1–2 min instead of 4+ hours, and trim orphaned kernel/Wi-Fi baggage.
-5. **Speed pass & release.** Verify headphone jack routing, off-state charging, `schedutil` governor, full kernel trim to hit ≤ 6 s boot, optional dev variant, CI release attachment + GPL `legal-info`.
+5. 🚧 **Speed pass & release.** Verify headphone jack routing, off-state charging, `schedutil` governor, full kernel trim to hit ≤ 6 s boot, optional dev variant, CI release attachment + GPL `legal-info`.
 
 **Goal:** an SD card image for the RG35XX Plus that boots straight into Pockimusi in **≤ 6 s** (stretch **4 s**). Today muOS takes ~30 s plus menus. The device becomes a single-purpose instrument: every button belongs to Pockimusi, and the power button means "save and turn off".
 
@@ -135,21 +135,25 @@ Issues found in the 2026-12-10 implementation review plus on-screen feedback for
 
 📱 **Done when:** CI assembles a `pocki-init` tweak in < 2 min; a fresh card boots straight into v2 `miniaudio` on Boot 1; volume and brightness buttons show the floating OSD over every page; no Wi-Fi firmware errors in `dmesg`; clean unmount on power-off; and clean `fsck.fat` recovery after a power pull.
 
-### Step 5 · Speed pass, hardware checks & release
+### Step 5 · Speed pass, hardware checks & release 🚧
+
+Started 2026-12-10. `[~]` = built into the image, waiting for the device check.
 
 - [ ] **Hardware verification:**
-  - Verify whether `sun4i-codec`'s `hp-det-gpios` (PI3) automatically mutes the internal speaker on headphone plug-in without PipeWire, or handle jack switching in `pocki-powerd`.
+  - [~] Headphone jack: `sun4i-codec` only toggles its "Headphone" DAPM pin on `hp-det` (PI3), so `pocki-powerd` now watches the "… Headphone Jack" input switch and turns the "Speaker" pin off while headphones are in. Check on device that the speaker goes quiet and comes back.
   - Verify off-state USB charging (U-Boot patch `0002`), including charging LED and deeply discharged battery behavior.
-  - Test power-button save + clean poweroff 20 times in a row and low-battery shutdown at ≤ 3 %.
+  - Test power-button save + clean poweroff 20 times in a row and low-battery shutdown at ≤ 3 %. Shutdown handoff is fixed: `pocki-powerd` saves, stops LÖVE and exits; PID 1 unmounts (`remount,ro` fallback) and powers off.
 - [ ] **Speed pass to ≤ 6 s (stretch 4 s):**
-  - `boot.cmd`: switch `loglevel=4 fbcon=nodefer` → `quiet loglevel=0`.
-  - Trim [linux.config](../image/board/rg35xxplus/linux.config) further to only H700/RG35XX Plus drivers (`CONFIG_MODULES=n` once everything needed is built in).
-  - Drop CPU governor from `performance` (during boot) to `schedutil` once Pockimusi is playing, and verify 0 xruns on the AUDIO BENCH page.
+  - [~] `boot.cmd`: `quiet loglevel=0` (dmesg is still in `boot.txt`).
+  - [~] U-Boot (`board/rg35xxplus/uboot.fragment`): load `boot.scr` directly instead of scanning with `distro_bootcmd` (kept as fallback); no `uboot.env` lookup on FAT.
+  - [~] Kernel trim (`board/rg35xxplus/linux-trim.fragment` on top of ROCKNIX's config): `CONFIG_MODULES=n`, `CONFIG_NET=n` (Wi-Fi, BT, netfilter, IPv6 gone), unused filesystems, PCI/MTD/SCSI/media, initrd, swap/zram, tracing; multi-core squashfs decompression. Next: cut further to only the H700/RG35XX Plus drivers once the timings show where the time goes.
+  - [~] CPU governor: `performance` while starting, `schedutil` 15 s after launch; one word in `POCKIMUSI/conf/governor.txt` overrides it. Verify 0 xruns on the AUDIO BENCH page.
+  - [~] Timing from power-on: `pocki-powerd --since-power-on` reads the arm64 system counter (counts from SoC reset, so it includes SPL/TF-A/U-Boot). `boot.txt` logs it at init start and before launch; `POCKIMUSI_UP0` is now init start. `boot.txt` is written in the background.
   - Re-measure cold boot with the Step 1 stopwatch + `boot timeline` log.
+  - Candidate: the AXP717 power-key "on" time (how long the key must be held before the PMIC turns on) counts in the stopwatch but not in any log. Find the register and shorten it if it is long.
 - [ ] **Dev loop & public release:**
-  - Optional dev variant: Wi-Fi + Dropbear SSH + `tools/deploy` script to push `Pockimusi.love` and restart without rebooting.
-  - Wire the fast image-assembly job into [.github/workflows/release.yml](../.github/workflows/release.yml) so releases attach `Pockimusi-RG35XXPlus.img.gz` automatically.
-  - Generate Buildroot `make legal-info` output for GPL source-distribution compliance on public releases.
+  - Optional dev variant: Wi-Fi + Dropbear SSH + `tools/deploy` script to push `Pockimusi.love` and restart without rebooting (needs its own fragment that turns networking back on).
+  - [x] [image.yml](../.github/workflows/image.yml) on a `v*` tag: waits for release.yml's `Pockimusi.love`, builds the image with it, runs `make legal-info`, and attaches `Pockimusi-RG35XXPlus.img.gz` + `pockimusi-rg35xxplus-legal-info.tar` to the release. Switch it to the fast assembly job once Step 4.3 lands.
   - Document original vs. Rev6 panel compatibility (or add Rev6 panel support if feasible).
 
 📱 **Done when:** power button, volume/brightness/headphone switching, and low-battery cutoff all pass on device, cold boot is ≤ 6 s, and a tagged release attaches a working downloadable `.img.gz`.

@@ -33,7 +33,7 @@ Downloads and target ccache go to `.buildroot-dl/` and `.buildroot-ccache/` at t
 
 Use a **spare** microSD card. Your muOS card stays as it is: going back is just swapping cards.
 
-1. Download `pockimusi-rg35xxplus.img.gz` from the **Appliance image** workflow artifacts (unzip the downloaded GitHub artifact `.zip` once to get the `.img.gz`).
+1. Download `Pockimusi-RG35XXPlus.img.gz` from a tagged release, or `pockimusi-rg35xxplus.img.gz` from the **Appliance image** workflow artifacts (unzip the downloaded GitHub artifact `.zip` once to get the `.img.gz`).
 2. Flash it with [Raspberry Pi Imager](https://www.raspberrypi.com/software/) (*Choose OS → Use custom*) or [balenaEtcher](https://etcher.balena.io/). Both take the `.img.gz` directly.
 3. Put this card in the RG35XX Plus boot slot (TF1) and press power.
 4. The device boots straight into Pockimusi:
@@ -43,10 +43,12 @@ Use a **spare** microSD card. Your muOS card stays as it is: going back is just 
      - **Volume +/-:** steps `Line Out` (0–31).
      - **Menu + Volume +/-:** screen brightness in 10 % steps (5–100 %).
      - **Low battery (≤ 3 %, not charging):** saves and turns off.
+     - **Headphones:** the speaker turns off while headphones are plugged in.
      - Volume and brightness are saved in `POCKIMUSI/conf/system.txt`; daemon log is `POCKIMUSI/logs/powerd.txt`.
+   - **CPU speed:** full speed while starting, then the `schedutil` governor 15 s after launch. To keep full speed, put the word `performance` in `POCKIMUSI/conf/governor.txt`.
    - **Update the app:** copy a newer `Pockimusi.love` to the root of the `POCKIMUSI` drive. It wins over the built-in copy.
    - **Saves & shader cache:** `POCKIMUSI/conf/love/pockimusi/` (saves) and `POCKIMUSI/cache/mesa/` (Mesa shader cache so boots after the first skip shader compiles).
-   - **Logs:** `POCKIMUSI/logs/boot.txt` (system + `dmesg`), `POCKIMUSI/logs/pockimusi.txt` (app output), and `POCKIMUSI/logs/powerd.txt` (system keys daemon). If the app exits with an error, the tail of its log stays on screen for 20 s before powering off.
+   - **Logs:** `POCKIMUSI/logs/boot.txt` (system + `dmesg`, plus boot times counted from power-on and from kernel start), `POCKIMUSI/logs/pockimusi.txt` (app output), and `POCKIMUSI/logs/powerd.txt` (system keys daemon). If the app exits with an error, the tail of its log stays on screen for 20 s before powering off.
 
 If the screen stays black: wait 30 s, hold power ~10 s to force off, and check `POCKIMUSI/logs/boot.txt` on a PC.
 

@@ -4,6 +4,7 @@
 # quits, Pockimusi autosaves on quit) and turns the device off.
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 T0=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)
+P0=$(pocki-powerd --since-power-on 2>/dev/null)   # seconds since SoC reset
 
 mount -t proc proc /proc
 mount -t sysfs sys /sys
@@ -38,12 +39,20 @@ amixer -q -c 0 sset 'DAC' 100% 2>/dev/null
 # pocki-powerd: power key saves (SIGTERM to LÖVE) and turns off; volume keys
 # change 'Line Out'; Menu + volume changes brightness; shuts down at 3 %.
 pocki-powerd "$DATA" > "$LOGDIR/powerd.txt" 2>&1 &
+POWERD=$!
 
-# ---- Boot log ----------------------------------------------------------------
+# ---- Boot log (in the background, so it doesn't hold up the launch) -----------
+TL=$(cut -d' ' -f1 /proc/uptime)
+PL=$(pocki-powerd --since-power-on 2>/dev/null)
+( sleep 5
 {
   echo "Pockimusi appliance boot log"
+  echo "Times: 'power-on' counts from SoC reset (after the PMIC turns on, so it"
+  echo "leaves out the power-key hold); 'uptime' counts from kernel start."
+  echo "power-on at init start: $P0"
+  echo "power-on before launch: $PL"
   echo "uptime at init start: $T0"
-  echo "uptime before launch: $(cut -d' ' -f1 /proc/uptime)"
+  echo "uptime before launch: $TL"
   echo; echo "### uname";      uname -a
   echo; echo "### cmdline";    cat /proc/cmdline
   echo; echo "### display";    ls -la /dev/fb* /dev/dri 2>&1
@@ -52,7 +61,7 @@ pocki-powerd "$DATA" > "$LOGDIR/powerd.txt" 2>&1 &
   echo; echo "### battery";    cat /sys/class/power_supply/battery/capacity 2>&1
   echo; echo "### dmesg";      dmesg
 } > "$LOG" 2>&1
-sync
+sync ) &
 
 # ---- Pockimusi ---------------------------------------------------------------
 GAME=/usr/share/pockimusi/Pockimusi.love
@@ -67,16 +76,31 @@ export LOVE_GRAPHICS_USE_OPENGLES=1
 mkdir -p "$DATA/cache"
 export XDG_CACHE_HOME=$DATA/cache
 export MESA_SHADER_CACHE_DIR=$DATA/cache/mesa
-export POCKIMUSI_UP0=$(cut -d' ' -f1 /proc/uptime)
+# Pockimusi's boot timeline counts from here: init start, so init's own time shows
+export POCKIMUSI_UP0=$T0
 # The built-in buttons (gpio-keys-gamepad), by position like other pads: a = bottom (B), b = right (A), x = top (X), y = left (Y)
 export SDL_GAMECONTROLLERCONFIG="19000000010000000100000000010000,RG35XX Plus,a:b0,b:b1,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9,guide:b10,dpup:b11,dpdown:b12,dpleft:b13,dpright:b14,platform:Linux,"
+
+# ---- CPU governor: performance while starting, then schedutil ----------------
+# Override with one word in POCKIMUSI/conf/governor.txt (e.g. performance).
+GOV=schedutil
+[ -f "$DATA/conf/governor.txt" ] && GOV=$(tr -d ' \r\n' < "$DATA/conf/governor.txt")
+( sleep 15
+  for p in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do
+    echo "$GOV" > "$p" 2>/dev/null
+  done ) &
 
 printf '\033[?25l\033[2J' > /dev/tty1
 while true; do
   love "$GAME" > "$LOGDIR/pockimusi.txt" 2>&1
   status=$?
   sync
-  [ -e /run/poweroff ] && sleep 10
+  # Power key or low battery: pocki-powerd saved and stopped LÖVE; let it exit
+  # so nothing holds the data partition, then unmount and turn off below.
+  if [ -e /run/poweroff ]; then
+    wait "$POWERD" 2>/dev/null
+    status=0
+  fi
   # Quitting from the app turns the device off, like the power button. After
   # a crash, show the end of its log for a while first (logs/pockimusi.txt).
   if [ "$status" != 0 ]; then
@@ -84,6 +108,8 @@ while true; do
     sleep 20
   fi
   echo "Turning off..." > /dev/tty1
-  umount "$DATA" 2>/dev/null
+  kill "$POWERD" 2>/dev/null; wait "$POWERD" 2>/dev/null
+  sync
+  umount "$DATA" 2>/dev/null || mount -o remount,ro "$DATA" 2>/dev/null
   poweroff -f
 done

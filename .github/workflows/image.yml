@@ -1,11 +1,14 @@
 name: Appliance image
 
 # Builds the RG35XX Plus SD card image (image/, Buildroot) and uploads it as
-# a workflow artifact. Releases come later (docs/APPLIANCE_IMAGE.md).
+# a workflow artifact. On a version tag (v*) it builds with that release's
+# Pockimusi.love and attaches the image and the GPL sources (legal-info) to
+# the release that release.yml creates.
 on:
   push:
     branches: [main]
     paths: ["image/**", ".github/workflows/image.yml"]
+    tags: ["v*"]
   pull_request:
     paths: ["image/**", ".github/workflows/image.yml"]
   workflow_dispatch:
@@ -16,6 +19,9 @@ concurrency:
 
 env:
   BUILDROOT_VERSION: "2026.11"
+
+permissions:
+  contents: write
 
 jobs:
   rg35xxplus:
@@ -39,6 +45,22 @@ jobs:
           key: buildroot-${{ env.BUILDROOT_VERSION }}-${{ hashFiles('image/**') }}
           restore-keys: buildroot-${{ env.BUILDROOT_VERSION }}-
 
+      - name: Use this release's Pockimusi.love (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # release.yml builds and publishes it in a few minutes; wait for it
+          for i in $(seq 60); do
+            if gh release download "$GITHUB_REF_NAME" -p Pockimusi.love -D /tmp/rel --clobber 2>/dev/null; then
+              cp /tmp/rel/Pockimusi.love pockimusi/Pockimusi.love
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "Release $GITHUB_REF_NAME has no Pockimusi.love after 30 min" >&2
+          exit 1
+
       - name: Get Buildroot
         run: |
           mkdir -p /tmp/br
@@ -55,6 +77,21 @@ jobs:
           cd image-out/images
           gzip -9 -k pockimusi-rg35xxplus.img
           ls -la
+
+      - name: Collect GPL sources and licenses (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          make -C /tmp/br/buildroot-${BUILDROOT_VERSION} BR2_EXTERNAL=$PWD/image O=$PWD/image-out legal-info
+          tar -C image-out -cf image-out/images/pockimusi-rg35xxplus-legal-info.tar legal-info
+
+      - name: Attach to the release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp image-out/images/pockimusi-rg35xxplus.img.gz Pockimusi-RG35XXPlus.img.gz
+          gh release upload "$GITHUB_REF_NAME" --clobber \
+            Pockimusi-RG35XXPlus.img.gz image-out/images/pockimusi-rg35xxplus-legal-info.tar
 
       - uses: actions/upload-artifact@v4
         with:

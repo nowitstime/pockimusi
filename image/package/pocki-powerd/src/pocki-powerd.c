@@ -8,9 +8,18 @@
  *   Battery <= 3 %, not     same as the power key
  *   charging
  *
+ *   Headphones in/out       speaker off/on (ALSA "Speaker" pin switch)
+ *
  * Levels are kept in <data>/conf/system.txt and restored at start.
  * Reads the input devices without grabbing them, so Pockimusi still sees
  * every button. Usage: pocki-powerd <data dir>
+ *
+ * On shutdown it saves, asks LÖVE to quit and exits once LÖVE is gone; PID 1
+ * (pocki-init) then unmounts the data partition and turns the power off.
+ *
+ * pocki-powerd --since-power-on prints the seconds since the SoC came out of
+ * reset (the arm64 system counter, which the bootloaders don't reset), for
+ * boot timing that includes the bootloaders.
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -23,7 +32,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -35,6 +43,7 @@
 #define VOL_CTL "Line Out"
 #define VOL_MAX 31          /* "Line Out Playback Volume" steps */
 #define LOW_BATTERY 3       /* percent */
+#define SPK_CTL "Speaker"   /* speaker pin switch, off while headphones are in */
 
 static const char *data_dir = "/mnt/POCKIMUSI";
 static int volume = 24;      /* 0..VOL_MAX */
@@ -99,6 +108,13 @@ static void apply_volume(void)
 	char v[16];
 	snprintf(v, sizeof(v), "%d", volume);
 	char *argv[] = { "amixer", "-q", "-c", "0", "sset", VOL_CTL, v, volume ? "unmute" : "mute", NULL };
+	run(argv);
+}
+
+static void apply_speaker(int headphones)
+{
+	char *argv[] = { "amixer", "-q", "-c", "0", "sset", SPK_CTL, headphones ? "off" : "on", NULL };
+	fprintf(stderr, "pocki-powerd: headphones %s\n", headphones ? "in" : "out");
 	run(argv);
 }
 
@@ -179,21 +195,26 @@ static void shutdown_now(const char *why)
 	pid_t love;
 	int i, fd;
 	fprintf(stderr, "pocki-powerd: %s, turning off\n", why);
-	/* tell the launcher not to treat LÖVE's exit as a crash */
+	/* tell PID 1 to turn off once LÖVE is gone, not to treat it as a crash */
 	fd = open("/run/poweroff", O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
 	if (fd >= 0)
 		close(fd);
 	save_settings();
 	love = find_love();
-	if (love > 0) {
-		kill(love, SIGTERM);
-		for (i = 0; i < 50 && kill(love, 0) == 0; i++)
-			usleep(100000);
+	if (love <= 0) {
+		/* nothing for PID 1 to wait on: turn off here */
+		sync();
+		reboot(LINUX_REBOOT_CMD_POWER_OFF);
+		_exit(0);
 	}
-	sync();
-	umount(data_dir);
-	sync();
-	reboot(LINUX_REBOOT_CMD_POWER_OFF);
+	kill(love, SIGTERM);
+	for (i = 0; i < 50 && kill(love, 0) == 0; i++)
+		usleep(100000);
+	if (kill(love, 0) == 0) {
+		fprintf(stderr, "pocki-powerd: LÖVE still running after 5 s, killing it\n");
+		kill(love, SIGKILL);
+	}
+	/* exit so nothing of ours holds the data partition while PID 1 unmounts */
 	_exit(0);
 }
 
@@ -239,6 +260,30 @@ static void on_key(int code, int value)
 	}
 }
 
+static int print_since_power_on(void)
+{
+#ifdef __aarch64__
+	unsigned long long cnt, frq;
+	__asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(cnt));
+	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frq));
+	if (frq) {
+		printf("%.3f\n", (double)cnt / (double)frq);
+		return 0;
+	}
+#endif
+	return 1;
+}
+
+static int is_headphone_jack(int fd, const char *name)
+{
+	unsigned long sw[(SW_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = { 0 };
+	size_t len = strlen(name);
+	if (len < 14 || strcmp(name + len - 14, "Headphone Jack") != 0)
+		return 0;
+	return ioctl(fd, EVIOCGBIT(EV_SW, sizeof(sw)), sw) >= 0 &&
+	       (sw[SW_HEADPHONE_INSERT / (8 * sizeof(long))] >> (SW_HEADPHONE_INSERT % (8 * sizeof(long)))) & 1;
+}
+
 int main(int argc, char **argv)
 {
 	struct pollfd fds[MAX_DEV];
@@ -247,6 +292,8 @@ int main(int argc, char **argv)
 	DIR *d;
 	struct dirent *e;
 
+	if (argc > 1 && strcmp(argv[1], "--since-power-on") == 0)
+		return print_since_power_on();
 	if (argc > 1)
 		data_dir = argv[1];
 	signal(SIGCHLD, SIG_DFL);
@@ -266,8 +313,13 @@ int main(int argc, char **argv)
 		if (fd < 0)
 			continue;
 		ioctl(fd, EVIOCGNAME(sizeof(name)), name);
-		if (strcmp(name, "axp20x-pek") && strcmp(name, "gpio-keys-volume") &&
-		    strcmp(name, "gpio-keys-gamepad")) {
+		if (is_headphone_jack(fd, name)) {
+			unsigned long sw[(SW_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = { 0 };
+			ioctl(fd, EVIOCGSW(sizeof(sw)), sw);
+			apply_speaker((sw[SW_HEADPHONE_INSERT / (8 * sizeof(long))] >>
+				       (SW_HEADPHONE_INSERT % (8 * sizeof(long)))) & 1);
+		} else if (strcmp(name, "axp20x-pek") && strcmp(name, "gpio-keys-volume") &&
+			   strcmp(name, "gpio-keys-gamepad")) {
 			close(fd);
 			continue;
 		}
@@ -291,7 +343,9 @@ int main(int argc, char **argv)
 			while ((len = read(fds[i].fd, ev, sizeof(ev))) > 0) {
 				int k;
 				for (k = 0; k < (int)(len / sizeof(ev[0])); k++)
-					if (ev[k].type == EV_KEY) {
+					if (ev[k].type == EV_SW && ev[k].code == SW_HEADPHONE_INSERT)
+						apply_speaker(ev[k].value != 0);
+					else if (ev[k].type == EV_KEY) {
 						on_key(ev[k].code, ev[k].value);
 						if (dirty)
 							last_change = time(NULL);

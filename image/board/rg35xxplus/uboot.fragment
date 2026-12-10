@@ -1,0 +1,6 @@
+# Load our boot script straight away instead of scanning devices for one
+# (distro_bootcmd stays as the fallback), and don't look for uboot.env on
+# the FAT partition: nothing is ever saved there.
+CONFIG_BOOTCOMMAND="load mmc 0:1 ${scriptaddr} boot.scr && source ${scriptaddr}; run distro_bootcmd"
+# CONFIG_ENV_IS_IN_FAT is not set
+CONFIG_ENV_IS_NOWHERE=y
