@@ -147,5 +147,6 @@ case "${1:-info}" in
   *)    info_mode ;;
 esac
 
-( cd "$HERE" && tar czf "inventory-$STAMP.tar.gz" "inventory-$STAMP" ) \
+# BusyBox tar (muOS) has no -z, so pipe through gzip
+( cd "$HERE" && tar cf - "inventory-$STAMP" | gzip > "inventory-$STAMP.tar.gz" ) \
   && echo "Wrote $HERE/inventory-$STAMP.tar.gz"
