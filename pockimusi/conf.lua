@@ -78,6 +78,16 @@ local function wantsNativeMiniaudio()
     for _, p in ipairs(libCandidates) do
         if fileExists(p) then return true end
     end
+    -- First launch from a fresh Pockimusi.love: the library is still only
+    -- inside the archive (native_loader extracts it after love.load starts).
+    -- LÖVE has mounted the source by the time conf.lua runs, so look there,
+    -- or OpenAL takes the ALSA device and miniaudio gets none (silent until
+    -- the second launch, when the extracted copy is on disk).
+    local lfs = love and love.filesystem
+    if lfs and lfs.getInfo then
+        local ok, info = pcall(lfs.getInfo, "libs/" .. target .. "/" .. libName)
+        if ok and info then return true end
+    end
     return false
 end
 
