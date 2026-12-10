@@ -19,7 +19,9 @@ Collected 2026-12-09 with `image/tools/inventory.sh` on the user's device. Raw o
 - The kernel is done and frees init memory at **1.65 s** after kernel start. The ext4 rootfs is mounted at 1.68 s. The vendor kernel is already fairly quick.
 - The dmesg ring buffer had overflowed, so the first 1.5 s of messages are gone. Wi-Fi SDIO retries fill it.
 - muOS then starts a lot of services: PipeWire + WirePlumber, Bluetooth (`rtk_hciattach`, `bluetoothd`), Wi-Fi (`wpa_supplicant`, `dhcpcd`), Dropbear, mDNS, a web server, `chronyd`, `haveged`, USB gadget + MTP, and many shell watchers. None of them are needed by Pockimusi.
-- Still missing: the stopwatch runs and the app's `boot timeline` line (the device was still running a build from before PR 69).
+- Stopwatch (3 runs, all within ~1 s of each other): **logo at 4 s, muOS menu at 23 s, playing at 30 s** (about 1 s of that is pressing through menus at full speed). Pockimusi itself: `loaded in 0.23s`, native init 9.8 ms.
+- So roughly: boot ROM + U-Boot + kernel ≈ 4–6 s, muOS start-up ≈ 17–19 s, menus ≈ 6 s, the app < 0.5 s. The `boot timeline` line didn't appear in the copied log, so the exact boot loader / kernel split is still an estimate.
+- **Target for the image: ≤ 6 s power-on to playing, stretch 4 s.** That's mainline U-Boot (~1 s) + a trimmed kernel (~1.5–2 s) + one init script + the app (~0.5 s).
 
 ## Display and GPU
 
@@ -52,5 +54,5 @@ On the image, the buttons come straight from `gpio-keys` (mainline device tree) 
 
 ## Still to collect
 
-1. Three stopwatch runs with the `boot timeline` line (latest build).
+1. Optional: the `boot timeline` line, read over SSH while Pockimusi is open, to split boot loader vs kernel time.
 2. A `keys` capture that includes the D-pad and shoulder buttons (only Start, Menu, A, B, Select and volume were pressed in the first capture). Low priority: the device tree already lists them.
