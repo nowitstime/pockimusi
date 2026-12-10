@@ -145,6 +145,8 @@ POCKI_API uint32_t pocki_pcm_bank_blob_size(const PockiEngine *eng);
 POCKI_API uint32_t pocki_pcm_bank_export(const PockiEngine *eng, void *out, uint32_t cap);
 POCKI_API int      pocki_pcm_bank_import(PockiEngine *eng, const void *blob, uint32_t len,
                                          float sample_rate);
+POCKI_API int      pocki_pcm_bank_copy(PockiEngine *dst, const PockiEngine *src,
+                                       float sample_rate);
 
 /* Lock-free command queue (at_sample == 0 means ASAP / next block offset 0).
  * Returns 1 on success, 0 if queue full. */

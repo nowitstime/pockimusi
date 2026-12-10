@@ -60,6 +60,8 @@ uint32_t pocki_pcm_bank_blob_size(const PockiEngine *eng);
 uint32_t pocki_pcm_bank_export(const PockiEngine *eng, void *out, uint32_t cap);
 int      pocki_pcm_bank_import(PockiEngine *eng, const void *blob, uint32_t len,
                                float sample_rate);
+int      pocki_pcm_bank_copy(PockiEngine *dst, const PockiEngine *src,
+                             float sample_rate);
 
 int pocki_cmd_note_on(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,
                       uint8_t track, uint16_t patch_idx, float semis, float vel,

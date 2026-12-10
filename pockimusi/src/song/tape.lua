@@ -231,10 +231,15 @@ end
 
 -- The song's next step (or its end)
 function Song:nextStep(at)
+    local curStep = self.data.steps[self.stepIdx]
+    if curStep then
+        for _, m in ipairs(curStep.moves) do m.fresh = nil end
+    end
     local nextIdx = self.stepIdx + 1
     local step = self.data.steps[nextIdx]
+    local looped = false
     if not step and self:setting("atEnd", "STOP") == "LOOP" and #self.data.steps > 0 then
-        nextIdx, step = 1, self.data.steps[1]
+        nextIdx, step, looped = 1, self.data.steps[1], true
     end
     if not step then
         -- the end: stop
@@ -245,6 +250,7 @@ function Song:nextStep(at)
         Looper:showToast("SONG END", "state", require("src.toast").HINT_PLAY_S)
         return at
     end
+    if looped then self.touched = {} end
     local data = self.nextData
     if not data or data.slot ~= step.slot then
         data = { data = (Song._prepare(step.slot)) or nil, writes = Patterns.writes[step.slot] or 0 }
@@ -292,6 +298,7 @@ function Song:playFromTop()
     local step = self.data.steps[1]
     local data = Song._prepare(step.slot)
     for _, st in ipairs(self.data.steps) do
+        for _, m in ipairs(st.moves) do m.fresh = nil end
         for _, list in pairs(st.takes) do
             for _, ev in ipairs(list) do ev.skipOnce = nil end
         end

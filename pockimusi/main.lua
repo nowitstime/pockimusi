@@ -91,13 +91,17 @@ end
 function love.resize() Chrome:invalidateStageCache() end
 function love.visible() Chrome:invalidateStageCache() end
 function love.displayrotated() Chrome:invalidateStageCache() end
+function love.joystickadded() Input:refreshJoysticks() end
+function love.joystickremoved() Input:refreshJoysticks() end
 
 function love.update(dt)
     dt = math_min(dt, 0.05)
     Instruments:endDrawMemo()      -- rows shared within a draw are never reused after it
 
     Input:update(dt)
-    local controlsBlocked = Modes:update(dt)
+    local bootBlocked = Chrome.updateBoot and Chrome:updateBoot()
+    local controlsBlocked = bootBlocked or Modes:update(dt)
+    if Chrome.motionUpdate then Chrome:motionUpdate() end
 
     Song:update(dt)            -- song mode: fades and the next switch point
     Looper:update(dt)

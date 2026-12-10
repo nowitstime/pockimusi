@@ -184,7 +184,7 @@ end
 -- The switch itself (also used directly, e.g. by the writing grid later)
 function Song:switchTo(slot, data, writes)
     self:takesOff()
-    Patterns.flush()
+    if not self.playing then Patterns.flush() end
     -- the slot was written since it was read (it was on screen and changed): read it again
     if writes and (Patterns.writes[slot] or 0) ~= writes then
         data = Patterns.read(slot)
@@ -225,7 +225,7 @@ function Song:refreshSummaries()
     self.summaries = {}
     for _, s in ipairs(Patterns.SLOTS) do self.summaries[s] = Patterns.summary(s) end
     if Session.patternSlot then
-        Patterns.flush()
+        if not self.playing then Patterns.flush() end
         self.summaries[Session.patternSlot] = Patterns.summary(Session.patternSlot)
     end
 end

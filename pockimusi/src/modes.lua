@@ -110,6 +110,10 @@ function Modes:countInBeats()
     return math.max(1, math.ceil(self.arm.dist / Looper.PPQN))
 end
 
+function Modes:cancelCountIn()
+    if self.arm then cancelCountIn() end
+end
+
 local function updateCountIn()
     local arm = Modes.arm
     if not arm then return end
@@ -184,9 +188,12 @@ local function offerUndo()
 end
 
 local function updateRecord()
+    if Menu:isActive() then
+        if Modes.arm then cancelCountIn() end
+        return                                     -- L2 and count-in do nothing in the menu
+    end
     updateCountIn()
     updateRecPass()
-    if Menu:isActive() then return end             -- L2 does nothing in the menu
     if Input.pressed.L2 then
         Modes.undoHint = 0
         Looper:beginRecordingTake()
@@ -286,6 +293,11 @@ function handlers.ERASE(ctx)
             Looper:showToast("QUEUE CLEARED", "blip")
         end
         if Input.pressed.LEFT or Input.pressed.L1 then Song:undo() end
+        if Input.pressed.START then
+            Song:clearSong()
+            Looper:showToast("SONG CLEARED", "state")
+            Input.comboUsed.START = true
+        end
         return true
     end
     for _, btn in ipairs(FACE) do
@@ -311,6 +323,8 @@ end
 -- hold). Clears every track's notes and mutes, keeps the setup; undoable.
 function handlers.NEW(ctx, dt)
     Input.comboUsed.L2, Input.comboUsed.R2, Input.comboUsed.SELECT = true, true, true
+    Modes.trackPage.pending, Modes.trackPage.pendingSlot = nil, nil
+    Modes.trackPage.picker, Modes.trackPage.previewIn = nil, nil
     if Modes.previous ~= "NEW" then
         Modes.newHold, Modes.newFired = 0.0, false
     end
@@ -354,6 +368,8 @@ end
 -- SELECT + R2: mix page
 function handlers.MIX()
     Input.comboUsed.SELECT, Input.comboUsed.R2 = true, true
+    Modes.trackPage.pending, Modes.trackPage.pendingSlot = nil, nil
+    Modes.trackPage.picker, Modes.trackPage.previewIn = nil, nil
 
     if Input.pressed.LEFT then
         Modes.mixTrack = ((Modes.mixTrack - 2) % 5) + 1
@@ -634,7 +650,7 @@ local function updateStartTap()
         Looper:silenceAll()
         Synth:panic()
         Looper:resetPlayhead()
-        Looper.playing = resume
+        Looper:setPlaying(resume)
         Looper:showToast(resume and "PLAYHEAD RESET TO BAR 1.1 - ALL SOUND CLEARED"
             or "PLAYHEAD AT BAR 1.1 - PAUSED", "blip")
         Input.lastStartTapTime = now       -- (a third quick tap resets again)
@@ -681,7 +697,8 @@ function Modes:update(dt)
     self.current = self:resolve()
 
     -- A quick SELECT + START tap (let go before the menu opens): to S
-    if self.previous == "MENU_HOLD" and self.current ~= "MENU_HOLD" and not Menu:isActive() then
+    if self.previous == "MENU_HOLD" and self.current ~= "MENU_HOLD"
+            and not handlers[self.current] and not Menu:isActive() then
         Song:goToPage()
     end
 

@@ -139,6 +139,8 @@ function BackendNative:_startQueueableShim(blockFrames)
         self._lastError = nil
         return true
     end
+    -- Prevent a slow-starting audio thread from later racing with a fallback shim
+    ctrl:push("stop")
     self._lastError = (type(res) == "table" and res.err) or thr:getError() or "audio thread start timeout"
     return false
 end
@@ -164,6 +166,7 @@ function BackendNative:shutdown()
     if self._lib and self._shimActive == "miniaudio" then
         pcall(function() self._lib.pocki_host_stop() end)
     end
+    DrumBankCache.clearDonor()
     self._shimActive = "none"
 end
 
@@ -265,7 +268,7 @@ function BackendNative:noteOn(facade, patchId, semis, vel, opts)
     o.vibrato      = opts.vibrato and 1 or 0
     o.no_attack    = opts.noAttack and 1 or 0
     o.register_oct = opts.register or patch.octave or 4
-    o.voice_budget = opts.voiceBudget or 0
+    o.voice_budget = opts.voiceBudget or opts.voices or 0
     o.decay_mod    = opts.decay or 1.0
 
     local atSample = eventSampleOf(facade, opts.atSample)
@@ -291,6 +294,7 @@ function BackendNative:noteOn(facade, patchId, semis, vel, opts)
         vel         = clamp(vel or 0.8, 0.0, 1.0),
         env         = opts.noAttack and (patch.sustain or 0.60) or 0.0,
         age         = 0.0,
+        oneShotDur  = V2Voice.oneShotDuration(patch, opts),
         releasedAt  = nil,
         released    = false,
         dead        = false,
@@ -358,8 +362,7 @@ function BackendNative:chokeTrack(facade, track, fadeSec)
         self._lib.pocki_cmd_choke_track(self._eng, eventSampleOf(facade), slot, fadeSec or 0.02)
         for _, v in ipairs(self._voices) do
             if v.trackSlot == slot and not v.released then
-                v.released = true
-                v.releaseTime = math_min(v.releaseTime, fadeSec or 0.02)
+                v:_markReleased(fadeSec or 0.02)
             end
         end
     end

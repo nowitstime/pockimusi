@@ -384,7 +384,7 @@ end
 -- still for a frame), and wherever a canvas can't match the screen.
 -- ---------------------------------------------------------------------------
 local stageCache = { gen = 0, key = {}, lastKey = {}, curKey = {}, noMSAA = {} }
-local KEY_N = 22
+local KEY_N = 23
 
 -- Throw the picture away (the window changed, or the app came back and the
 -- GPU may have dropped it)
@@ -405,7 +405,7 @@ end
 
 -- Everything the picture depends on, or nil when it can't be kept (no
 -- canvases or transforms here, a turned or skewed transform, a fade)
-local function stageKey(self, def, col, lx, ly, rx, ry)
+local function stageKey(self, kindTag, def, col, lx, ly, rx, ry)
     if Chrome._inFade then return nil end
     local g = love.graphics
     if not (g.transformPoint and g.getCanvas and g.setCanvas and g.newCanvas) then return nil end
@@ -441,11 +441,12 @@ local function stageKey(self, def, col, lx, ly, rx, ry)
     k[15], k[16], k[17], k[18] = lx, ly, rx, ry
     k[19], k[20], k[21] = s[1], s[2], s[3]
     k[22] = stageCache.gen
+    k[23] = kindTag or "moon"
     return k, target
 end
 
--- Draw the MOON stage into the picture, exactly as it would go on screen
-local function buildStage(self, key, def, instCol, lx, ly, rx, ry)
+-- Draw a static stage backdrop into the cached canvas, pixel for pixel
+local function buildStage(self, key, drawFn, def, instCol, lx, ly, rx, ry)
     local g = love.graphics
     local ox, oy, scx, scy, msaa, dpi = key[7], key[8], key[9], key[10], key[11], key[12]
     -- the stage's box on the target (its lines and the ground's soft edge
@@ -458,13 +459,17 @@ local function buildStage(self, key, def, instCol, lx, ly, rx, ry)
     local pw = math.ceil(math_max(x0, x1) * dpi) - px0
     local ph = math.ceil(math_max(y0, y1) * dpi) - py0
     if pw <= 0 or ph <= 0 then return false end
+    -- LÖVE's newCanvas truncates fractional logical dimensions via luaL_checkinteger;
+    -- round up to whole logical units so HiDPI canvases never clip 1 px or thrash.
+    local cw = math.ceil(pw / dpi)
+    local ch = math.ceil(ph / dpi)
     local c = stageCache.canvas
-    if not (c and c:getPixelWidth() == pw and c:getPixelHeight() == ph
+    if not (c and c:getWidth() == cw and c:getHeight() == ch
             and c:getMSAA() == msaa and c:getDPIScale() == dpi) then
         if c then c:release() end
         stageCache.canvas = nil
         local ok
-        ok, c = pcall(g.newCanvas, pw / dpi, ph / dpi, { dpiscale = dpi, msaa = msaa })
+        ok, c = pcall(g.newCanvas, cw, ch, { dpiscale = dpi, msaa = msaa })
         if not ok or not c or c:getMSAA() ~= msaa then
             -- this GPU can't smooth a canvas like the screen: draw directly
             if ok and c then c:release() end
@@ -489,7 +494,7 @@ local function buildStage(self, key, def, instCol, lx, ly, rx, ry)
     g.origin()
     g.translate(ox - cx, oy - cy)
     g.scale(scx, scy)
-    local ok, res = pcall(drawMoonLineArt, self, def, instCol, lx, ly, rx, ry)
+    local ok, res = pcall(drawFn, self, def, instCol, lx, ly, rx, ry)
     g.pop()
     Display.onCanvas, Display.offsetX, Display.offsetY, Display.scale = onCanvas, dox, doy, dscale
     if not ok then error(res, 0) end
@@ -511,14 +516,15 @@ local function blitStage()
     return stageCache.drawn
 end
 
-local function drawMoonCached(self, def, instCol, lx, ly, rx, ry)
-    local key = stageKey(self, def, instCol, lx, ly, rx, ry)
-    if not key then return drawMoonLineArt(self, def, instCol, lx, ly, rx, ry) end
+function Chrome:drawStageCached(kindTag, drawFn, def, instCol, lx, ly, rx, ry)
+    if self.stageCacheOff then return drawFn(self, def, instCol, lx, ly, rx, ry) end
+    local key = stageKey(self, kindTag, def, instCol, lx, ly, rx, ry)
+    if not key then return drawFn(self, def, instCol, lx, ly, rx, ry) end
     if stageCache.canvas and sameKey(key, stageCache.key) then return blitStage() end
     local still = sameKey(key, stageCache.lastKey)
     copyKey(stageCache.lastKey, key)
-    if still and buildStage(self, key, def, instCol, lx, ly, rx, ry) then return blitStage() end
-    return drawMoonLineArt(self, def, instCol, lx, ly, rx, ry)
+    if still and buildStage(self, key, drawFn, def, instCol, lx, ly, rx, ry) then return blitStage() end
+    return drawFn(self, def, instCol, lx, ly, rx, ry)
 end
 
 -- The settings-page stage in the chosen style (TEST: PAGES)
@@ -530,8 +536,7 @@ function Chrome:drawMoonStage(def, instCol, lx, ly, rx, ry)
     if style == "TINT" then
         return self:drawStageMood(def, moonColor(instCol, 0.22), lx, ly, rx, ry)
     end
-    if self.stageCacheOff then return drawMoonLineArt(self, def, instCol, lx, ly, rx, ry) end
-    return drawMoonCached(self, def, instCol, lx, ly, rx, ry)
+    return self:drawStageCached("moon", drawMoonLineArt, def, instCol, lx, ly, rx, ry)
 end
 
 end

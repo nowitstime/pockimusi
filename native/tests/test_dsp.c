@@ -1501,6 +1501,90 @@ static int test_pcm_bank_blob_roundtrip(void) {
     return 1;
 }
 
+static int test_pcm_bank_copy(void) {
+    const float SR = 44100.0f;
+    size_t sz = pocki_mem_size();
+    PockiEngine *src = (PockiEngine *)calloc(1, sz);
+    PockiEngine *dst = (PockiEngine *)calloc(1, sz);
+    CHECK(src && dst, "alloc src/dst");
+    CHECK(pocki_init(src, SR, 1337u) == 1, "init src");
+    CHECK(pocki_pcm_bank_copy(dst, src, 48000.0f) == 0, "wrong SR refused");
+    CHECK(pocki_pcm_bank_copy(src, src, SR) == 0, "self-copy refused");
+    CHECK(pocki_pcm_bank_copy(dst, NULL, SR) == 0, "null src refused");
+    CHECK(pocki_pcm_bank_copy(dst, src, SR) == 1, "copy succeeded");
+    CHECK(pocki_init(dst, SR, 1337u) == 1, "init dst keeps copied bank");
+
+    const uint32_t blocks = 12u;
+    float *oa = (float *)malloc((size_t)blocks * 256u * 2u * sizeof(float));
+    float *ob = (float *)malloc((size_t)blocks * 256u * 2u * sizeof(float));
+    CHECK(oa && ob, "render alloc");
+    CHECK(render_drum_run(src, oa, blocks) && render_drum_run(dst, ob, blocks), "drum run");
+    CHECK(peak_buf(oa, blocks * 256u) > 0.05f, "copied bank audible");
+    CHECK(memcmp(oa, ob, (size_t)blocks * 256u * 2u * sizeof(float)) == 0, "copied bank matches bit-for-bit");
+
+    free(oa); free(ob); free(dst); free(src);
+    return 1;
+}
+
+static int test_shimmer_short_hit_and_idle(void) {
+    PockiEngine *eng = alloc_engine(1337u);
+    CHECK(eng != NULL, "alloc engine");
+    pocki_cmd_track_fx_ex(eng, 1, 0, POCKI_FX_SHIMMER, 1, 0.90f, 0.70f, 0.70f);
+    pocki_cmd_drum(eng, 0, 1, 14, 0.0f, 1.0f, 0.15f, 1.0f); /* short ~9 ms hat_tick */
+
+    float buf[256 * 2];
+    float tail_pk = 0.0f;
+    for (int b = 0; b < 40; b++) {
+        pocki_render(eng, buf, 256u);
+        if (b >= 6) {
+            float p = peak_buf(buf, 256u);
+            if (p > tail_pk) tail_pk = p;
+        }
+    }
+    CHECK(tail_pk > 0.002f, "short hit shimmer tail is not swallowed");
+
+    /* Let shimmer + reverb fully drain to idle */
+    for (int b = 0; b < 600; b++) {
+        pocki_render(eng, buf, 256u);
+    }
+    CHECK(peak_buf(buf, 256u) < 1e-5f, "shimmer drained to silence");
+
+    /* Quiet wake-up hit must not release a loud ghost burst from frozen buffers */
+    pocki_cmd_drum(eng, 0, 1, 14, 0.0f, 0.001f, 0.15f, 1.0f);
+    float wake_pk = 0.0f;
+    for (int b = 0; b < 16; b++) {
+        pocki_render(eng, buf, 256u);
+        float p = peak_buf(buf, 256u);
+        if (p > wake_pk) wake_pk = p;
+    }
+    CHECK(wake_pk < 0.004f, "no ghost burst from frozen shimmer buffer");
+    free(eng);
+    return 1;
+}
+
+static int test_organ_leslie_continuous(void) {
+    PockiEngine *eng = alloc_engine(1337u);
+    CHECK(eng != NULL, "alloc engine");
+    PockiNoteOpts opts = default_opts(4);
+    opts.bright = 0.5f;
+    opts.move = 0.0f;
+    pocki_cmd_note_on(eng, 0, 1u, 1, 41, 0.0f, 0.8f, &opts);
+
+    float buf[256 * 2];
+    for (int b = 0; b < 16; b++) pocki_render(eng, buf, 256u);
+    float prev_l = buf[255 * 2];
+    float prev_r = buf[255 * 2 + 1];
+
+    /* Abruptly step Leslie rotor speed from slow to fast */
+    pocki_cmd_voice_tone(eng, 0, 1u, 0.5f, 1.0f);
+    pocki_render(eng, buf, 256u);
+    float jump_l = fabsf(buf[0] - prev_l);
+    float jump_r = fabsf(buf[1] - prev_r);
+    CHECK(jump_l < 0.12f && jump_r < 0.12f, "organ Leslie rotor step is phase-continuous");
+    free(eng);
+    return 1;
+}
+
 static void run_test(const char *name, int (*fn)(void)) {
     if (fn()) {
         printf("  PASS  %s\n", name);
@@ -1547,6 +1631,9 @@ int main(void) {
     run_test("custom_synth_patch",          test_custom_synth_patch);
     run_test("gate_follows_bar",            test_gate_follows_bar);
     run_test("pcm_bank_blob_roundtrip",     test_pcm_bank_blob_roundtrip);
+    run_test("pcm_bank_copy",               test_pcm_bank_copy);
+    run_test("shimmer_short_hit_and_idle",  test_shimmer_short_hit_and_idle);
+    run_test("organ_leslie_continuous",     test_organ_leslie_continuous);
     printf("Result: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

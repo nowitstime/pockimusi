@@ -500,4 +500,192 @@ return {
         local joined = table.concat(sum.instruments, " / ")
         H.truthy(#joined > 0, "dense table.concat succeeded")
     end },
+
+    -- ------------------------------------------------------------------
+    -- Deep-dive audit regressions
+    -- ------------------------------------------------------------------
+    { "Song playback does not bake temporary song mutes into pattern files on disk", function()
+        local M = H.loadMain()
+        local L, Song, Patterns, Autosave = M.Looper, require("src.song"), require("src.patterns"), require("src.autosave")
+        L.tracks[1].muted = false
+        Patterns.save("A")
+        local beforeA = Patterns.read("A")
+        H.falsy(beforeA.session.tracks[1].muted, "pattern A starts unmuted on disk")
+
+        Song.data = {
+            steps = {
+                { slot = "A", start = 0, len = L:getLoopTicks(), mutes = { true, false, false, false }, moves = {}, takes = {} },
+            },
+            atEnd = "LOOP",
+        }
+        H.truthy(Song:playFromTop(), "song playing")
+        H.truthy(L.tracks[1].muted, "step 1 muted track 1 in RAM")
+        Autosave:saveNow()
+        Song:refreshSummaries()
+        local afterA = Patterns.read("A")
+        H.falsy(afterA.session.tracks[1].muted, "pattern A on disk stays unmuted during song playback")
+    end },
+
+    { "Song looped overdub clears m.fresh when leaving a step", function()
+        local M = H.loadMain()
+        local L, Song, Patterns = M.Looper, require("src.song"), require("src.patterns")
+        Patterns.save("A")
+        Song.data = {
+            steps = {
+                { slot = "A", start = 0, len = L:getLoopTicks(), mutes = { false, false, false, false }, moves = {}, takes = {} },
+            },
+            atEnd = "LOOP",
+        }
+        Song:playFromTop()
+        Song:rolling(true)
+        Song:recordMove({ kind = "fade", gain = 0.4 })
+        H.truthy(Song.data.steps[1].moves[1].fresh, "move starts fresh on pass 1")
+        Song:nextStep(L:getLoopTicks())
+        H.falsy(Song.data.steps[1].moves[1].fresh, "fresh cleared on loop wrap")
+        Song:stop()
+    end },
+
+    { "V2Voice one-shot patches expire cleanly and forward opts.voices as voiceBudget", function()
+        local M = H.fresh()
+        local S = M.Synth
+        local BW = require("src.synth.backend_web")
+        local emitted = {}
+        S:setBackend(BW, BW.name)
+        BW:init(S, { emit = function(line) emitted[#emitted + 1] = line end })
+        for _ = 1, 20 do
+            S:noteOn("harp", 0, 0.8, { track = M.Looper.tracks[4], voices = 6 })
+        end
+        H.eq(#BW._voices, 20, "20 one-shot voices created")
+        BW:_flush()
+        H.truthy(emitted[#emitted]:find(",6,4,", 1, true), "opts.voices forwarded as voiceBudget=6")
+        for _ = 1, 200 do
+            BW:update(S, 0.02)
+        end
+        H.eq(#BW._voices, 0, "all one-shot voices reaped with zero leak")
+    end },
+
+    { "Breaks:updateVisuals handles unknown breakId and noteOn avoids +1 tick drift", function()
+        local M = H.fresh()
+        local L = M.Looper
+        local Breaks = require("src.instruments.breaks")
+        local state = Breaks:newState()
+        local trk = L.tracks[1]
+        state.breakId = "nonexistent_break_id"
+        local ev = { action = "B", mode = "play", slice = 1, speed = 1 }
+        Breaks:noteOn(ev, state, trk, false)
+        state.seg = { ev = ev }
+        Breaks:updateVisuals(0.016, state, false, true)
+        H.truthy(state.viewPos ~= nil, "viewPos computed without Library.ORDER crash")
+        H.eq(state.segs[ev].u, 0.0, "no +1 tick drift baked into entry.u on lead == 0")
+    end },
+
+    { "Wobble:applyTone on v2 preserves CLOSED floor and non-mix track FX stay on at 0.0", function()
+        local M = H.fresh()
+        local S, L = M.Synth, M.Looper
+        local BW = require("src.synth.backend_web")
+        local Wobble = require("src.instruments.wobble")
+        S:setBackend(BW, BW.name)
+        BW:init(S, { emit = function() end })
+        local v = S:noteOn("bass_saw", 0, 0.8, { track = L.tracks[2], bright = 0.5 })
+        Wobble:applyTone(v, L.tracks[2], Wobble.FLOOR)
+        H.near(v.bright, Wobble.FLOOR, "v2 CLOSED floor not clobbered by setFilterTone", 1e-5)
+
+        L:setTrackFxSlot(1, "X", "radio")
+        L.tracks[1].fx.on.radio = true
+        L.tracks[1].fx.radio = 0.05
+        L:adjustTrackFx(1, "radio", -0.10)
+        H.eq(L.tracks[1].fx.radio, 0.0, "radio tuning clamped to 0.0")
+        H.truthy(L.tracks[1].fx.on.radio, "non-mix pedal radio stays ON at 0.0")
+    end },
+
+    { "Chrome:fitText trims multi-byte UTF-8 safely without splitting continuation bytes", function()
+        local M = H.loadMain()
+        local Chrome = require("src.ui.chrome")
+        local fakeFont = { getWidth = function(_, s) return #s * 6 end }
+        local out = Chrome:fitText("DRUMS · BASS · LEAD · PAD", fakeFont, 54)
+        -- Every byte sequence must be valid UTF-8 (no dangling lead byte 0xC2 before "..")
+        H.falsy(out:find("\194%.%."), "did not split 2-byte middle-dot UTF-8 glyph")
+        H.truthy(out:sub(-2) == "..", "ellipsized cleanly")
+    end },
+
+    { "forward-quantized held note does not wrap to full-loop length on Session.snapshot", function()
+        local M = H.loadMain()
+        local L = M.Looper
+        local loop = L:getLoopTicks()
+        L.tick = 400
+        L.tracks[2].events = {
+            { action = "B", tick = 480, open = true, skipOnce = true, vel = 0.8, semis = 0 },
+        }
+        local snap = M.Session.snapshot()
+        H.eq(snap.tracks[2].events[1].len, 1, "forward-snapped open note clamps to 1 tick instead of loop-80")
+    end },
+
+    { "Session.restore deduplicates partial fx.slots and Slide:scaleNotes deduplicates octave roots", function()
+        local M = H.loadMain()
+        local snap = M.Session.snapshot()
+        snap.tracks[1].fx.slots = { X = "drive" }
+        H.truthy(M.Session.restore(snap), "restored partial fx.slots")
+        local seen = {}
+        for _, btn in ipairs(M.Looper.FX_BUTTON_ORDER) do
+            local id = M.Looper.tracks[1].fx.slots[btn]
+            H.falsy(seen[id], "unique FX slot for " .. btn)
+            seen[id] = true
+        end
+
+        local Slide = require("src.instruments.slide")
+        local notes = Slide:scaleNotes(Slide:newState())
+        for i = 2, #notes do
+            H.truthy(notes[i] > notes[i - 1], "Slide:scaleNotes strictly increasing (no duplicate octave roots)")
+        end
+    end },
+
+    { "Lane.chordEvents cache invalidates on touch and Lane:write lights CHORDS FOUND star", function()
+        local M = H.loadMain()
+        local L, Lane = M.Looper, require("src.instruments.lane")
+        local St = require("src.stats")
+        local lane = L:getLane()
+        H.falsy(St:isFound("CHORDS"), "CHORDS starts unfound")
+        local a = Lane.chordEvents(lane)
+        H.eq(#a, 0, "empty lane")
+        Lane:write(lane, { root = 0, third = 4, fifth = 7, name = "C" }, 0, 480, "B")
+        local b = Lane.chordEvents(lane)
+        H.eq(#b, 1, "cache invalidated after Lane:write")
+        H.truthy(St:isFound("CHORDS"), "Track C write lights CHORDS FOUND star")
+        H.truthy((St.data.notesBy.lane or 0) >= 1, "Track C write counts in notesBy.lane")
+    end },
+
+    { "Looper:resetPlayhead forces v2 syncState resync while playing", function()
+        local M = H.fresh()
+        local S, L = M.Synth, M.Looper
+        local syncs = 0
+        S:setBackend({ name = "stub", syncMix = function() syncs = syncs + 1 end }, "stub")
+        L.playing = true
+        S:syncState(L)
+        local before = syncs
+        S:syncState(L)
+        H.eq(syncs, before, "unchanged state skips syncMix")
+        L:resetPlayhead()
+        S:syncState(L)
+        H.eq(syncs, before + 1, "resetPlayhead invalidates sync cache while playing")
+    end },
+
+    { "Pad:updateVoices skips redundant setTone calls when bright and move are unchanged", function()
+        local M = H.fresh()
+        local Pad = require("src.instruments.pad")
+        local state = Pad:newState()
+        state.follow = false
+        local calls = 0
+        local fakeVoice = {
+            setTone = function() calls = calls + 1 end,
+            isSounding = function() return true end,
+        }
+        state.live.B = { ev = { action = "B" }, voices = { fakeVoice }, chord = {} }
+        Pad:updateVoices(0.016, state, M.Looper.tracks[4])
+        Pad:updateVoices(0.016, state, M.Looper.tracks[4])
+        Pad:updateVoices(0.016, state, M.Looper.tracks[4])
+        H.eq(calls, 1, "setTone only called once while bright/move stay steady")
+        state.bright = 0.9
+        Pad:updateVoices(0.016, state, M.Looper.tracks[4])
+        H.eq(calls, 2, "setTone called again once bright changes")
+    end },
 }

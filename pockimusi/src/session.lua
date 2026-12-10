@@ -61,8 +61,10 @@ local function snapshotEvent(ev, loop)
         if not RUNTIME_FIELDS[k] then out[k] = copyPlain(v, 0) end
     end
     if ev.open then
-        -- still being held: save the length it has so far
-        out.len = math.max(1, math.floor((Looper.tick - ev.tick) % loop + 0.5))
+        -- still being held: save the length it has so far (clamp forward-snapped wrap)
+        local raw = (Looper.tick - ev.tick) % loop
+        if ev.skipOnce and raw > loop * 0.5 then raw = 0 end
+        out.len = math.max(1, math.floor(raw + 0.5))
     end
     return out
 end
@@ -237,6 +239,8 @@ function Session.restore(data, opts)
     Looper:silenceAll()
     if not live then
         Input.recLatched = false
+        local Modes = package.loaded["src.modes"]
+        if Modes and Modes.cancelCountIn then Modes:cancelCountIn() end
         Session.songMode = (data.songMode == true)
     end
 
@@ -295,13 +299,32 @@ function Session.restore(data, opts)
         local on = type(fx.on) == "table" and fx.on or {}
         local rawSlots = type(fx.slots) == "table" and fx.slots or {}
         local rawParams = type(fx.params) == "table" and fx.params or {}
-        track.fx.slots = { X = "tone", Y = "drive", A = "echo", B = "space" }
+        local defaultSlots = { X = "tone", Y = "drive", A = "echo", B = "space" }
+        local defaultList  = { "tone", "drive", "echo", "space" }
+        track.fx.slots = {}
         local usedFx = {}
         for _, btn in ipairs(Looper.FX_BUTTON_ORDER) do
             local candidate = rawSlots[btn]
             if type(candidate) == "string" and Synth.FX_BY_ID[candidate] and not usedFx[candidate] then
                 track.fx.slots[btn] = candidate
                 usedFx[candidate] = true
+            end
+        end
+        for _, btn in ipairs(Looper.FX_BUTTON_ORDER) do
+            if not track.fx.slots[btn] then
+                local defId = defaultSlots[btn]
+                if not usedFx[defId] then
+                    track.fx.slots[btn] = defId
+                    usedFx[defId] = true
+                else
+                    for _, fb in ipairs(defaultList) do
+                        if not usedFx[fb] then
+                            track.fx.slots[btn] = fb
+                            usedFx[fb] = true
+                            break
+                        end
+                    end
+                end
             end
         end
         track.fx.on = {}

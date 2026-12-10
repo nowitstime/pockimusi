@@ -55,6 +55,26 @@ function V2Voice.installCatalog(facade)
     facade.KICK_SOUNDS = Catalog.KICK_SOUNDS
 end
 
+function V2Voice.oneShotDuration(patch, opts)
+    if not patch or patch.hasLoop == true then return nil end
+    local rel = (opts and opts.release) or patch.release or 0.5
+    local dec = (opts and opts.decay) or 1.0
+    return math_max(0.8, rel * 3.0 * dec)
+end
+
+function V2Voice:_markReleased(fadeSec)
+    if self.dead or self.released then return end
+    self._schedRelDelay = nil
+    self._schedRelDamp = nil
+    self.released = true
+    self.releasedAt = self.age
+    self.releaseAge = 0.0
+    self.releaseFrom = self.env
+    if fadeSec ~= nil and fadeSec > 0 and fadeSec < (self.releaseTime or math.huge) then
+        self.releaseTime = math_max(0.005, fadeSec)
+    end
+end
+
 function V2Voice:noteOff(dampTime)
     if self.dead or self.released then return end
     local dt = (dampTime ~= nil) and math_max(0.0, dampTime) or -1.0
@@ -71,15 +91,7 @@ function V2Voice:noteOff(dampTime)
             self._schedRelDamp = dampTime
         end
     else
-        self._schedRelDelay = nil
-        self.released = true
-        self.releasedAt = self.age
-        self.releaseAge = 0.0
-        self.releaseFrom = self.env
-        -- The engine only ever shortens a release, so the mirror does too
-        if dampTime ~= nil and dampTime > 0 and dampTime < (self.releaseTime or math.huge) then
-            self.releaseTime = math_max(0.005, dampTime)
-        end
+        self:_markReleased(dampTime)
     end
     self._backend:_sendNoteOff(at, self.id, dt)
 end
@@ -112,7 +124,7 @@ function V2Voice:setPitch(semis, instant)
 end
 
 function V2Voice:setGlideRate(rate)
-    if rate and rate > 0 then
+    if rate and rate > 0 and rate ~= self.glideRate then
         self.glideRate = rate
         local at = self._backend:_eventSample(self._facade)
         self._backend:_sendVoicePitch(at, self.id, self.targetSemis, rate, 0)
@@ -173,6 +185,18 @@ function V2Voice:update(dt)
         local r = math_max(0.005, self.releaseTime or 0.14)
         self.env = math_max(0.0, (self.releaseFrom or 1.0) * (1.0 - self.releaseAge / r))
         if self.releaseAge >= r + 0.05 then
+            self.dead = true
+        end
+    elseif self.oneShotDur then
+        local a = math_max(0.001, self.attackSec or self.attackTime or 0.008)
+        if self.age < a then
+            self.env = (self.sustainLvl or 1.0) * (self.age / a)
+        else
+            local rem = 1.0 - (self.age - a) / math_max(0.05, self.oneShotDur - a)
+            self.env = math_max(0.0, (self.sustainLvl or 1.0) * rem)
+        end
+        if self.age >= self.oneShotDur then
+            self.env = 0.0
             self.dead = true
         end
     else
