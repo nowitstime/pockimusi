@@ -205,8 +205,10 @@ GOV=schedutil
 
 # ---- USB serial port for the web updater (after launch, so it costs boot
 # nothing; the port then waits for a cable without using any CPU) -------------
+# pocki-usbd answers the web updater there (sends, save backups, restarts).
 ( sleep 3; pocki-usb serial > "$LOGDIR/usb.txt" 2>&1
-  pocki-usb state >> "$LOGDIR/usb.txt" 2>&1 ) &
+  pocki-usb state >> "$LOGDIR/usb.txt" 2>&1
+  exec pocki-usbd "$DATA" >> "$LOGDIR/usb.txt" 2>&1 ) &
 
 printf '\033[?25l\033[2J' > /dev/tty1
 while true; do
@@ -218,6 +220,20 @@ while true; do
   fi
   status=$?
   sync
+  # Web updater (pocki-usbd COMMIT): it stopped LÖVE to put new files in
+  # place; wait until it's done (/run/pocki-hold), then start the game again.
+  if [ -e /run/pocki-restart ] && [ ! -e /run/poweroff ]; then
+    rm -f /run/pocki-restart
+    printf '\033[2J\033[H' > /dev/tty1
+    echo "Updating..." > /dev/tty1
+    i=0
+    while [ -e /run/pocki-hold ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+    rm -f /run/pocki-hold
+    GAME=/usr/share/pockimusi
+    [ -f "$DATA/Pockimusi.love" ] && GAME=$DATA/Pockimusi.love
+    printf '\033[2J' > /dev/tty1
+    continue
+  fi
   # Power key or low battery: pocki-powerd saved and stopped LÖVE; let it exit
   # so nothing holds the data partition, then unmount and turn off below.
   if [ -e /run/poweroff ]; then

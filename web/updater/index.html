@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pockimusi updater</title>
+<style>
+  :root {
+    --bg: #08080b; --panel: #14131c; --line: #2a2838; --text: #f2f5fc;
+    --dim: #9a9cb0; --accent: #8f7bff; --ok: #4fd18b; --bad: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; color: var(--text);
+    background: radial-gradient(circle at 50% -10%, #1a1730 0%, var(--bg) 58%);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 640px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  p { margin: 0 0 12px; }
+  .dim { color: var(--dim); }
+  section {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 18px 18px 16px; margin-top: 16px;
+  }
+  button {
+    font: inherit; color: var(--text); background: #232133; border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 14px; cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #0b0a12; font-weight: 600; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .drop {
+    border: 2px dashed var(--line); border-radius: 10px; padding: 22px; text-align: center;
+    color: var(--dim); margin-bottom: 12px; cursor: pointer;
+  }
+  .drop.over { border-color: var(--accent); color: var(--text); }
+  progress { width: 100%; height: 10px; margin-top: 12px; accent-color: var(--accent); }
+  #status { font-weight: 600; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+  td { padding: 6px 4px; border-top: 1px solid var(--line); }
+  td.num { text-align: right; color: var(--dim); white-space: nowrap; }
+  td.act { text-align: right; white-space: nowrap; }
+  td.act button { padding: 3px 10px; font-size: 13px; }
+  #log { font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; color: var(--dim);
+         white-space: pre-wrap; max-height: 160px; overflow: auto; margin: 0; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Pockimusi updater</h1>
+  <p class="dim">Send a new game build or manage saves on an RG35XX Plus running the Pockimusi image, over a USB-C cable.</p>
+
+  <section>
+    <h2>1. Connect</h2>
+    <p class="dim">Turn the device on and let the game start, plug it into this computer with a USB-C data cable, then pick <b>Pockimusi</b> in the list.</p>
+    <div class="row">
+      <button id="connect" class="primary">Connect</button>
+      <button id="disconnect" class="hidden">Disconnect</button>
+      <span id="status" class="dim">Not connected</span>
+    </div>
+    <p id="nosupport" class="bad hidden" style="margin-top:12px">This browser can't talk to USB serial devices. Use Chrome or Edge on a computer (or a recent Firefox).</p>
+  </section>
+
+  <section>
+    <h2>2. Send the game</h2>
+    <div id="drop" class="drop" tabindex="0" role="button">Drop <b>Pockimusi.love</b> here, or click to choose it</div>
+    <input id="file" type="file" accept=".love" class="hidden">
+    <div class="row">
+      <button id="latest" disabled>Send latest from GitHub</button>
+      <button id="builtin" disabled>Go back to the built-in game</button>
+      <button id="restart" disabled>Restart game</button>
+    </div>
+    <progress id="progress" value="0" max="1" class="hidden"></progress>
+    <p id="sendmsg" class="dim" style="margin:10px 0 0"></p>
+  </section>
+
+  <section>
+    <h2>3. Saves</h2>
+    <p class="dim">Backups download as one .zip. Restoring restarts the game: it saves first, then the restored files go in.</p>
+    <table><tbody id="saves"><tr><td class="dim">Connect to see saves.</td></tr></tbody></table>
+    <div class="row">
+      <button id="backup" disabled>Back up all saves</button>
+      <button id="restore" disabled>Restore from backup…</button>
+      <input id="restorefile" type="file" accept=".zip,.txt" multiple class="hidden">
+    </div>
+  </section>
+
+  <section>
+    <h2>Log</h2>
+    <pre id="log"></pre>
+  </section>
+</main>
+
+<script>
+"use strict";
+// Protocol: image/package/pocki-powerd/src/pocki-usbd.c
+const SAVE_DIR = "conf/love/pockimusi";
+const LATEST_URLS = [
+  "Pockimusi.love",  // next to this page on GitHub Pages
+  "https://raw.githubusercontent.com/nowitstime/pockimusi/main/pockimusi/Pockimusi.love",
+];
+const $ = (id) => document.getElementById(id);
+const enc = new TextEncoder(), dec = new TextDecoder();
+
+// ---- CRC-32 -----------------------------------------------------------------
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+const hex8 = (n) => n.toString(16).padStart(8, "0");
+
+// ---- serial link ------------------------------------------------------------
+let port = null, reader = null, writer = null;
+let rx = new Uint8Array(0);
+let busy = false;
+
+function log(msg) {
+  const el = $("log");
+  el.textContent += `${new Date().toLocaleTimeString()}  ${msg}\n`;
+  el.scrollTop = el.scrollHeight;
+}
+
+async function pull(timeoutMs) {
+  let timer;
+  const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("device didn't answer")), timeoutMs); });
+  try {
+    const { value, done } = await Promise.race([reader.read(), timeout]);
+    if (done) throw new Error("connection closed");
+    const merged = new Uint8Array(rx.length + value.length);
+    merged.set(rx); merged.set(value, rx.length);
+    rx = merged;
+  } finally { clearTimeout(timer); }
+}
+
+async function readLine(timeoutMs = 15000) {
+  for (;;) {
+    const i = rx.indexOf(10);
+    if (i >= 0) {
+      const line = dec.decode(rx.subarray(0, i)).replace(/\r$/, "");
+      rx = rx.slice(i + 1);
+      return line;
+    }
+    await pull(timeoutMs);
+  }
+}
+
+async function readBytes(n, onProgress) {
+  while (rx.length < n) {
+    await pull(15000);
+    if (onProgress) onProgress(Math.min(rx.length, n), n);
+  }
+  const out = rx.slice(0, n);
+  rx = rx.slice(n);
+  return out;
+}
+
+async function send(bytes, onProgress) {
+  const CHUNK = 16384;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    await writer.write(bytes.subarray(i, i + CHUNK));
+    if (onProgress) onProgress(Math.min(i + CHUNK, bytes.length), bytes.length);
+  }
+}
+
+async function command(line) {
+  await writer.write(enc.encode(line + "\n"));
+  const reply = await readLine();
+  if (reply.startsWith("ERR")) throw new Error(reply.slice(4) || "device error");
+  return reply;
+}
+
+// ---- operations ---------------------------------------------------------------
+async function putFile(path, bytes, onProgress) {
+  const r = await command(`PUT ${path} ${bytes.length} ${hex8(crc32(bytes))}`);
+  if (r !== "READY") throw new Error(`unexpected reply: ${r}`);
+  await send(bytes, onProgress);
+  const done = await readLine(30000);
+  if (!done.startsWith("OK")) throw new Error(done.replace(/^ERR /, ""));
+}
+
+async function getFile(path) {
+  const r = await command(`GET ${path}`);
+  const [, size, crc] = r.split(" ");
+  const bytes = await readBytes(Number(size));
+  if (hex8(crc32(bytes)) !== crc) throw new Error(`checksum mismatch on ${path}`);
+  return bytes;
+}
+
+async function list(dir) {
+  await command(`LIST ${dir}`);
+  const items = [];
+  for (;;) {
+    const l = await readLine();
+    if (l === "END") break;
+    const m = l.match(/^([FD]) (\d+) (\d+) (.*)$/);
+    if (m) items.push({ dir: m[1] === "D", size: +m[2], mtime: +m[3], name: m[4] });
+  }
+  return items;
+}
+
+async function commit() {
+  const r = await command("COMMIT");
+  log(`Game restarting (${r})`);
+}
+
+// One device operation at a time; buttons are disabled meanwhile
+async function run(label, fn) {
+  if (busy || !port) return;
+  busy = true; setButtons();
+  try { await fn(); }
+  catch (e) { log(`${label} failed: ${e.message}`); setMsg(`${label} failed: ${e.message}`, "bad"); }
+  finally { busy = false; setButtons(); }
+}
+
+function setMsg(text, cls = "dim") { const m = $("sendmsg"); m.textContent = text; m.className = cls; }
+
+function showProgress(done, total) {
+  const p = $("progress");
+  p.classList.remove("hidden"); p.max = total; p.value = done;
+}
+
+async function sendLove(bytes, from) {
+  if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error("that isn't a .love (zip) file");
+  setMsg(`Sending ${(bytes.length / 1048576).toFixed(1)} MB…`);
+  const t0 = performance.now();
+  await putFile("Pockimusi.love", bytes, showProgress);
+  await commit();
+  const s = ((performance.now() - t0) / 1000).toFixed(1);
+  log(`Sent Pockimusi.love from ${from} (${bytes.length} bytes, ${s} s)`);
+  setMsg(`Done in ${s} s. The game is restarting with the new build.`, "ok");
+  setTimeout(() => { $("progress").classList.add("hidden"); refresh(); }, 6000);
+}
+
+async function refresh() {
+  if (!port || busy) return;
+  await run("Refresh", async () => {
+    const hello = await command("HELLO");
+    const love = (hello.match(/love=(\S+)/) || [])[1];
+    const bat = (hello.match(/battery=(\S+)/) || [])[1];
+    let what = "built-in game";
+    if (love && love !== "builtin") {
+      const [size, mtime] = love.split(":");
+      what = `Pockimusi.love from ${new Date(mtime * 1000).toLocaleString()} (${(size / 1048576).toFixed(1)} MB)`;
+    }
+    $("status").textContent = `Connected · ${what}` + (bat && bat !== "?" ? ` · battery ${bat}%` : "");
+    $("status").className = "ok";
+    const items = (await list(SAVE_DIR).catch(() => [])).filter((i) => !i.dir);
+    renderSaves(items);
+  });
+}
+
+let saves = [];
+function renderSaves(items) {
+  saves = items.sort((a, b) => a.name.localeCompare(b.name));
+  const tb = $("saves");
+  tb.textContent = "";
+  if (!saves.length) {
+    tb.innerHTML = '<tr><td class="dim">No saves yet.</td></tr>';
+    return;
+  }
+  for (const f of saves) {
+    const tr = document.createElement("tr");
+    const name = document.createElement("td"); name.textContent = f.name;
+    const when = document.createElement("td"); when.className = "num"; when.textContent = new Date(f.mtime * 1000).toLocaleString();
+    const size = document.createElement("td"); size.className = "num"; size.textContent = f.size < 1024 ? `${f.size} B` : `${(f.size / 1024).toFixed(1)} KB`;
+    const act = document.createElement("td"); act.className = "act";
+    const dl = document.createElement("button"); dl.textContent = "Download";
+    dl.onclick = () => run("Download", async () => download(f.name, await getFile(`${SAVE_DIR}/${f.name}`)));
+    const del = document.createElement("button"); del.textContent = "Delete";
+    del.onclick = () => {
+      if (!confirm(`Delete ${f.name} from the device? The game restarts.`)) return;
+      run("Delete", async () => { await command(`DEL ${SAVE_DIR}/${f.name}`); await commit(); setTimeout(refresh, 6000); });
+    };
+    act.append(dl, " ", del);
+    tr.append(name, when, size, act);
+    tb.append(tr);
+  }
+}
+
+function download(name, bytes) {
+  const url = URL.createObjectURL(new Blob([bytes]));
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// ---- minimal zip (stored, no compression) for save backups --------------------
+function makeZip(files) {
+  const parts = [], central = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), crc = crc32(f.bytes), n = f.bytes.length;
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(12, 33, true); h.setUint32(14, crc, true);
+    h.setUint32(18, n, true); h.setUint32(22, n, true); h.setUint16(26, name.length, true);
+    parts.push(new Uint8Array(h.buffer), name, f.bytes);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(14, 33, true);
+    c.setUint32(16, crc, true); c.setUint32(20, n, true); c.setUint32(24, n, true);
+    c.setUint16(28, name.length, true); c.setUint32(42, offset, true);
+    central.push(new Uint8Array(c.buffer), name);
+    offset += 30 + name.length + n;
+  }
+  const csize = central.reduce((s, p) => s + p.length, 0);
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+  e.setUint32(12, csize, true); e.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, new Uint8Array(e.buffer)]);
+}
+
+function readZip(bytes) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--)
+    if (v.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error("not a zip file");
+  const count = v.getUint16(eocd + 10, true);
+  let p = v.getUint32(eocd + 16, true);
+  const out = [];
+  for (let k = 0; k < count; k++) {
+    if (v.getUint32(p, true) !== 0x02014b50) throw new Error("damaged zip");
+    const method = v.getUint16(p + 10, true), csize = v.getUint32(p + 20, true);
+    const nlen = v.getUint16(p + 28, true), xlen = v.getUint16(p + 30, true), clen = v.getUint16(p + 32, true);
+    const local = v.getUint32(p + 42, true);
+    const name = dec.decode(bytes.subarray(p + 46, p + 46 + nlen));
+    p += 46 + nlen + xlen + clen;
+    if (name.endsWith("/")) continue;
+    if (method !== 0) throw new Error(`${name} is compressed; use a backup made by this page`);
+    const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+    out.push({ name: name.split("/").pop(), bytes: bytes.slice(start, start + csize) });
+  }
+  return out;
+}
+
+// ---- UI wiring --------------------------------------------------------------------
+function setButtons() {
+  const on = !!port && !busy;
+  for (const id of ["latest", "builtin", "restart", "backup", "restore"]) $(id).disabled = !on;
+  $("drop").style.opacity = on ? 1 : 0.5;
+  $("connect").classList.toggle("hidden", !!port);
+  $("disconnect").classList.toggle("hidden", !port);
+}
+
+async function connect() {
+  try {
+    port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x1d6b, usbProductId: 0x0104 }] });
+    await port.open({ baudRate: 115200, bufferSize: 65536 });
+    reader = port.readable.getReader();
+    writer = port.writable.getWriter();
+    rx = new Uint8Array(0);
+    log("Connected");
+    setButtons();
+    await refresh();
+  } catch (e) {
+    if (e.name !== "NotFoundError") log(`Connect failed: ${e.message}`);
+    await disconnect();
+  }
+}
+
+async function disconnect() {
+  try { if (reader) { await reader.cancel(); reader.releaseLock(); } } catch {}
+  try { if (writer) writer.releaseLock(); } catch {}
+  try { if (port) await port.close(); } catch {}
+  port = reader = writer = null;
+  busy = false;
+  $("status").textContent = "Not connected"; $("status").className = "dim";
+  setButtons();
+}
+
+if (!("serial" in navigator)) {
+  $("nosupport").classList.remove("hidden");
+  $("connect").disabled = true;
+} else {
+  navigator.serial.addEventListener("disconnect", (e) => { if (e.target === port) { log("Device unplugged"); disconnect(); } });
+}
+
+$("connect").onclick = connect;
+$("disconnect").onclick = disconnect;
+
+const pickLove = async (file) => {
+  if (!file) return;
+  if (!port) { setMsg("Connect to the device first.", "bad"); return; }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  run("Send", () => sendLove(bytes, file.name));
+};
+$("drop").onclick = () => port && $("file").click();
+$("drop").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("drop").click(); } };
+$("file").onchange = (e) => { pickLove(e.target.files[0]); e.target.value = ""; };
+$("drop").ondragover = (e) => { e.preventDefault(); $("drop").classList.add("over"); };
+$("drop").ondragleave = () => $("drop").classList.remove("over");
+$("drop").ondrop = (e) => { e.preventDefault(); $("drop").classList.remove("over"); pickLove(e.dataTransfer.files[0]); };
+
+$("latest").onclick = () => run("Send latest", async () => {
+  setMsg("Downloading the latest build…");
+  let bytes = null, from = "";
+  for (const url of LATEST_URLS) {
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      if (r.ok) { bytes = new Uint8Array(await r.arrayBuffer()); from = url; break; }
+    } catch {}
+  }
+  if (!bytes) throw new Error("couldn't download Pockimusi.love");
+  await sendLove(bytes, from);
+});
+
+$("builtin").onclick = () => {
+  if (!confirm("Remove Pockimusi.love from the device and use the game built into the image? The game restarts.")) return;
+  run("Built-in game", async () => {
+    await command("DEL Pockimusi.love"); await commit();
+    setMsg("Switched to the built-in game; it's restarting.", "ok");
+    setTimeout(refresh, 6000);
+  });
+};
+
+$("restart").onclick = () => run("Restart", async () => { await commit(); setMsg("Game restarting.", "ok"); });
+
+$("backup").onclick = () => run("Backup", async () => {
+  const files = [];
+  for (const f of saves) files.push({ name: f.name, bytes: await getFile(`${SAVE_DIR}/${f.name}`) });
+  if (!files.length) throw new Error("no saves on the device");
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
+  download(`pockimusi-saves-${stamp}.zip`, makeZip(files));
+  log(`Backed up ${files.length} files`);
+});
+
+$("restore").onclick = () => $("restorefile").click();
+$("restorefile").onchange = async (e) => {
+  const picked = [...e.target.files];
+  e.target.value = "";
+  if (!picked.length) return;
+  let files = [];
+  try {
+    for (const f of picked) {
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      if (f.name.toLowerCase().endsWith(".zip")) files.push(...readZip(bytes));
+      else files.push({ name: f.name, bytes });
+    }
+  } catch (err) { log(`Restore failed: ${err.message}`); return; }
+  files = files.filter((f) => /^[\w.\-]+$/.test(f.name) && !f.name.startsWith("."));
+  if (!files.length) { log("Nothing to restore in that file"); return; }
+  if (!confirm(`Restore ${files.length} file(s) (${files.map((f) => f.name).join(", ")})? Files with the same name on the device are replaced and the game restarts.`)) return;
+  run("Restore", async () => {
+    for (const f of files) await putFile(`${SAVE_DIR}/${f.name}`, f.bytes);
+    await commit();
+    log(`Restored ${files.length} files`);
+    setTimeout(refresh, 6000);
+  });
+};
+
+setButtons();
+</script>
+</body>
+</html>
