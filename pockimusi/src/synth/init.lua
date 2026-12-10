@@ -217,14 +217,15 @@ function Synth:syncState(looper)
     local dirty = false
     local bpm = Looper and Looper.bpm or Config.DEFAULT_BPM
     local playing = Looper and Looper.playing and true or false
+    local syncRev = Looper and Looper._syncRev or 0
     if c.masterVolume ~= self.masterVolume or c.fadeGain ~= self.fadeGain
         or c.fxBeatRepeat ~= self.fxBeatRepeat or c.fxHalfSpeed ~= self.fxHalfSpeed
         or c.fxLowPass ~= self.fxLowPass or c.fxBitcrush ~= self.fxBitcrush
-        or c.bpm ~= bpm or c.playing ~= playing then
+        or c.bpm ~= bpm or c.playing ~= playing or c.syncRev ~= syncRev then
         c.masterVolume, c.fadeGain = self.masterVolume, self.fadeGain
         c.fxBeatRepeat, c.fxHalfSpeed = self.fxBeatRepeat, self.fxHalfSpeed
         c.fxLowPass, c.fxBitcrush = self.fxLowPass, self.fxBitcrush
-        c.bpm, c.playing = bpm, playing
+        c.bpm, c.playing, c.syncRev = bpm, playing, syncRev
         dirty = true
     end
 

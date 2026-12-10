@@ -28,16 +28,18 @@
 
 static ma_device g_device;
 static _Atomic int g_running = 0;
+static _Atomic int g_want_running = 0;
 static _Atomic int g_stopping = 0;
 static _Atomic int g_need_restart = 0;
-static PockiEngine *g_engine = NULL;
+static _Atomic(PockiEngine *) g_engine = NULL;
 static float g_sample_rate = 44100.0f;
 static uint32_t g_period_frames = 256u;
+static uint32_t g_retry_countdown = 0u;
 
 static void pocki_ma_callback(ma_device *pDevice, void *pOutput, const void *pInput, ma_uint32 frameCount) {
     (void)pDevice;
     (void)pInput;
-    PockiEngine *eng = g_engine;
+    PockiEngine *eng = atomic_load_explicit(&g_engine, memory_order_acquire);
     if (eng && pOutput && frameCount > 0) {
         pocki_render(eng, (float *)pOutput, (uint32_t)frameCount);
     }
@@ -49,17 +51,19 @@ static void pocki_ma_notification(const ma_device_notification *pNotification) {
     switch (pNotification->type) {
     case ma_device_notification_type_stopped:
     case ma_device_notification_type_rerouted:
-    case ma_device_notification_type_interruption_ended:
-        if (g_engine) pocki_record_xrun(g_engine);
+    case ma_device_notification_type_interruption_ended: {
+        PockiEngine *eng = atomic_load_explicit(&g_engine, memory_order_acquire);
+        if (eng) pocki_record_xrun(eng);
         atomic_store_explicit(&g_need_restart, 1, memory_order_release);
         break;
+    }
     default:
         break;
     }
 }
 
 static int pocki_host_open(PockiEngine *eng, float sample_rate, uint32_t period_frames) {
-    g_engine = eng;
+    atomic_store_explicit(&g_engine, eng, memory_order_release);
     g_sample_rate = sample_rate > 0.0f ? sample_rate : 44100.0f;
     g_period_frames = period_frames > 0u ? period_frames : 256u;
 
@@ -74,32 +78,45 @@ static int pocki_host_open(PockiEngine *eng, float sample_rate, uint32_t period_
     cfg.notificationCallback = pocki_ma_notification;
 
     if (ma_device_init(NULL, &cfg, &g_device) != MA_SUCCESS) {
-        g_engine = NULL;
         return 0;
     }
-    if (ma_device_start(&g_device) != MA_SUCCESS) {
-        ma_device_uninit(&g_device);
-        g_engine = NULL;
-        return 0;
-    }
+    /* Clear stop/restart flags BEFORE starting so immediate reroute/stop
+     * notifications delivered right after start are never dropped. */
     atomic_store_explicit(&g_stopping, 0, memory_order_release);
     atomic_store_explicit(&g_need_restart, 0, memory_order_release);
+    if (ma_device_start(&g_device) != MA_SUCCESS) {
+        atomic_store_explicit(&g_stopping, 1, memory_order_release);
+        ma_device_uninit(&g_device);
+        return 0;
+    }
     atomic_store_explicit(&g_running, 1, memory_order_release);
     return 1;
 }
 
 int pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames) {
     if (!eng) return 0;
-    if (atomic_load_explicit(&g_running, memory_order_acquire)) pocki_host_stop();
-    return pocki_host_open(eng, sample_rate, period_frames);
+    if (atomic_load_explicit(&g_want_running, memory_order_acquire)
+        || atomic_load_explicit(&g_running, memory_order_acquire)) {
+        pocki_host_stop();
+    }
+    g_retry_countdown = 0u;
+    if (!pocki_host_open(eng, sample_rate, period_frames)) {
+        atomic_store_explicit(&g_engine, NULL, memory_order_release);
+        return 0;
+    }
+    atomic_store_explicit(&g_want_running, 1, memory_order_release);
+    return 1;
 }
 
 void pocki_host_stop(void) {
+    atomic_store_explicit(&g_want_running, 0, memory_order_release);
     atomic_store_explicit(&g_stopping, 1, memory_order_release);
     atomic_store_explicit(&g_need_restart, 0, memory_order_release);
-    if (!atomic_exchange(&g_running, 0)) return;
-    ma_device_uninit(&g_device);
-    g_engine = NULL;
+    g_retry_countdown = 0u;
+    if (atomic_exchange(&g_running, 0)) {
+        ma_device_uninit(&g_device);
+    }
+    atomic_store_explicit(&g_engine, NULL, memory_order_release);
 }
 
 int pocki_host_is_running(void) {
@@ -107,20 +124,33 @@ int pocki_host_is_running(void) {
 }
 
 int pocki_host_poll(void) {
-    if (!atomic_load_explicit(&g_running, memory_order_acquire)) return 0;
-    if (!atomic_exchange(&g_need_restart, 0)) return 0;
-
-    PockiEngine *eng = g_engine;
+    if (!atomic_load_explicit(&g_want_running, memory_order_acquire)) return 0;
+    PockiEngine *eng = atomic_load_explicit(&g_engine, memory_order_acquire);
     if (!eng) return 0;
 
-    /* Try lightweight start first; if rerouted/lost, fully reopen the device */
-    if (ma_device_is_started(&g_device)) return 1;
-    if (ma_device_start(&g_device) == MA_SUCCESS) return 1;
+    if (atomic_load_explicit(&g_running, memory_order_acquire)) {
+        if (!atomic_exchange(&g_need_restart, 0)) return 0;
+        /* Try lightweight start first; if rerouted/lost, tear down and reopen */
+        if (ma_device_is_started(&g_device)) return 1;
+        if (ma_device_start(&g_device) == MA_SUCCESS) return 1;
 
-    atomic_store_explicit(&g_stopping, 1, memory_order_release);
-    ma_device_uninit(&g_device);
-    atomic_store_explicit(&g_running, 0, memory_order_release);
-    return pocki_host_open(eng, g_sample_rate, g_period_frames);
+        atomic_store_explicit(&g_stopping, 1, memory_order_release);
+        ma_device_uninit(&g_device);
+        atomic_store_explicit(&g_running, 0, memory_order_release);
+        g_retry_countdown = 0u;
+    }
+
+    /* Device is down while host wants audio: retry reopen with short backoff
+     * so ALSA wake-from-suspend recovery never permanently gives up. */
+    if (g_retry_countdown > 0u) {
+        g_retry_countdown--;
+        return 0;
+    }
+    if (pocki_host_open(eng, g_sample_rate, g_period_frames)) {
+        return 1;
+    }
+    g_retry_countdown = 15u;
+    return 0;
 }
 
 const char *pocki_host_backend_name(void) {

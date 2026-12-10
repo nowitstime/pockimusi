@@ -66,9 +66,9 @@ static void shimmer_step(PockiReverb *r, float in_l, float in_r,
 
     float d1 = 16.0f + (1.0f - ph1) * span;
     float d2 = 16.0f + (1.0f - ph2) * span;
-    /* Smooth raised-cosine (Hann) crossfade windows */
+    /* Smooth raised-cosine (Hann) crossfade windows; ph2 = ph1 + 0.5 => w2 = 1 - w1 */
     float w1 = 0.5f - 0.5f * pocki_cosf(ph1 * POCKI_TWO_PI);
-    float w2 = 0.5f - 0.5f * pocki_cosf(ph2 * POCKI_TWO_PI);
+    float w2 = 1.0f - w1;
 
     float sl = shim_read_frac(r->shim_l, wp, d1) * w1 + shim_read_frac(r->shim_l, wp, d2) * w2;
     float sr = shim_read_frac(r->shim_r, wp, d1) * w1 + shim_read_frac(r->shim_r, wp, d2) * w2;
@@ -189,6 +189,8 @@ void pocki_bus_master_init(PockiEngine *eng, float sr) {
 
 void pocki_bus_master_reset(PockiEngine *eng) {
     pocki_memzero(&eng->reverb, sizeof(eng->reverb));
+    eng->reverb.idle      = 1u;
+    eng->reverb.shim_idle = 1u;
     pocki_memzero(&eng->limiter, sizeof(eng->limiter));
     eng->limiter.env = 1.0f;
     eng->master_lp_l.ic1eq = eng->master_lp_l.ic2eq = 0.0f;
@@ -237,23 +239,26 @@ void pocki_bus_master_process(PockiEngine *eng,
         atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
         return;
     }
-    int in_active = ((mix_bits | rev_bits | shim_bits) != 0u);
-    int shim_active = (shim_bits != 0u);
-    if (pocki_fabsf(eng->reverb.shim_fb_l) > 1e-5f || pocki_fabsf(eng->reverb.shim_fb_r) > 1e-5f) {
-        shim_active = 1;
+    const int in_active = ((mix_bits | rev_bits | shim_bits) != 0u);
+    const int shim_in   = (shim_bits != 0u);
+    if (shim_in) {
+        eng->reverb.shim_idle         = 0u;
+        eng->reverb.shim_idle_samples = 0u;
     }
+    const int shim_active = !eng->reverb.shim_idle;
 
-    if (in_active) {
+    if (in_active || shim_active) {
         eng->master_idle_samples = 0u;
         eng->master_is_idle      = 0u;
     } else if (eng->master_is_idle) {
         /* Fast idle gate: all sends silent and hall reverb + limiter have flushed to 0 */
-        eng->master_vol_now = eng->master_vol_target;
-        eng->fade_now       = eng->fade_target;
-        eng->lp_env         = fx_lp ? 1.0f : 0.0f;
-        eng->crush_wet      = fx_crush ? 1.0f : 0.0f;
-        eng->limiter.env    = 1.0f;
+        eng->master_vol_now  = eng->master_vol_target;
+        eng->fade_now        = eng->fade_target;
+        eng->lp_env          = fx_lp ? 1.0f : 0.0f;
+        eng->crush_wet       = fx_crush ? 1.0f : 0.0f;
+        eng->limiter.env     = 1.0f;
         eng->limiter.last_gr = 0.0f;
+        eng->limiter.win_max = 0.0f;
         for (uint32_t k = 0; k < frames * 2u; k++) out_lr[k] = 0.0f;
         if (eng->master_rms_l  > 0.0f) eng->master_rms_l  = pocki_flush_zero(eng->master_rms_l  * fall);
         if (eng->master_rms_r  > 0.0f) eng->master_rms_r  = pocki_flush_zero(eng->master_rms_r  * fall);
@@ -315,11 +320,8 @@ void pocki_bus_master_process(PockiEngine *eng,
     float crush_wet        = eng->crush_wet;
     const int use_crush    = (fx_crush || crush_wet > 1e-4f);
 
-    /* Seed exact limiter sliding window max once per <=64-sample span */
-    float win_max = 0.0f;
-    for (uint32_t i = 0u; i < POCKI_LIMITER_LOOKAHEAD; i++) {
-        if (eng->limiter.peak_buf[i] > win_max) win_max = eng->limiter.peak_buf[i];
-    }
+    /* Carry exact limiter sliding window max across spans (amortized O(1)) */
+    float win_max = eng->limiter.win_max;
 
     float m_sq_l = 0.0f, m_sq_r = 0.0f;
     float m_pk_l = 0.0f, m_pk_r = 0.0f;
@@ -333,12 +335,15 @@ void pocki_bus_master_process(PockiEngine *eng,
     if (rev_in) { eng->reverb.idle = 0u; eng->reverb.idle_samples = 0u; }
     const int run_rev = !eng->reverb.idle;
     float rev_pk = 0.0f;
+    float shim_pk = 0.0f;
     for (uint32_t n = 0; n < frames; n++) {
         float rin_l = rev_l[n];
         float rin_r = rev_r[n];
         if (shim_active) {
             float shl, shr;
             shimmer_step(&eng->reverb, shim_l[n], shim_r[n], shim_oct, shim_fb, &shl, &shr);
+            float sa = pocki_maxf(pocki_fabsf(shl), pocki_fabsf(shr));
+            if (sa > shim_pk) shim_pk = sa;
             rin_l += shl;
             rin_r += shr;
         }
@@ -395,6 +400,30 @@ void pocki_bus_master_process(PockiEngine *eng,
         if (ar > m_pk_r) m_pk_r = ar;
     }
 
+    eng->limiter.win_max = win_max;
+
+    /* Shimmer idle gate: require >= 4096 silent samples (> 2048-sample grain
+     * line) before clearing shim_l/shim_r so short hits never trap ghost audio */
+    if (shim_active && !shim_in) {
+        if (shim_pk < 1e-6f && pocki_fabsf(eng->reverb.shim_fb_l) < 1e-6f
+            && pocki_fabsf(eng->reverb.shim_fb_r) < 1e-6f) {
+            eng->reverb.shim_idle_samples += frames;
+            if (eng->reverb.shim_idle_samples >= 4096u) {
+                pocki_memzero(eng->reverb.shim_l, sizeof(eng->reverb.shim_l));
+                pocki_memzero(eng->reverb.shim_r, sizeof(eng->reverb.shim_r));
+                eng->reverb.shim_wp   = 0u;
+                eng->reverb.shim_ph   = 0.0f;
+                eng->reverb.shim_lp_l = 0.0f;
+                eng->reverb.shim_lp_r = 0.0f;
+                eng->reverb.shim_fb_l = 0.0f;
+                eng->reverb.shim_fb_r = 0.0f;
+                eng->reverb.shim_idle = 1u;
+            }
+        } else {
+            eng->reverb.shim_idle_samples = 0u;
+        }
+    }
+
     if (run_rev && !rev_in) {
         if (rev_pk < 1e-7f) {
             eng->reverb.idle_samples += frames;
@@ -419,12 +448,13 @@ void pocki_bus_master_process(PockiEngine *eng,
     eng->master_peak_l = pocki_flush_zero(pocki_maxf(m_pk_l, eng->master_peak_l * fall));
     eng->master_peak_r = pocki_flush_zero(pocki_maxf(m_pk_r, eng->master_peak_r * fall));
 
-    if (!in_active && m_pk_l == 0.0f && m_pk_r == 0.0f) {
+    if (!in_active && !shim_active && m_pk_l == 0.0f && m_pk_r == 0.0f) {
         eng->master_idle_samples += frames;
         if (eng->master_idle_samples >= (uint32_t)(sr * 0.25f)) {
             eng->master_is_idle  = 1u;
             eng->limiter.env     = 1.0f;
             eng->limiter.last_gr = 0.0f;
+            eng->limiter.win_max = 0.0f;
         }
     } else if (m_pk_l > 0.0f || m_pk_r > 0.0f) {
         eng->master_idle_samples = 0u;

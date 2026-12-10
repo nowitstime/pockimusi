@@ -95,12 +95,19 @@ function Patterns.summary(slot)
     local Instruments = require("src.instruments")
     local root = Theory.NOTE_NAMES[tonumber(s.rootIndex) or 1] or "?"
     local scale = Theory.SCALES[tonumber(s.scaleIndex) or 1]
+    local saved = tonumber(data.saved)
+    local savedLabel = ""
+    if saved and saved > 0 and os and os.date then
+        local okD, ds = pcall(os.date, "%b %d  %H:%M", saved)
+        if okD and ds then savedLabel = ds:upper() end
+    end
     local out = {
         bpm = tonumber(s.bpm) or 0,
         key = root .. " " .. (scale and scale.name or "?"),
         notes = 0,
         instruments = {},
-        saved = tonumber(data.saved),
+        saved = saved,
+        savedLabel = savedLabel,
         bars = (s.bars == 4) and 4 or 2,
         lanes = {},
     }
@@ -133,10 +140,15 @@ function Patterns.summary(slot)
         end
         table.sort(evs, function(a, b) return a.tick < b.tick end)
         out.chordNames = {}
+        local patRoot = tonumber(s.rootIndex) or Theory.rootIndex
+        local patScale = tonumber(s.scaleIndex) or Theory.scaleIndex
+        local prevRoot, prevScale = Theory.rootIndex, Theory.scaleIndex
+        Theory.rootIndex, Theory.scaleIndex = patRoot, patScale
         for _, ev in ipairs(evs) do
             local ok, name = pcall(Theory.chordName, Theory, ev.chord)
             if ok and out.chordNames[#out.chordNames] ~= name then out.chordNames[#out.chordNames + 1] = name end
         end
+        Theory.rootIndex, Theory.scaleIndex = prevRoot, prevScale
     end
     return out
 end
@@ -161,8 +173,17 @@ end
 -- The loop on screen as session text, as if it lived in `slot`
 local function encodeAs(slot)
     local prev = Session.patternSlot
+    -- while a song plays, its mutes are on the tracks: write the pattern's own
+    local Song = package.loaded["src.song"]
+    local own = Song and Song.mutesToSave and Song:mutesToSave(prev)
     Session.patternSlot = slot
-    local ok, text = pcall(Save.encode, Session.snapshot())
+    local ok, text = pcall(function()
+        local snap = Session.snapshot()
+        if own then
+            for i = 1, 4 do snap.tracks[i].muted = own[i] end
+        end
+        return Save.encode(snap)
+    end)
     Session.patternSlot = prev
     if not ok then log("pattern encode failed: " .. tostring(text)) end
     return ok and text or nil
@@ -219,12 +240,24 @@ end
 -- Clear the loop on screen down to its setup: same instruments, sounds,
 -- tempo and key; no notes, no chords, no mutes (a new pattern)
 function Patterns.blank()
+    local Instruments = package.loaded["src.instruments"]
+    if Instruments and Instruments.releaseAll then Instruments:releaseAll() end
     Looper:silenceAll()
     for i = 1, #Looper.tracks do
         local t = Looper.tracks[i]
         t.events = {}
         t.muted = false
         Looper:touch(t)
+    end
+    if Looper.lane then
+        Looper.lane.events = {}
+        Looper.lane.muted = false
+        if Looper.lane.state then
+            Looper.lane.state.recTake = nil
+            Looper.lane.state.holding = nil
+            Looper.lane.state.gridChord = nil
+        end
+        Looper:touch(Looper.lane)
     end
     Looper.undoStack = {}
 end

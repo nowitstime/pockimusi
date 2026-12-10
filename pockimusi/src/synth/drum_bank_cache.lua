@@ -27,6 +27,7 @@ M.forceTag = nil
 M.lastSource = nil
 
 local hasApiByLib = setmetatable({}, { __mode = "k" })
+local hasCopyByLib = setmetatable({}, { __mode = "k" })
 local donor = nil   -- { lib, eng, arena, sr } of the live engine
 
 -- Libraries built before the bank functions existed lack the symbols
@@ -38,6 +39,17 @@ local function hasApi(lib)
         return lib.pocki_pcm_bank_blob_size, lib.pocki_pcm_bank_export, lib.pocki_pcm_bank_import
     end)
     hasApiByLib[lib] = ok
+    return ok
+end
+
+local function hasCopyApi(lib)
+    if not (ffi and lib) then return false end
+    local known = hasCopyByLib[lib]
+    if known ~= nil then return known end
+    local ok = pcall(function()
+        return lib.pocki_pcm_bank_copy
+    end)
+    hasCopyByLib[lib] = ok
     return ok
 end
 
@@ -72,6 +84,12 @@ end
 local function copyFromDonor(lib, eng, sr)
     local d = donor
     if not (d and d.lib == lib and d.sr == sr and d.eng ~= eng) then return false end
+    if hasCopyApi(lib) then
+        local ok, res = pcall(function()
+            return lib.pocki_pcm_bank_copy(eng, d.eng, sr) == 1
+        end)
+        if ok and res == true then return true end
+    end
     local ok, res = pcall(function()
         local buf, n = exportBlob(lib, d.eng)
         if not buf then return false end
@@ -120,7 +138,7 @@ function M.save(lib, eng, sr)
         if not buf then return false end
         if f.createDirectory then pcall(f.createDirectory, key.dir) end
         local okW, w = pcall(f.write, key.path, key.header .. ffi.string(buf, n))
-        return okW and w ~= false
+        return okW and w == true
     end)
     return ok and res == true
 end

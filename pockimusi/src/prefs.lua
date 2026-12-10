@@ -78,7 +78,8 @@ function Prefs.write(state)
     if state.recent then
         text = text .. "recent=" .. table.concat(state.recent, ",") .. "\n"
     end
-    return pcall(fs.write, Prefs.FILE, text)
+    local ok, written = pcall(fs.write, Prefs.FILE, text)
+    return ok and written and true or false
 end
 
 return Prefs

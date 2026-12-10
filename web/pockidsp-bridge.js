@@ -75,9 +75,13 @@
     out.push(v >>> 0, Math.floor(v / 4294967296) >>> 0);
   }
 
-  // Encode a semicolon-separated @@PDSP command payload into a packed Uint32Array
-  function encodeBatch(payload) {
+  // Encode a semicolon-separated @@PDSP command payload into a packed Uint32Array.
+  // When opts.dropTransient is true (pre-gesture before AudioWorklet is ready),
+  // transient voice/drum triggers are dropped so they never burst on wake while
+  // persistent mix/FX/custom-synth state commands are preserved.
+  function encodeBatch(payload, opts) {
     if (!payload) return null;
+    const dropTransient = !!(opts && opts.dropTransient);
     const parts = payload.split(";");
     const w = [];
 
@@ -86,6 +90,20 @@
       if (!rec) continue;
       const f = rec.split(",");
       const tag = f[0];
+      if (
+        dropTransient &&
+        (tag === "N" ||
+          tag === "F" ||
+          tag === "U" ||
+          tag === "P" ||
+          tag === "T" ||
+          tag === "W" ||
+          tag === "D" ||
+          tag === "K" ||
+          tag === "C")
+      ) {
+        continue;
+      }
 
       if (tag === "R") {
         w.push(WOP.RESET);
@@ -468,6 +486,7 @@
         .catch((err) => {
           bridge.lastError = err && err.message ? err.message : String(err);
           bridge.failed = true;
+          writeTelemetryMemfs();
           updateBanner(
             "fallback",
             "<strong>Browser Audio Fallback:</strong> pockidsp.wasm unavailable (" +
@@ -562,6 +581,7 @@
           } else if (msg.type === "error") {
             bridge.failed = true;
             bridge.lastError = msg.err || "worklet error";
+            writeTelemetryMemfs();
             updateBanner(
               "fallback",
               "<strong>Browser Audio Fallback:</strong> " + bridge.lastError
@@ -610,7 +630,7 @@
         triggerDownload(payload.slice(3).trim());
         return true;
       }
-      const words = encodeBatch(payload);
+      const words = encodeBatch(payload, { dropTransient: !bridge.ready });
       if (words) sendWords(words);
       return true;
     }

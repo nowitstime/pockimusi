@@ -119,9 +119,21 @@ function Input:pollRawButton(btn, joysticks)
     return false
 end
 
+local COMBO_MODS = { "L2", "R2", "SELECT", "START" }
+
+function Input:refreshJoysticks()
+    self._joysticks = love.joystick and love.joystick.getJoysticks() or nil
+end
+
 function Input:update(dt)
-    local joysticks = love.joystick and love.joystick.getJoysticks()
-    for _, btn in ipairs(self.BUTTON_LIST) do
+    if self._joysticks == nil and love.joystick and love.joystick.getJoysticks then
+        self._joysticks = love.joystick.getJoysticks()
+    end
+    local joysticks = self._joysticks
+    local list = self.BUTTON_LIST
+    local dtEff = dt or 0.016
+    for i = 1, #list do
+        local btn = list[i]
         local isNowDown = self:pollRawButton(btn, joysticks)
         local wasDown = self.down[btn]
         self.pressed[btn]  = (isNowDown and not wasDown)
@@ -133,7 +145,7 @@ function Input:update(dt)
             self.repeated[btn] = true
             self.repeatTimer[btn] = self.REPEAT_DELAY
         elseif isNowDown then
-            self.repeatTimer[btn] = self.repeatTimer[btn] - (dt or 0.016)
+            self.repeatTimer[btn] = self.repeatTimer[btn] - dtEff
             self.repeated[btn] = self.repeatTimer[btn] <= 0.0
             if self.repeated[btn] then
                 self.repeatTimer[btn] = self.repeatTimer[btn] + self.REPEAT_RATE
@@ -143,43 +155,43 @@ function Input:update(dt)
         end
     end
 
-    self:updateFingering(dt or 0.016)
+    self:updateFingering(dtEff)
 
     if self.pressed.SELECT then
         self.selectHoldTime = 0.0
     elseif self.down.SELECT then
-        self.selectHoldTime = self.selectHoldTime + (dt or 0.016)
+        self.selectHoldTime = self.selectHoldTime + dtEff
     end
 
     if self.pressed.L2 then
         self.l2HoldTime = 0.0
     elseif self.down.L2 then
-        self.l2HoldTime = self.l2HoldTime + (dt or 0.016)
+        self.l2HoldTime = self.l2HoldTime + dtEff
     end
 
-    for mod in pairs(self.comboUsed) do
+    for i = 1, 4 do
+        local mod = COMBO_MODS[i]
         if self.pressed[mod] then self.comboUsed[mod] = false end
     end
 
     if self.pressed.START then
         self.startHoldTime = 0.0
     elseif self.down.START then
-        self.startHoldTime = self.startHoldTime + (dt or 0.016)
+        self.startHoldTime = self.startHoldTime + dtEff
     end
 end
 
 -- Call once per frame after all combo handling has read the flags
 function Input:clearReleasedCombos()
-    for mod in pairs(self.comboUsed) do
+    for i = 1, 4 do
+        local mod = COMBO_MODS[i]
         if self.released[mod] then self.comboUsed[mod] = false end
     end
 end
 
 function Input:updateFingering(dt)
-    local bits = 0
-    for btn, bit in pairs(FINGER_BITS) do
-        if self.down[btn] then bits = bits + bit end
-    end
+    local d = self.down
+    local bits = (d.B and 1 or 0) + (d.A and 2 or 0) + (d.X and 4 or 0) + (d.Y and 8 or 0)
     local id = FINGER_IDS[bits] or "OTHER"
     local f = self.fingering
     if id ~= f.id then

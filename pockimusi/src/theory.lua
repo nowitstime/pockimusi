@@ -71,6 +71,15 @@ local function colourSuffix(colour, third, seventh)
     return minor and "m" or ""
 end
 
+local function buildFromScaleDegree(scale, deg, romanStr)
+    local r = scale[deg]
+    local t = scale[((deg + 1) % 7) + 1] + (deg + 2 > 7 and 12 or 0)
+    local f = scale[((deg + 3) % 7) + 1] + (deg + 4 > 7 and 12 or 0)
+    local s = scale[((deg + 5) % 7) + 1] + (deg + 6 > 7 and 12 or 0)
+    local third = t - r
+    return r, third, f - r, s - r, 14, romanStr, (third == 3) and "m" or ""
+end
+
 -- `colour` is one of Theory.COLOURS (nil = TRIAD). Strings 1-4 are, per colour:
 --   TRIAD root 3rd 5th 8ve · 7TH root 3rd 5th 7th · 9TH root 3rd 7th 9th
 --   SUS4  root 4th 5th 8ve · ADD9 root 3rd 5th 9th · SUS2 root 2nd 5th 8ve
@@ -88,22 +97,9 @@ function Theory:getChordForDirection(dirKey, l1, r1, colour)
     local quality = ""
     local borrowed = false       -- not built from the scale (followers use fixed intervals)
 
-    local function buildFromScaleDegree(deg, romanStr)
-        local r = scale[deg]
-        local t = scale[((deg + 1) % 7) + 1] + (deg + 2 > 7 and 12 or 0)
-        local f = scale[((deg + 3) % 7) + 1] + (deg + 4 > 7 and 12 or 0)
-        local s = scale[((deg + 5) % 7) + 1] + (deg + 6 > 7 and 12 or 0)
-        chordRootOffset = r
-        thirdInterval = t - r
-        fifthInterval = f - r
-        seventhInterval = s - r
-        ninthInterval = 14
-        roman = romanStr
-        quality = (thirdInterval == 3) and "m" or ""
-    end
-
     if dirKey == "NEUTRAL" then
-        buildFromScaleDegree(1, "I")
+        chordRootOffset, thirdInterval, fifthInterval, seventhInterval, ninthInterval, roman, quality =
+            buildFromScaleDegree(scale, 1, "I")
     elseif dirKey == "UP" then
         -- bVI (Ab in C major): with bVII gives the bVI - bVII - I lift
         chordRootOffset = 8
@@ -113,15 +109,20 @@ function Theory:getChordForDirection(dirKey, l1, r1, colour)
         roman = "bVI"
         borrowed = true
     elseif dirKey == "LEFT" then
-        buildFromScaleDegree(4, "IV")
+        chordRootOffset, thirdInterval, fifthInterval, seventhInterval, ninthInterval, roman, quality =
+            buildFromScaleDegree(scale, 4, "IV")
     elseif dirKey == "RIGHT" then
-        buildFromScaleDegree(5, "V")
+        chordRootOffset, thirdInterval, fifthInterval, seventhInterval, ninthInterval, roman, quality =
+            buildFromScaleDegree(scale, 5, "V")
     elseif dirKey == "DOWN" then
-        buildFromScaleDegree(6, "vi")
+        chordRootOffset, thirdInterval, fifthInterval, seventhInterval, ninthInterval, roman, quality =
+            buildFromScaleDegree(scale, 6, "vi")
     elseif dirKey == "UP_LEFT" then
-        buildFromScaleDegree(2, "ii")
+        chordRootOffset, thirdInterval, fifthInterval, seventhInterval, ninthInterval, roman, quality =
+            buildFromScaleDegree(scale, 2, "ii")
     elseif dirKey == "UP_RIGHT" then
-        buildFromScaleDegree(3, "iii")
+        chordRootOffset, thirdInterval, fifthInterval, seventhInterval, ninthInterval, roman, quality =
+            buildFromScaleDegree(scale, 3, "iii")
     elseif dirKey == "DOWN_LEFT" then
         chordRootOffset = 10
         thirdInterval = 4

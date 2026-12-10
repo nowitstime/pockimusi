@@ -184,11 +184,15 @@ function Wobble:wobbleTick(state)
     return state.freeTicks
 end
 
--- Put a tone on a voice: brightness (immediate) and per-voice filter tone
+-- Put a tone on a voice: brightness (immediate) and v1 per-voice filter tone
 function Wobble:applyTone(v, track, b)
     if not v then return end
     if v.setTone then v:setTone(b, nil, true) end
-    if v.setFilterTone then v:setFilterTone(0.1 + 0.9 * b) end
+    -- On v2 (native/web), setFilterTone is an alias for setTone and would
+    -- overwrite `b` with a raised floor (0.1 + 0.9*b) and send a duplicate cmd.
+    if Synth.backendName == "love" and v.setFilterTone then
+        v:setFilterTone(0.1 + 0.9 * b)
+    end
 end
 
 -- ---------------------------------------------------------------------------

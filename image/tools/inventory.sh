@@ -52,7 +52,13 @@ keys_mode() {
       timeout 20 evtest "$dev" > "$KO/$n.evtest.txt" 2>&1
     else
       # raw struct input_event (24 bytes on aarch64), decoded later
-      timeout 20 od -An -v -tx1 -w24 "$dev" > "$KO/$n.raw.txt" 2>&1
+      if od -An -v -tx1 -w24 /dev/null >/dev/null 2>&1; then
+        timeout 20 od -An -v -tx1 -w24 "$dev" > "$KO/$n.raw.txt" 2>&1
+      elif have hexdump; then
+        timeout 20 hexdump -v -e '24/1 "%02x " "\n"' "$dev" > "$KO/$n.raw.txt" 2>&1
+      else
+        timeout 20 od -An -v -tx1 "$dev" > "$KO/$n.raw.txt" 2>&1
+      fi
     fi
   done
   echo "Done."

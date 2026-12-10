@@ -449,8 +449,8 @@ local function triggerPool(Synth, poolName, soundName, pitchSemis, volume, decay
         volume = math_min(1.0, volume * 1.15)
     end
 
-    if track and track.fx.on.drive and not Synth.fxSupported then
-        volume = math_min(1.0, volume * (1.0 + track.fx.drive * 0.5))
+    if track and track.fx and track.fx.on and track.fx.on.drive and not Synth.fxSupported then
+        volume = math_min(1.0, volume * (1.0 + (track.fx.drive or 0.5) * 0.5))
     end
 
     local effectiveVolume = clamp(volume * trkVol * Synth.masterVolume * Synth.fadeGain * Synth.duckEnvelope * Synth:pumpGain(track), 0.0, 1.0)

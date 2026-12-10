@@ -333,6 +333,7 @@ function Looper:seek(phase)
     self.tick = (phase % 1.0) * self:getLoopTicks()
     self.prevTick = self.tick
     self._nextBaseSample = nil
+    self._syncRev = (self._syncRev or 0) + 1
     self:syncPhase()
 end
 
@@ -342,6 +343,7 @@ function Looper:resetPlayhead()
     self.pass = 0
     self.resetPending = true
     self._nextBaseSample = nil
+    self._syncRev = (self._syncRev or 0) + 1
     self:syncPhase()
 end
 
@@ -780,7 +782,14 @@ function Looper:update(dt, handler)
             or 0
         local hook = self.boundaryHook
         self.boundaryTick, self.boundaryHook = nil, nil
-        local start = hook(b) or 0
+        local start
+        if boundarySample > 0 then
+            start = Synth:withTimestamp(math_floor(boundarySample + 0.5), function()
+                return hook(b)
+            end) or 0
+        else
+            start = hook(b) or 0
+        end
         loop = self:getLoopTicks()
         tps = self:getTicksPerSecond()
         advance = remain * tps * rate

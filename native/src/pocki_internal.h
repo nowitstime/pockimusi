@@ -370,12 +370,12 @@ typedef struct {
     uint8_t  in_use;
 } PockiKsLine;
 
-/* C-pre-rendered acoustic break PCM bank (drum_pcm_gen.c) */
+/* C-pre-rendered acoustic break PCM bank (drum_pcm_gen.c) — immutable after init */
 typedef struct {
     uint32_t offset[3];
     uint32_t length[3];
     uint8_t  variant_count;
-    uint8_t  rr_cursor;
+    uint8_t  _reserved;
 } PockiPcmSlot;
 
 typedef struct {
@@ -520,6 +520,8 @@ typedef struct {
     float    shim_ph;
     float    shim_lp_l, shim_lp_r;
     float    shim_fb_l, shim_fb_r;
+    uint32_t shim_idle_samples;
+    uint8_t  shim_idle;
     /* Idle gate: with no send and a tail below -140 dBFS for 4096 samples
      * (longer than any path through the hall), it is cleared and skipped */
     uint32_t idle_samples;
@@ -533,11 +535,14 @@ typedef struct {
     uint32_t pos;
     float env;
     float last_gr;
+    float win_max;
 } PockiLimiter;
 
 struct PockiEngine {
     float    sample_rate;
     float    inv_sr;
+    float    pump_atk_c;
+    float    pump_rel_c;
     uint32_t rng;
     uint64_t sample_pos;
 
@@ -593,6 +598,7 @@ struct PockiEngine {
     PockiTrackEcho   echo[POCKI_NUM_TRACKS];
     PockiReverb      reverb;
     PockiLimiter     limiter;
+    uint8_t          drum_rr_cursor[POCKI_NUM_DRUMS + 1];
 
     /* Keep pcm_bank LAST so pocki_init can preserve pre-rendered PCM across resets */
     PockiPcmBank   pcm_bank;

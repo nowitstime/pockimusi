@@ -148,8 +148,14 @@ function Autosave:saveNow()
     self.lastText = text
     self.nextSlot = (self.nextSlot % #self.SLOTS) + 1
     self.failed = false
-    -- Living slots: the pattern on screen is kept in its slot as well
-    if Session.patternSlot then Patterns.writeText(Session.patternSlot, text) end
+    -- Living slots: the pattern on screen is kept in its slot as well (while a
+    -- song plays, with the pattern's own mutes: Patterns.flush puts them in)
+    local Song = package.loaded["src.song"]
+    if Song and Song.playing then
+        Patterns.flush()
+    elseif Session.patternSlot then
+        Patterns.writeText(Session.patternSlot, text)
+    end
     log(string.format("saved %s (seq %d, %.1f KB, %.0f ms)", name, seq, #fileText / 1024,
         (love.timer.getTime() - t0) * 1000))
     return true
