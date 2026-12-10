@@ -20,6 +20,9 @@ local Perf = require("src.perf")
 local PerfLog = {
     EVERY = 5.0,        -- seconds per line
     SLOW_MS = 25,       -- a frame longer than this is counted as slow
+    SLOW_UPDATE_MS = 50, -- an update this long is broken down by part in the log
+    _marks = {},        -- this update's parts: name, time, name, time...
+    _nMarks = 0,
     on = nil,           -- nil until enabled() first decides
 }
 
@@ -49,12 +52,42 @@ function PerfLog:reset()
     self._xruns0 = nil
 end
 
-function PerfLog:beginUpdate() if self.on then self._tu = clock() end end
+function PerfLog:beginUpdate()
+    if not self.on then return end
+    self._tu = clock()
+    self._nMarks = 0
+end
+
+-- The end of one part of the update (Input, Looper, Synth...)
+function PerfLog:mark(name)
+    if not (self.on and self._tu) then return end
+    local n = self._nMarks
+    self._marks[n + 1], self._marks[n + 2] = name, clock()
+    self._nMarks = n + 2
+end
+
 function PerfLog:endUpdate()
     if not (self.on and self._tu) then return end
-    local ms = (clock() - self._tu) * 1000
+    local tEnd = clock()
+    local ms = (tEnd - self._tu) * 1000
     self._updSum = self._updSum + ms
     if ms > self._updMax then self._updMax = ms end
+    if ms >= self.SLOW_UPDATE_MS and self._nMarks > 0 then
+        -- which parts took the time, biggest first
+        local parts, prev = {}, self._tu
+        for i = 1, self._nMarks, 2 do
+            local name, t = self._marks[i], self._marks[i + 1]
+            parts[#parts + 1] = { name = name, ms = (t - prev) * 1000 }
+            prev = t
+        end
+        parts[#parts + 1] = { name = "rest", ms = (tEnd - prev) * 1000 }
+        table.sort(parts, function(a, b) return a.ms > b.ms end)
+        local out = {}
+        for i = 1, math.min(3, #parts) do
+            if parts[i].ms >= 1 then out[#out + 1] = string.format("%s %.0f ms", parts[i].name, parts[i].ms) end
+        end
+        if print then print(string.format("[Pockimusi] slow update %.0f ms: %s", ms, table.concat(out, ", "))) end
+    end
 end
 
 function PerfLog:beginDraw() if self.on then self._td = clock() end end

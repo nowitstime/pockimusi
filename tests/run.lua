@@ -38,6 +38,7 @@ local FILES = {
     "test_migrate",
     "test_perf",
     "test_perflog",
+    "test_filewriter",
     "test_boottime",
     "test_osd",
     "test_stats",

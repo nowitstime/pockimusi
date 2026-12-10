@@ -33,6 +33,7 @@ local Song        = require("src.song")
 local Migrate     = require("src.migrate")
 local Osd         = require("src.osd")
 local PerfLog     = require("src.perflog")
+local FileWriter  = require("src.filewriter")
 
 local math_min = math.min
 
@@ -83,11 +84,12 @@ function love.quit()
     Stats:save()
     if Song:hasSong() then Song:save() end
     Synth:shutdown()
+    FileWriter:flush(5.0)      -- the saves above are on the card before LÖVE exits
     return false
 end
 
 function love.focus(focused)
-    if not focused then Autosave:saveNow(); Stats:save() end
+    if not focused then Autosave:saveNow(); Stats:save(); FileWriter:flush(2.0) end
     Chrome:invalidateStageCache()  -- the GPU may drop canvas pictures while away
 end
 
@@ -108,15 +110,22 @@ function love.update(dt)
     local bootBlocked = Chrome.updateBoot and Chrome:updateBoot()
     local controlsBlocked = bootBlocked or Modes:update(dt)
     if Chrome.motionUpdate then Chrome:motionUpdate() end
+    PerfLog:mark("input/modes")
 
     Song:update(dt)            -- song mode: fades and the next switch point
     Looper:update(dt)
     Song:afterLooper()         -- the song position follows the playhead
+    PerfLog:mark("song/looper")
 
     Instruments:update(dt, controlsBlocked)
+    PerfLog:mark("instruments")
     Synth:update(dt, Looper)
+    PerfLog:mark("synth")
     Autosave:update(dt)
+    PerfLog:mark("autosave")
     Stats:update(dt)
+    PerfLog:mark("stats")
+    FileWriter:update()        -- saves finished on the writer thread
     Osd:update(dt)
     PerfLog:endUpdate()
 end
