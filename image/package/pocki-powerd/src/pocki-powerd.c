@@ -8,7 +8,7 @@
  *   Battery <= 3 %, not     same as the power key
  *   charging
  *
- *   Headphones in/out       speaker off/on (ALSA "Speaker" pin switch)
+ *   Headphones in/out       logged (the board's mux switches the speaker)
  *
  * Volume and brightness repeat while held (in software if the kernel doesn't
  * auto-repeat), and every change is written to /run/pocki-osd for Pockimusi's
@@ -48,7 +48,6 @@
 #define VOL_CTL "Line Out"
 #define VOL_MAX 31          /* "Line Out Playback Volume" steps */
 #define LOW_BATTERY 3       /* percent */
-#define SPK_CTL "Speaker"   /* speaker pin switch, off while headphones are in */
 
 static const char *data_dir = "/mnt/POCKIMUSI";
 static int volume = 24;      /* 0..VOL_MAX */
@@ -143,12 +142,12 @@ static void apply_volume(void)
 		snd_mixer_selem_set_playback_switch_all(e, volume > 0);
 }
 
+/* Headphones: only logged. The 74HC4052 mux on the board moves the sound
+ * from the speaker to the jack by itself, and turning the "Speaker" pin off
+ * also cuts the amplifier supply (cldo1), which left the jack silent. */
 static void apply_speaker(int headphones)
 {
-	snd_mixer_elem_t *e = mixer_elem(SPK_CTL);
 	fprintf(stderr, "pocki-powerd: headphones %s\n", headphones ? "in" : "out");
-	if (e && snd_mixer_selem_has_playback_switch(e))
-		snd_mixer_selem_set_playback_switch_all(e, !headphones);
 }
 
 /* Pockimusi polls this to show its volume/brightness pop-up */
