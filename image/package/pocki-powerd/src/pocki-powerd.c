@@ -1,14 +1,18 @@
 /*
  * pocki-powerd: the hardware keys and the battery for the Pockimusi image.
  *
- *   Power key (PMIC)        save and turn off: SIGTERM to LÖVE (Pockimusi
- *                           saves on quit), wait up to 5 s, sync, power off
+ *   Power key (PMIC), held  save and turn off: SIGTERM to LÖVE (Pockimusi
+ *   for 0.5 s               saves on quit), wait up to 5 s, then PID 1 powers off
  *   Volume +/-              speaker/headphone level (ALSA "Line Out")
  *   Menu + volume +/-       screen brightness
  *   Battery <= 3 %, not     same as the power key
  *   charging
  *
  *   Headphones in/out       speaker off/on (ALSA "Speaker" pin switch)
+ *
+ * Volume and brightness repeat while held (in software if the kernel doesn't
+ * auto-repeat), and every change is written to /run/pocki-osd for Pockimusi's
+ * on-screen pop-up: seq, kind (volume|brightness), value, max, muted.
  *
  * Levels are kept in <data>/conf/system.txt and restored at start.
  * Reads the input devices without grabbing them, so Pockimusi still sees
@@ -22,6 +26,7 @@
  * boot timing that includes the bootloaders.
  */
 #define _GNU_SOURCE
+#include <alsa/asoundlib.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -50,6 +55,24 @@ static int volume = 24;      /* 0..VOL_MAX */
 static int brightness = 60;  /* percent */
 static int menu_down;
 static int dirty;
+static snd_mixer_t *mixer;
+static unsigned osd_seq;
+
+/* hold-to-repeat for the volume keys, and the power key hold */
+#define REPEAT_DELAY_MS 400
+#define REPEAT_RATE_MS 100
+#define POWER_HOLD_MS 500
+static int held_key;                 /* KEY_VOLUMEUP/DOWN being held, or 0 */
+static long long held_next;          /* when the next software repeat is due */
+static int kernel_repeats;           /* the kernel sent value=2: no software repeat */
+static long long power_down_at;      /* when the power key went down, or 0 */
+
+static long long now_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 static int read_int(const char *path, int fallback)
 {
@@ -90,32 +113,57 @@ static void write_int(const char *path, int v)
 	close(fd);
 }
 
-static void run(char *const argv[])
+static snd_mixer_elem_t *mixer_elem(const char *name)
 {
-	pid_t pid = fork();
-	if (pid == 0) {
-		int null = open("/dev/null", O_WRONLY);
-		if (null >= 0) { dup2(null, 1); dup2(null, 2); }
-		execvp(argv[0], argv);
-		_exit(127);
+	snd_mixer_selem_id_t *sid;
+	if (!mixer) {
+		if (snd_mixer_open(&mixer, 0) < 0)
+			return NULL;
+		if (snd_mixer_attach(mixer, "hw:0") < 0 ||
+		    snd_mixer_selem_register(mixer, NULL, NULL) < 0 ||
+		    snd_mixer_load(mixer) < 0) {
+			snd_mixer_close(mixer);
+			mixer = NULL;
+			return NULL;
+		}
 	}
-	if (pid > 0)
-		waitpid(pid, NULL, 0);
+	snd_mixer_selem_id_alloca(&sid);
+	snd_mixer_selem_id_set_index(sid, 0);
+	snd_mixer_selem_id_set_name(sid, name);
+	return snd_mixer_find_selem(mixer, sid);
 }
 
 static void apply_volume(void)
 {
-	char v[16];
-	snprintf(v, sizeof(v), "%d", volume);
-	char *argv[] = { "amixer", "-q", "-c", "0", "sset", VOL_CTL, v, volume ? "unmute" : "mute", NULL };
-	run(argv);
+	snd_mixer_elem_t *e = mixer_elem(VOL_CTL);
+	if (!e)
+		return;
+	snd_mixer_selem_set_playback_volume_all(e, volume);
+	if (snd_mixer_selem_has_playback_switch(e))
+		snd_mixer_selem_set_playback_switch_all(e, volume > 0);
 }
 
 static void apply_speaker(int headphones)
 {
-	char *argv[] = { "amixer", "-q", "-c", "0", "sset", SPK_CTL, headphones ? "off" : "on", NULL };
+	snd_mixer_elem_t *e = mixer_elem(SPK_CTL);
 	fprintf(stderr, "pocki-powerd: headphones %s\n", headphones ? "in" : "out");
-	run(argv);
+	if (e && snd_mixer_selem_has_playback_switch(e))
+		snd_mixer_selem_set_playback_switch_all(e, !headphones);
+}
+
+/* Pockimusi polls this to show its volume/brightness pop-up */
+static void write_osd(const char *kind, int value, int max, int muted)
+{
+	char buf[128];
+	int fd, n;
+	n = snprintf(buf, sizeof(buf), "seq=%u\nkind=%s\nvalue=%d\nmax=%d\nmuted=%d\n",
+		     osd_seq, kind, value, max, muted);
+	fd = open("/run/pocki-osd.tmp", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (fd < 0)
+		return;
+	if (write(fd, buf, n) != n) { /* the next change writes it again */ }
+	close(fd);
+	rename("/run/pocki-osd.tmp", "/run/pocki-osd");
 }
 
 static void apply_brightness(void)
@@ -227,36 +275,72 @@ static void check_battery(void)
 		shutdown_now("battery low");
 }
 
+static void step_volume_or_brightness(int up)
+{
+	osd_seq++;
+	if (menu_down) {
+		brightness += up ? 10 : -10;
+		if (brightness < 5) brightness = 5;
+		if (brightness > 100) brightness = 100;
+		apply_brightness();
+		write_osd("brightness", brightness, 100, 0);
+	} else {
+		volume += up ? 1 : -1;
+		if (volume < 0) volume = 0;
+		if (volume > VOL_MAX) volume = VOL_MAX;
+		apply_volume();
+		write_osd("volume", volume, VOL_MAX, volume == 0);
+	}
+	dirty = 1;
+}
+
 static void on_key(int code, int value)
 {
-	if (code == BTN_MODE) {
-		menu_down = value != 0;
-		return;
-	}
-	if (value == 0)
-		return;                   /* act on press and auto-repeat */
 	switch (code) {
+	case BTN_MODE:
+		menu_down = value != 0;
+		break;
 	case KEY_POWER:
-		if (value == 1)
-			shutdown_now("power key");
+		/* act once it has been held POWER_HOLD_MS (see the poll loop) */
+		power_down_at = value == 1 ? now_ms() : (value == 0 ? 0 : power_down_at);
 		break;
 	case KEY_VOLUMEUP:
-	case KEY_VOLUMEDOWN: {
-		int up = code == KEY_VOLUMEUP;
-		if (menu_down) {
-			brightness += up ? 10 : -10;
-			if (brightness < 5) brightness = 5;
-			if (brightness > 100) brightness = 100;
-			apply_brightness();
-		} else {
-			volume += up ? 1 : -1;
-			if (volume < 0) volume = 0;
-			if (volume > VOL_MAX) volume = VOL_MAX;
-			apply_volume();
+	case KEY_VOLUMEDOWN:
+		if (value == 1) {
+			held_key = code;
+			held_next = now_ms() + REPEAT_DELAY_MS;
+			step_volume_or_brightness(code == KEY_VOLUMEUP);
+		} else if (value == 2) {
+			kernel_repeats = 1;
+			step_volume_or_brightness(code == KEY_VOLUMEUP);
+		} else if (held_key == code) {
+			held_key = 0;
 		}
-		dirty = 1;
 		break;
 	}
+}
+
+/* ms until the next timed thing (software repeat, power hold), or -1 */
+static int next_timeout(void)
+{
+	long long now = now_ms(), due = -1;
+	if (held_key && !kernel_repeats)
+		due = held_next;
+	if (power_down_at && (due < 0 || power_down_at + POWER_HOLD_MS < due))
+		due = power_down_at + POWER_HOLD_MS;
+	if (due < 0)
+		return 5000;
+	return due > now ? (int)(due - now) : 0;
+}
+
+static void run_timers(void)
+{
+	long long now = now_ms();
+	if (power_down_at && now - power_down_at >= POWER_HOLD_MS)
+		shutdown_now("power key");
+	if (held_key && !kernel_repeats && now >= held_next) {
+		held_next = now + REPEAT_RATE_MS;
+		step_volume_or_brightness(held_key == KEY_VOLUMEUP);
 	}
 }
 
@@ -332,7 +416,7 @@ int main(int argc, char **argv)
 
 	for (;;) {
 		time_t now;
-		int r = poll(fds, n, 5000);
+		int r = poll(fds, n, next_timeout());
 		if (r < 0 && errno != EINTR)
 			break;
 		for (i = 0; r > 0 && i < n; i++) {
@@ -352,6 +436,7 @@ int main(int argc, char **argv)
 					}
 			}
 		}
+		run_timers();
 		now = time(NULL);
 		if (dirty && now - last_change >= 3)
 			save_settings();

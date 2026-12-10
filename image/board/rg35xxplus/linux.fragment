@@ -6,3 +6,8 @@ CONFIG_INITRAMFS_SOURCE=""
 CONFIG_EXTRA_FIRMWARE="panels/anbernic,rg35xx-plus-panel.panel"
 CONFIG_EXTRA_FIRMWARE_DIR="external-firmware"
 CONFIG_LOCALVERSION="-pockimusi"
+# Seed the kernel's random pool early from the Crypto Engine's TRNG (without
+# it crng init came at 3.4 s, and anything calling getrandom() early waits)
+CONFIG_CRYPTO_DEV_SUN8I_CE=y
+CONFIG_CRYPTO_DEV_SUN8I_CE_TRNG=y
+CONFIG_HW_RANDOM=y

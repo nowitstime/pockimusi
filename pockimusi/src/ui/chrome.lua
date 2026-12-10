@@ -138,13 +138,17 @@ for _, part in ipairs({
     "menu_help",
     "soundcheck",
     "stats",
+    "osd",
 }) do
     require("src.ui.chrome." .. part)(Chrome)
 end
 
 function Chrome:drawScreen()
     -- while the boot screen hides everything, draw only it (TEST: BOOT SCREEN)
-    if self.bootCovering and self:bootCovering() then return self:drawBoot() end
+    if self.bootCovering and self:bootCovering() then
+        self:drawBoot()
+        return self:drawOsd()
+    end
     local floor = self:geom().floor
     if floor then self:drawCornersTopBar() else self:drawTopBar() end
     -- a page that just opened rises and fades in (TEST: MOTION)
@@ -168,6 +172,7 @@ function Chrome:drawScreen()
     self:drawMenu()
     self:drawStats()
     if self.drawBoot then self:drawBoot() end
+    self:drawOsd()
 end
 
 -- Fitted to the window, black bars around it (src/ui/display.lua)
