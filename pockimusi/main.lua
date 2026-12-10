@@ -31,6 +31,7 @@ local Stats       = require("src.stats")
 local Patterns    = require("src.patterns")
 local Song        = require("src.song")
 local Migrate     = require("src.migrate")
+local Osd         = require("src.osd")
 
 local math_min = math.min
 
@@ -44,6 +45,7 @@ function love.load()
     love.window.setTitle("Pockimusi - 4-Track Handheld Groovebox")
     Migrate.run()              -- first boot under the new name: copy old PocketGroove saves
     Chrome:init()
+    Osd:init()                 -- volume/brightness pop-up (appliance image only)
     Display:init(Chrome)       -- remembered look (CRISP / PIXEL), fullscreen & audio test opts
     Chrome:showBootFrame()     -- the boot screen (if on) shows while the sounds are made
     BootTime.mark("audio0")
@@ -111,6 +113,7 @@ function love.update(dt)
     Synth:update(dt, Looper)
     Autosave:update(dt)
     Stats:update(dt)
+    Osd:update(dt)
 end
 
 function love.draw()

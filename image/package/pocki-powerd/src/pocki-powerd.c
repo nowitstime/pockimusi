@@ -1,0 +1,479 @@
+/*
+ * pocki-powerd: the hardware keys and the battery for the Pockimusi image.
+ *
+ *   Power key (PMIC), held  save and turn off: SIGTERM to LÖVE (Pockimusi
+ *   for 0.5 s               saves on quit), wait up to 5 s, then PID 1 powers off
+ *   Volume +/-              speaker/headphone level (ALSA "Line Out")
+ *   Menu + volume +/-       screen brightness
+ *   Battery <= 3 %, not     same as the power key
+ *   charging
+ *
+ *   Headphones in/out       speaker off/on (ALSA "Speaker" pin switch)
+ *
+ * Volume and brightness repeat while held (in software if the kernel doesn't
+ * auto-repeat), and every change is written to /run/pocki-osd for Pockimusi's
+ * on-screen pop-up: seq, kind (volume|brightness), value, max, muted.
+ *
+ * Levels are kept in <data>/conf/system.txt and restored at start.
+ * Reads the input devices without grabbing them, so Pockimusi still sees
+ * every button. Usage: pocki-powerd <data dir>
+ *
+ * On shutdown it saves, asks LÖVE to quit and exits once LÖVE is gone; PID 1
+ * (pocki-init) then unmounts the data partition and turns the power off.
+ *
+ * pocki-powerd --since-power-on prints the seconds since the SoC came out of
+ * reset (the arm64 system counter, which the bootloaders don't reset), for
+ * boot timing that includes the bootloaders.
+ */
+#define _GNU_SOURCE
+#include <alsa/asoundlib.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <linux/reboot.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/reboot.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#define MAX_DEV 16
+#define BACKLIGHT "/sys/class/backlight/backlight"
+#define BATTERY "/sys/class/power_supply/battery"
+#define VOL_CTL "Line Out"
+#define VOL_MAX 31          /* "Line Out Playback Volume" steps */
+#define LOW_BATTERY 3       /* percent */
+#define SPK_CTL "Speaker"   /* speaker pin switch, off while headphones are in */
+
+static const char *data_dir = "/mnt/POCKIMUSI";
+static int volume = 24;      /* 0..VOL_MAX */
+static int brightness = 60;  /* percent */
+static int menu_down;
+static int dirty;
+static snd_mixer_t *mixer;
+static unsigned osd_seq;
+
+/* hold-to-repeat for the volume keys, and the power key hold */
+#define REPEAT_DELAY_MS 400
+#define REPEAT_RATE_MS 100
+#define POWER_HOLD_MS 500
+static int held_key;                 /* KEY_VOLUMEUP/DOWN being held, or 0 */
+static long long held_next;          /* when the next software repeat is due */
+static int kernel_repeats;           /* the kernel sent value=2: no software repeat */
+static long long power_down_at;      /* when the power key went down, or 0 */
+
+static long long now_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int read_int(const char *path, int fallback)
+{
+	char buf[32];
+	int fd = open(path, O_RDONLY | O_CLOEXEC), n;
+	if (fd < 0)
+		return fallback;
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0)
+		return fallback;
+	buf[n] = 0;
+	return atoi(buf);
+}
+
+static void read_str(const char *path, char *out, size_t len)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC), n;
+	out[0] = 0;
+	if (fd < 0)
+		return;
+	n = read(fd, out, len - 1);
+	close(fd);
+	if (n > 0) {
+		out[n] = 0;
+		out[strcspn(out, "\n")] = 0;
+	}
+}
+
+static void write_int(const char *path, int v)
+{
+	char buf[32];
+	int fd = open(path, O_WRONLY | O_CLOEXEC), n;
+	if (fd < 0)
+		return;
+	n = snprintf(buf, sizeof(buf), "%d\n", v);
+	if (write(fd, buf, n) < 0) { /* nothing to do */ }
+	close(fd);
+}
+
+static snd_mixer_elem_t *mixer_elem(const char *name)
+{
+	snd_mixer_selem_id_t *sid;
+	if (!mixer) {
+		if (snd_mixer_open(&mixer, 0) < 0)
+			return NULL;
+		if (snd_mixer_attach(mixer, "hw:0") < 0 ||
+		    snd_mixer_selem_register(mixer, NULL, NULL) < 0 ||
+		    snd_mixer_load(mixer) < 0) {
+			snd_mixer_close(mixer);
+			mixer = NULL;
+			return NULL;
+		}
+	}
+	snd_mixer_selem_id_alloca(&sid);
+	snd_mixer_selem_id_set_index(sid, 0);
+	snd_mixer_selem_id_set_name(sid, name);
+	return snd_mixer_find_selem(mixer, sid);
+}
+
+static void apply_volume(void)
+{
+	snd_mixer_elem_t *e = mixer_elem(VOL_CTL);
+	if (!e)
+		return;
+	snd_mixer_selem_set_playback_volume_all(e, volume);
+	if (snd_mixer_selem_has_playback_switch(e))
+		snd_mixer_selem_set_playback_switch_all(e, volume > 0);
+}
+
+/* Headphones in: turn the "Speaker" pin off. The codec then drops the
+ * amplifier's PA GPIO and the sound goes to the jack (kernel patch 40003
+ * keeps the jack's supply, cldo1, on; without it the jack went silent). */
+static void apply_speaker(int headphones)
+{
+	snd_mixer_elem_t *e = mixer_elem(SPK_CTL);
+	fprintf(stderr, "pocki-powerd: headphones %s\n", headphones ? "in" : "out");
+	if (e && snd_mixer_selem_has_playback_switch(e))
+		snd_mixer_selem_set_playback_switch_all(e, !headphones);
+}
+
+/* Pockimusi polls this to show its volume/brightness pop-up */
+static void write_osd(const char *kind, int value, int max, int muted)
+{
+	char buf[128];
+	int fd, n;
+	n = snprintf(buf, sizeof(buf), "seq=%u\nkind=%s\nvalue=%d\nmax=%d\nmuted=%d\n",
+		     osd_seq, kind, value, max, muted);
+	fd = open("/run/pocki-osd.tmp", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (fd < 0)
+		return;
+	if (write(fd, buf, n) != n) { /* the next change writes it again */ }
+	close(fd);
+	rename("/run/pocki-osd.tmp", "/run/pocki-osd");
+}
+
+static void apply_brightness(void)
+{
+	int max = read_int(BACKLIGHT "/max_brightness", 0);
+	if (max > 0)
+		write_int(BACKLIGHT "/brightness", max * brightness / 100);
+}
+
+static void settings_path(char *out, size_t len)
+{
+	snprintf(out, len, "%s/conf/system.txt", data_dir);
+}
+
+static void load_settings(void)
+{
+	char path[512], line[128];
+	FILE *f;
+	settings_path(path, sizeof(path));
+	f = fopen(path, "r");
+	if (!f)
+		return;
+	while (fgets(line, sizeof(line), f)) {
+		int v;
+		if (sscanf(line, "volume=%d", &v) == 1 && v >= 0 && v <= VOL_MAX)
+			volume = v;
+		else if (sscanf(line, "brightness=%d", &v) == 1 && v >= 5 && v <= 100)
+			brightness = v;
+	}
+	fclose(f);
+}
+
+static void save_settings(void)
+{
+	char path[512], tmp[520];
+	FILE *f;
+	if (!dirty)
+		return;
+	settings_path(path, sizeof(path));
+	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+	f = fopen(tmp, "w");
+	if (!f)
+		return;
+	fprintf(f, "volume=%d\nbrightness=%d\n", volume, brightness);
+	fflush(f);
+	fsync(fileno(f));
+	fclose(f);
+	rename(tmp, path);
+	dirty = 0;
+}
+
+static pid_t find_love(void)
+{
+	DIR *d = opendir("/proc");
+	struct dirent *e;
+	pid_t found = 0;
+	if (!d)
+		return 0;
+	while ((e = readdir(d))) {
+		char path[64], comm[32];
+		pid_t pid = atoi(e->d_name);
+		if (pid <= 1)
+			continue;
+		snprintf(path, sizeof(path), "/proc/%d/comm", pid);
+		read_str(path, comm, sizeof(comm));
+		if (strcmp(comm, "love") == 0) {
+			found = pid;
+			break;
+		}
+	}
+	closedir(d);
+	return found;
+}
+
+static void shutdown_now(const char *why)
+{
+	pid_t love;
+	int i, fd;
+	fprintf(stderr, "pocki-powerd: %s, turning off\n", why);
+	/* tell PID 1 to turn off once LÖVE is gone, not to treat it as a crash */
+	fd = open("/run/poweroff", O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+	if (fd >= 0)
+		close(fd);
+	save_settings();
+	love = find_love();
+	if (love <= 0) {
+		/* nothing for PID 1 to wait on: turn off here */
+		sync();
+		reboot(LINUX_REBOOT_CMD_POWER_OFF);
+		_exit(0);
+	}
+	kill(love, SIGTERM);
+	for (i = 0; i < 50 && kill(love, 0) == 0; i++)
+		usleep(100000);
+	if (kill(love, 0) == 0) {
+		fprintf(stderr, "pocki-powerd: LÖVE still running after 5 s, killing it\n");
+		kill(love, SIGKILL);
+	}
+	/* exit so nothing of ours holds the data partition while PID 1 unmounts */
+	_exit(0);
+}
+
+/* any external supply (USB, mains) plugged in? The AXP717 can report the
+ * battery "Not charging" while plugged in (e.g. too warm), so don't go by
+ * the battery status alone */
+static int external_power(void)
+{
+	DIR *d = opendir("/sys/class/power_supply");
+	struct dirent *e;
+	int on = 0;
+	if (!d)
+		return 0;
+	while (!on && (e = readdir(d))) {
+		char path[300], type[32];
+		if (e->d_name[0] == '.')
+			continue;
+		snprintf(path, sizeof(path), "/sys/class/power_supply/%s/type", e->d_name);
+		read_str(path, type, sizeof(type));
+		if (strcmp(type, "Battery") == 0)
+			continue;
+		snprintf(path, sizeof(path), "/sys/class/power_supply/%s/online", e->d_name);
+		on = read_int(path, 0) == 1;
+	}
+	closedir(d);
+	return on;
+}
+
+static void check_battery(void)
+{
+	char status[32];
+	int cap = read_int(BATTERY "/capacity", 100);
+	if (cap > LOW_BATTERY)
+		return;
+	read_str(BATTERY "/status", status, sizeof(status));
+	if (strcmp(status, "Charging") != 0 && strcmp(status, "Full") != 0 && !external_power())
+		shutdown_now("battery low");
+}
+
+static void step_volume_or_brightness(int up)
+{
+	osd_seq++;
+	if (menu_down) {
+		brightness += up ? 10 : -10;
+		if (brightness < 5) brightness = 5;
+		if (brightness > 100) brightness = 100;
+		apply_brightness();
+		write_osd("brightness", brightness, 100, 0);
+	} else {
+		volume += up ? 1 : -1;
+		if (volume < 0) volume = 0;
+		if (volume > VOL_MAX) volume = VOL_MAX;
+		apply_volume();
+		write_osd("volume", volume, VOL_MAX, volume == 0);
+	}
+	dirty = 1;
+}
+
+static void on_key(int code, int value)
+{
+	switch (code) {
+	case BTN_MODE:
+		menu_down = value != 0;
+		break;
+	case KEY_POWER:
+		/* act once it has been held POWER_HOLD_MS (see the poll loop) */
+		power_down_at = value == 1 ? now_ms() : (value == 0 ? 0 : power_down_at);
+		break;
+	case KEY_VOLUMEUP:
+	case KEY_VOLUMEDOWN:
+		if (value == 1) {
+			held_key = code;
+			held_next = now_ms() + REPEAT_DELAY_MS;
+			step_volume_or_brightness(code == KEY_VOLUMEUP);
+		} else if (value == 2) {
+			kernel_repeats = 1;
+			step_volume_or_brightness(code == KEY_VOLUMEUP);
+		} else if (held_key == code) {
+			held_key = 0;
+		}
+		break;
+	}
+}
+
+/* ms until the next timed thing (software repeat, power hold), or -1 */
+static int next_timeout(void)
+{
+	long long now = now_ms(), due = -1;
+	if (held_key && !kernel_repeats)
+		due = held_next;
+	if (power_down_at && (due < 0 || power_down_at + POWER_HOLD_MS < due))
+		due = power_down_at + POWER_HOLD_MS;
+	if (due < 0)
+		return 5000;
+	return due > now ? (int)(due - now) : 0;
+}
+
+static void run_timers(void)
+{
+	long long now = now_ms();
+	if (power_down_at && now - power_down_at >= POWER_HOLD_MS)
+		shutdown_now("power key");
+	if (held_key && !kernel_repeats && now >= held_next) {
+		held_next = now + REPEAT_RATE_MS;
+		step_volume_or_brightness(held_key == KEY_VOLUMEUP);
+	}
+}
+
+static int print_since_power_on(void)
+{
+#ifdef __aarch64__
+	unsigned long long cnt, frq;
+	__asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(cnt));
+	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frq));
+	if (frq) {
+		printf("%.3f\n", (double)cnt / (double)frq);
+		return 0;
+	}
+#endif
+	return 1;
+}
+
+static int is_headphone_jack(int fd, const char *name)
+{
+	unsigned long sw[(SW_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = { 0 };
+	size_t len = strlen(name);
+	if (len < 14 || strcmp(name + len - 14, "Headphone Jack") != 0)
+		return 0;
+	return ioctl(fd, EVIOCGBIT(EV_SW, sizeof(sw)), sw) >= 0 &&
+	       (sw[SW_HEADPHONE_INSERT / (8 * sizeof(long))] >> (SW_HEADPHONE_INSERT % (8 * sizeof(long)))) & 1;
+}
+
+int main(int argc, char **argv)
+{
+	struct pollfd fds[MAX_DEV];
+	int n = 0, i;
+	time_t last_battery = 0, last_change = 0;
+	DIR *d;
+	struct dirent *e;
+
+	if (argc > 1 && strcmp(argv[1], "--since-power-on") == 0)
+		return print_since_power_on();
+	if (argc > 1)
+		data_dir = argv[1];
+	signal(SIGCHLD, SIG_DFL);
+
+	load_settings();
+	apply_volume();
+	apply_brightness();
+
+	d = opendir("/dev/input");
+	while (d && (e = readdir(d)) && n < MAX_DEV) {
+		char path[300], name[64] = "";
+		int fd;
+		if (strncmp(e->d_name, "event", 5) != 0)
+			continue;
+		snprintf(path, sizeof(path), "/dev/input/%s", e->d_name);
+		fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+		if (fd < 0)
+			continue;
+		ioctl(fd, EVIOCGNAME(sizeof(name)), name);
+		if (is_headphone_jack(fd, name)) {
+			unsigned long sw[(SW_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = { 0 };
+			ioctl(fd, EVIOCGSW(sizeof(sw)), sw);
+			apply_speaker((sw[SW_HEADPHONE_INSERT / (8 * sizeof(long))] >>
+				       (SW_HEADPHONE_INSERT % (8 * sizeof(long)))) & 1);
+		} else if (strcmp(name, "axp20x-pek") && strcmp(name, "gpio-keys-volume") &&
+			   strcmp(name, "gpio-keys-gamepad")) {
+			close(fd);
+			continue;
+		}
+		fds[n].fd = fd;
+		fds[n].events = POLLIN;
+		n++;
+	}
+	if (d)
+		closedir(d);
+
+	for (;;) {
+		time_t now;
+		int r = poll(fds, n, next_timeout());
+		if (r < 0 && errno != EINTR)
+			break;
+		for (i = 0; r > 0 && i < n; i++) {
+			struct input_event ev[16];
+			ssize_t len;
+			if (!(fds[i].revents & POLLIN))
+				continue;
+			while ((len = read(fds[i].fd, ev, sizeof(ev))) > 0) {
+				int k;
+				for (k = 0; k < (int)(len / sizeof(ev[0])); k++)
+					if (ev[k].type == EV_SW && ev[k].code == SW_HEADPHONE_INSERT)
+						apply_speaker(ev[k].value != 0);
+					else if (ev[k].type == EV_KEY) {
+						on_key(ev[k].code, ev[k].value);
+						if (dirty)
+							last_change = time(NULL);
+					}
+			}
+		}
+		run_timers();
+		now = time(NULL);
+		if (dirty && now - last_change >= 3)
+			save_settings();
+		if (now - last_battery >= 30) {
+			last_battery = now;
+			check_battery();
+		}
+	}
+	return 0;
+}

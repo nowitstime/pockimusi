@@ -1,13 +1,33 @@
 name: Appliance image
 
-# Builds the RG35XX Plus SD card image (image/, Buildroot) and uploads it as
-# a workflow artifact. Releases come later (docs/APPLIANCE_IMAGE.md).
+# Builds the RG35XX Plus SD card image (image/, Buildroot) in two stages:
+#
+#  1. Base: the full Buildroot build (toolchain, LLVM/Clang for Mesa, Linux,
+#     U-Boot, every package; hours from cold). Its output is packed into a
+#     ~1 GB bundle (image/tools/ci-base-pack.sh) and cached under a key made
+#     from the files that change it. Runs only when that key has no cache.
+#  2. Assemble: unpack the bundle, rebuild pocki-powerd, then `make all`, which
+#     only redoes the rootfs overlay (pocki-init), the app (Pockimusi.love),
+#     boot.cmd, post-build/post-image and the card image: about a minute.
+#
+# So a change to pocki-init, boot.cmd, genimage.cfg, pocki-powerd or the app
+# gives a new image in a few minutes; a change to the defconfig, kernel,
+# U-Boot, BusyBox or a package/patch rebuilds the base first.
+#
+# GitHub caches made on a pull request are only visible to that pull request
+# (and caches from main to everyone), so the first run on main after a base
+# change rebuilds the base once.
+#
+# On a version tag (v*) it builds with that release's Pockimusi.love and
+# attaches the image and the GPL sources (legal-info) to the release that
+# release.yml creates.
 on:
   push:
     branches: [main]
-    paths: ["image/**", ".github/workflows/image.yml"]
+    paths: ["image/**", "pockimusi/Pockimusi.love", ".github/workflows/image.yml"]
+    tags: ["v*"]
   pull_request:
-    paths: ["image/**", ".github/workflows/image.yml"]
+    paths: ["image/**", "pockimusi/Pockimusi.love", ".github/workflows/image.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -16,6 +36,12 @@ concurrency:
 
 env:
   BUILDROOT_VERSION: "2026.11"
+  # Buildroot output is not relocatable: both stages use this same path
+  BR_OUT: ${{ github.workspace }}/image-out
+  BR_SRC: /tmp/br/buildroot-2026.11
+
+permissions:
+  contents: write
 
 jobs:
   rg35xxplus:
@@ -24,19 +50,136 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install host tools
+      # Everything under image/ that the base build depends on. Left out:
+      # what only the assemble stage uses (overlay, post-build/post-image,
+      # boot.cmd, genimage.cfg, data/, pocki-powerd, docs and tools).
+      - name: Base key
+        id: key
+        env:
+          BASE_HASH: ${{ hashFiles('image/**', '!image/board/rg35xxplus/rootfs-overlay/**', '!image/board/rg35xxplus/post-build.sh', '!image/board/rg35xxplus/post-image.sh', '!image/board/rg35xxplus/boot.cmd', '!image/board/rg35xxplus/genimage.cfg', '!image/board/rg35xxplus/data/**', '!image/package/pocki-powerd/**', '!image/**/*.md', '!image/notes/**', '!image/tools/**') }}
+        run: echo "base=br-base-v1-${BUILDROOT_VERSION}-${BASE_HASH}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore base bundle
+        id: base
+        uses: actions/cache/restore@v4
+        with:
+          path: base.tar.zst
+          key: ${{ steps.key.outputs.base }}
+
+      - name: Use this release's Pockimusi.love (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # release.yml builds and publishes it in a few minutes; wait for it
+          for i in $(seq 60); do
+            if gh release download "$GITHUB_REF_NAME" -p Pockimusi.love -D /tmp/rel --clobber 2>/dev/null; then
+              cp /tmp/rel/Pockimusi.love pockimusi/Pockimusi.love
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "Release $GITHUB_REF_NAME has no Pockimusi.love after 30 min" >&2
+          exit 1
+
+      - name: Get Buildroot
+        run: |
+          mkdir -p /tmp/br
+          curl -sSfL "https://buildroot.org/downloads/buildroot-${BUILDROOT_VERSION}.tar.xz" \
+            | tar xJ -C /tmp/br
+
+      # ---- Stage 1: base (only without a cached bundle) ----------------------
+      - name: Install host tools (base)
+        if: steps.base.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential bc bison flex cpio rsync file unzip \
-            swig libssl-dev libgnutls28-dev python3-dev
+            swig libssl-dev libgnutls28-dev python3-dev zstd
 
-      - name: Cache downloads and ccache
+      - name: Cache downloads and ccache (base)
+        if: steps.base.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: |
             .buildroot-dl
             .buildroot-ccache
-          key: buildroot-${{ env.BUILDROOT_VERSION }}-${{ hashFiles('image/**') }}
+          key: buildroot-${{ env.BUILDROOT_VERSION }}-${{ steps.key.outputs.base }}
+          restore-keys: buildroot-${{ env.BUILDROOT_VERSION }}-
+
+      - name: Build base
+        if: steps.base.outputs.cache-hit != 'true'
+        run: |
+          make -C "$BR_SRC" BR2_EXTERNAL=$PWD/image O="$BR_OUT" rg35xxplus_defconfig
+          make -C "$BR_SRC" BR2_EXTERNAL=$PWD/image O="$BR_OUT" all
+
+      - name: Pack base bundle
+        if: steps.base.outputs.cache-hit != 'true'
+        run: image/tools/ci-base-pack.sh "$BR_OUT" base.tar.zst
+
+      - name: Save base bundle
+        if: steps.base.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: base.tar.zst
+          key: ${{ steps.key.outputs.base }}
+
+      # ---- Stage 2: assemble (always) ----------------------------------------
+      - name: Unpack base bundle
+        if: steps.base.outputs.cache-hit == 'true'
+        run: |
+          mkdir -p "$BR_OUT"
+          tar -C "$BR_OUT" -I zstd -xf base.tar.zst
+          # A fresh checkout makes every file newer than the bundle's stamps,
+          # and Buildroot's kconfig packages (BusyBox, Linux, U-Boot) treat a
+          # newer config/fragment as a reason to reconfigure, from sources the
+          # bundle doesn't carry. The base inputs are unchanged (same cache
+          # key), so date image/ back before the bundle.
+          find image -exec touch -h -d '2000-01-01 00:00:00' {} +
+
+      - name: Assemble image
+        run: |
+          make -C "$BR_SRC" BR2_EXTERNAL=$PWD/image O="$BR_OUT" pocki-powerd-rebuild
+          make -C "$BR_SRC" BR2_EXTERNAL=$PWD/image O="$BR_OUT" all
+
+      - name: Compress image
+        run: |
+          cd "$BR_OUT/images"
+          gzip -9 -k -f pockimusi-rg35xxplus.img
+          ls -la
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pockimusi-rg35xxplus-img
+          path: image-out/images/pockimusi-rg35xxplus.img.gz
+          compression-level: 0
+
+      - name: Attach image to the release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$BR_OUT/images/pockimusi-rg35xxplus.img.gz" Pockimusi-RG35XXPlus.img.gz
+          gh release upload "$GITHUB_REF_NAME" --clobber Pockimusi-RG35XXPlus.img.gz
+
+  # GPL source and license bundle for releases. Its own fresh output directory:
+  # legal-info needs the package sources, which the base bundle leaves out.
+  legal-info:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bc bison flex cpio rsync file unzip
+
+      - name: Restore downloads
+        uses: actions/cache/restore@v4
+        with:
+          path: .buildroot-dl
+          key: buildroot-${{ env.BUILDROOT_VERSION }}-dl-only
           restore-keys: buildroot-${{ env.BUILDROOT_VERSION }}-
 
       - name: Get Buildroot
@@ -45,19 +188,19 @@ jobs:
           curl -sSfL "https://buildroot.org/downloads/buildroot-${BUILDROOT_VERSION}.tar.xz" \
             | tar xJ -C /tmp/br
 
-      - name: Build
+      - name: Collect GPL sources and licenses
         run: |
-          make -C /tmp/br/buildroot-${BUILDROOT_VERSION} BR2_EXTERNAL=$PWD/image O=$PWD/image-out rg35xxplus_defconfig
-          make -C /tmp/br/buildroot-${BUILDROOT_VERSION} BR2_EXTERNAL=$PWD/image O=$PWD/image-out all
+          make -C "$BR_SRC" BR2_EXTERNAL=$PWD/image O=$PWD/legal-out rg35xxplus_defconfig
+          make -C "$BR_SRC" BR2_EXTERNAL=$PWD/image O=$PWD/legal-out legal-info
+          tar -C legal-out -cf pockimusi-rg35xxplus-legal-info.tar legal-info
 
-      - name: Compress image
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cd image-out/images
-          gzip -9 -k pockimusi-rg35xxplus.img
-          ls -la
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pockimusi-rg35xxplus-img
-          path: image-out/images/pockimusi-rg35xxplus.img.gz
-          compression-level: 0
+          # wait for release.yml to create the release
+          for i in $(seq 60); do
+            gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 && break
+            sleep 30
+          done
+          gh release upload "$GITHUB_REF_NAME" --clobber pockimusi-rg35xxplus-legal-info.tar

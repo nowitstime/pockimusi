@@ -14,6 +14,7 @@ LOVE_DEPENDENCIES = host-pkgconf luajit sdl2 openal freetype zlib libmodplug \
 # configure picks the Objective-C++ linker (for macOS) for the executable:
 # point it at the cross compiler too
 LOVE_CONF_ENV = OBJCXX="$(TARGET_CXX)"
-LOVE_CONF_OPTS = --with-lua=luajit --with-luaversion=2.1 --disable-gme
+LOVE_CONF_OPTS = --with-lua=luajit --with-luaversion=2.1 --disable-gme \
+	--disable-mpg123 --disable-library-enet --disable-library-luasocket
 
 $(eval $(autotools-package))
