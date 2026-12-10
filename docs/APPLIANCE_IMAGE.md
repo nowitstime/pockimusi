@@ -2,6 +2,13 @@
 
 Part of [FUTURE_PLANS.md](FUTURE_PLANS.md) §10 (Hardware). 🚧 **Started 2026-12-09.** Order agreed with the user: **Track B (mainline) first**, Track A (vendor kernel) only as the fallback if mainline graphics or display won't work. Images are built in the cloud and in CI. Boot-time targets get set from the Step 0/1 measurements; the 5 s below is the starting guess. Step 1 tools: [image/README.md](../image/README.md).
 
+**Agreed plan (2026-12-09)**, four steps, each ending in a check on the device. Sections 1–8 below are the original detailed plan and still hold for the details.
+
+1. ✅ **Measure and take stock** (old Steps 0–1). Result: 30 s to playing today, about 4 to 6 s of it boot loader + kernel, the rest muOS and menus. Target: **≤ 6 s, stretch 4 s**. Notes: [image/notes/inventory.md](../image/notes/inventory.md).
+2. 🚧 **Mainline card that boots to a shell** (old Step 2, on Track B). Buildroot tree in [image/](../image/README.md): mainline U-Boot v2026.01 (ROCKNIX's LPDDR4 settings) + Linux 7.3.5 with ROCKNIX's H700 patches, squashfs rootfs, `pocki-init`. Check: status screen on the display, `logs/boot.txt` on the `POCKIMUSI` partition.
+3. **Pockimusi runs** (old Steps 3–4): Mesa Panfrost, SDL2 (KMSDRM), LÖVE 11.5, controller mapping, ALSA. Check: 15-minute jam, pull power, loop comes back. Fall back to Track A here if Panfrost or the display won't work.
+4. **Power keys, speed pass, release** (old Steps 5–7). Check: power button saves and turns off, volume/brightness keys, battery cutoff, ≤ 6 s boot, CI attaches the image to releases.
+
 **Goal:** an SD card image for the RG35XX Plus that boots straight into Pockimusi. Press the power button and be playing in about **5 seconds**. Today it takes about 30 seconds to the muOS logo and more on top, plus menus. The device becomes a single-purpose instrument: Pockimusi's splash, every button belongs to Pockimusi, and the power button means "save and turn off".
 
 **Why:** pick up and go. Sleep under muOS drains the battery, so the device gets turned off every time and the cold boot is what you wait through. With a ~5 s cold boot and the autosave restore (Phase C), turning it off and on feels like sleep, so sleep isn't needed.

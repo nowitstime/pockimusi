@@ -1,0 +1,65 @@
+#!/bin/sh
+# Pockimusi appliance init (PID 1). Step 2: bring the system up, write a boot
+# log to the POCKIMUSI partition, and show a status screen.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+T0=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)
+
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev 2>/dev/null
+mount -t tmpfs tmp /tmp
+mount -t tmpfs run /run
+[ -n "$T0" ] || T0=$(cut -d' ' -f1 /proc/uptime)
+
+# The data partition: third partition of the boot card
+DATA=/mnt/POCKIMUSI
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  DEV=$(findfs LABEL=POCKIMUSI 2>/dev/null) && break
+  sleep 0.1
+done
+if [ -n "$DEV" ] && mount -t vfat -o rw,noatime,flush "$DEV" "$DATA"; then
+  LOGDIR=$DATA/logs
+else
+  LOGDIR=/tmp/logs
+fi
+mkdir -p "$LOGDIR"
+LOG=$LOGDIR/boot.txt
+
+{
+  echo "Pockimusi appliance boot log"
+  echo "uptime at init start: $T0"
+  echo "uptime now: $(cut -d' ' -f1 /proc/uptime)"
+  echo; echo "### uname";            uname -a
+  echo; echo "### cmdline";          cat /proc/cmdline
+  echo; echo "### model";            tr '\0' '\n' < /proc/device-tree/model; echo
+  echo; echo "### mounts";           cat /proc/mounts
+  echo; echo "### partitions";       cat /proc/partitions
+  echo; echo "### display";          ls -la /dev/fb* /dev/dri 2>&1; cat /sys/class/graphics/fb0/modes 2>&1
+  echo; echo "### backlight";        for b in /sys/class/backlight/*; do echo "$b: $(cat $b/brightness 2>/dev/null)/$(cat $b/max_brightness 2>/dev/null)"; done
+  echo; echo "### input";            cat /proc/bus/input/devices
+  echo; echo "### sound";            cat /proc/asound/cards 2>&1
+  echo; echo "### power";            for p in /sys/class/power_supply/*; do echo "== $p"; cat $p/uevent 2>/dev/null; done
+  echo; echo "### cpufreq";          cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>&1
+  echo; echo "### dmesg";            dmesg
+} > "$LOG" 2>&1
+sync
+
+# Status screen on the display console
+{
+  printf '\033[2J\033[H'
+  echo "Pockimusi appliance image: Step 2"
+  echo
+  echo "Kernel $(uname -r) reached init at ${T0}s"
+  echo "Data partition: ${DEV:-not found} -> $LOGDIR"
+  echo
+  grep -E '^N: Name' /proc/bus/input/devices
+  echo
+  echo "Boot log written to $LOG"
+  echo "Hold the power button to turn off."
+} > /dev/tty1 2>&1
+
+# A shell on the console for a USB keyboard; PID 1 must never exit
+while true; do
+  setsid cttyhack sh -l < /dev/tty1 > /dev/tty1 2>&1
+  sleep 1
+done

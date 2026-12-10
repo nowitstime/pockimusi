@@ -1,0 +1,8 @@
+# Changes on top of ROCKNIX's H700 config (linux.config)
+# No initramfs: the squashfs rootfs is mounted straight from the SD card
+CONFIG_INITRAMFS_SOURCE=""
+# Panel init sequence built in (copied in by external.mk). Wi-Fi/BT firmware
+# isn't needed yet.
+CONFIG_EXTRA_FIRMWARE="panels/anbernic,rg35xx-plus-panel.panel"
+CONFIG_EXTRA_FIRMWARE_DIR="external-firmware"
+CONFIG_LOCALVERSION="-pockimusi"
