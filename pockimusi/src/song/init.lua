@@ -112,8 +112,7 @@ end
 -- or false, message for one that can't be read.
 local function prepare(slot)
     if not Patterns.isSlot(slot) then return false, "NO SLOT " .. tostring(slot) end
-    local fs = love.filesystem
-    if not (fs.getInfo and fs.getInfo(Patterns.fileName(slot))) then return nil end
+    if not require("src.filewriter"):exists(Patterns.fileName(slot)) then return nil end
     local data = Patterns.read(slot)
     if not data then return false, "PATTERN " .. slot .. " COULDN'T BE READ" end
     -- make sure its sounds are built before the switch

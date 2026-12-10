@@ -195,10 +195,17 @@ POCKI_API void pocki_bench_setup_heavy(PockiEngine *eng);
 /* Optional native audio output shim (Shim B: miniaudio.h).
  * Available in desktop/PortMaster shared libs; stubbed out on wasm32/MCU. */
 POCKI_API int  pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames);
+/* Open the device on a helper thread and return at once (1: taken). Then
+ * pocki_host_start_status(): 0 still opening, 1 running, -1 failed. */
+POCKI_API int  pocki_host_start_async(PockiEngine *eng, float sample_rate, uint32_t period_frames);
+POCKI_API int  pocki_host_start_status(void);
+POCKI_API int  pocki_host_open_ms(void);
 POCKI_API void pocki_host_stop(void);
 POCKI_API int  pocki_host_is_running(void);
 POCKI_API int  pocki_host_poll(void);
 POCKI_API const char *pocki_host_backend_name(void);
+/* The open sound device: backend, rate, format, periods x frames, buffer ms */
+POCKI_API const char *pocki_host_describe(void);
 
 #ifdef __cplusplus
 }

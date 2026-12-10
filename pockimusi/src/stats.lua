@@ -127,8 +127,12 @@ function Stats:save()
     if not (fs and fs.write) then return false end
     local okEnc, text = pcall(Save.encode, self.data)
     if not okEnc or type(text) ~= "string" then return false end
-    local okW, written = pcall(fs.write, self.FILE, text)
-    if okW and written then
+    -- on the file writer's thread (src/filewriter.lua); if the card refuses
+    -- it, the stats count as changed again and the next save retries
+    local written = require("src.filewriter"):write(self.FILE, text, function(ok)
+        if not ok then self.dirty = true end
+    end)
+    if written then
         self.dirty, self.bootPending, self.sinceSave = false, false, 0.0
         return true
     end
@@ -350,9 +354,10 @@ function Stats:patternsSaved()
     local Patterns = package.loaded["src.patterns"] or require("src.patterns")
     local fs = love and love.filesystem
     if not (fs and fs.getInfo) then return 0 end
+    local FileWriter = require("src.filewriter")
     local n = 0
     for _, slot in ipairs(Patterns.SLOTS) do
-        if fs.getInfo(Patterns.fileName(slot)) then n = n + 1 end
+        if FileWriter:exists(Patterns.fileName(slot)) then n = n + 1 end
     end
     return n
 end

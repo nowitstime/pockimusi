@@ -72,7 +72,11 @@ function Osd:update(dt)
     self.sincePoll = self.sincePoll + dt
     if self.sincePoll >= self.POLL then
         self.sincePoll = 0
-        self:apply(self:read())
+        local s = self:read()
+        -- No file yet: pocki-powerd writes one only on the first key, so
+        -- whatever appears from now on is a change and pops up
+        if not s and self.seq == nil then self.seq = -1 end
+        self:apply(s)
     end
 end
 

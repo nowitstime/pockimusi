@@ -19,6 +19,7 @@ local Looper  = require("src.looper")
 local Save    = require("src.save")
 local Session = require("src.session")
 local Patterns = require("src.patterns")
+local FileWriter = require("src.filewriter")
 
 local Autosave = {
     SLOTS = { "session_a.txt", "session_b.txt" },
@@ -135,19 +136,24 @@ function Autosave:saveNow()
     local seq = self.seq + 1
     local fileText = "{seq=" .. seq .. ",session=" .. text .. "}"   -- wraps the text: no second encode
     local name = self.SLOTS[self.nextSlot]
-    local written, err = love.filesystem.write(name, fileText)
-    if not written then
-        log("couldn't write " .. name .. ": " .. tostring(err))
+    -- the card write happens on the file writer's thread (src/filewriter.lua);
+    -- a failure comes back later and shows the same warning
+    local written, err = FileWriter:write(name, fileText, function(ok, werr)
+        if ok then
+            self.failed = false
+            return
+        end
+        log("couldn't write " .. name .. ": " .. tostring(werr))
+        self.lastText = nil        -- so the next save writes it again
         if not self.failed then
             Looper:showToast("AUTOSAVE FAILED - SEE LOG", "warn")
             self.failed = true
         end
-        return false
-    end
+    end)
+    if not written then return false end
     self.seq = seq
     self.lastText = text
     self.nextSlot = (self.nextSlot % #self.SLOTS) + 1
-    self.failed = false
     -- Living slots: the pattern on screen is kept in its slot as well (while a
     -- song plays, with the pattern's own mutes: Patterns.flush puts them in)
     local Song = package.loaded["src.song"]

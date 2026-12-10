@@ -60,6 +60,7 @@ function Display:load()
     if data.font then Fonts:setByName(data.font) end
     if data.audioEngine then self.audioEngine = data.audioEngine end
     if data.audioShim then self.audioShim = data.audioShim end
+    self.audioBlock = data.audioBlock
     self.mockOpts = data.mockOpts
     self.recent = data.recent
 end

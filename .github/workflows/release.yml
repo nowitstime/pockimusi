@@ -54,7 +54,7 @@ jobs:
         run: node tests/test_wasm_bridge.js native/zig-out/libs/wasm/pockidsp.wasm
 
       - name: Build self-contained Pockimusi.love (with native libs)
-        run: python3 build.py --native-libs native/zig-out/libs
+        run: python3 build.py --native-libs native/zig-out/libs --bytecode
 
       - name: Publish rolling "Latest build"
         env:
@@ -107,7 +107,7 @@ jobs:
         run: node tests/test_wasm_bridge.js native/zig-out/libs/wasm/pockidsp.wasm
 
       - name: Build self-contained Pockimusi.love (with native libs)
-        run: python3 build.py --native-libs native/zig-out/libs
+        run: python3 build.py --native-libs native/zig-out/libs --bytecode
 
       - name: Package PortMaster zip & universal .love
         run: |
