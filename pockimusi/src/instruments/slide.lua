@@ -101,23 +101,40 @@ function Slide:chordIntervals(chord)
 end
 
 -- The notes steps and snapping land on, within an octave beyond the range,
--- low to high: the scale's, or the current chord's when following
+-- low to high: the scale's, or the current chord's when following (cached)
 function Slide:scaleNotes(state)
+    local follow = state and state.follow and true or false
+    local chord = follow and Harmony:current() or nil
+    local c = self._scaleCache
+    if c and c.scaleIndex == Theory.scaleIndex and c.follow == follow
+            and (not follow or (c.root == chord.root and c.third == chord.third
+                and c.fifth == chord.fifth and c.seventh == chord.seventh and c.colour == chord.colour)) then
+        return c.out
+    end
     local intervals = Theory.SCALES[Theory.scaleIndex].intervals
-    if state and state.follow then
-        local chord = Harmony:current()
+    if follow then
         intervals = {}
         for i, iv in ipairs(self:chordIntervals(chord)) do intervals[i] = ((chord.root or 0) + iv) % 12 end
     end
     local out = {}
+    local seen = {}
     local lo, hi = -self.RANGE - 12, self.RANGE + 12
     for oct = math_floor(lo / 12), math_floor(hi / 12) do
         for i = 1, #intervals do
             local s = oct * 12 + intervals[i]
-            if s >= lo and s <= hi then out[#out + 1] = s end
+            if s >= lo and s <= hi and not seen[s] then
+                seen[s] = true
+                out[#out + 1] = s
+            end
         end
     end
     table.sort(out)
+    self._scaleCache = {
+        scaleIndex = Theory.scaleIndex, follow = follow,
+        root = chord and chord.root, third = chord and chord.third,
+        fifth = chord and chord.fifth, seventh = chord and chord.seventh,
+        colour = chord and chord.colour, out = out,
+    }
     return out
 end
 
@@ -361,7 +378,8 @@ function Slide:startDive(state, voice)
     if not (voice and voice.setPitch and voice:isSounding()) then return end
     local from = voice.getTargetPitch and voice:getTargetPitch() or voice.targetSemis
     local rel = voice.getReleaseTime and voice:getReleaseTime() or voice.releaseTime
-    state.dives[#state.dives + 1] = { voice = voice, from = from, t = 0.0,
+    local delay = (voice._schedRelDelay and voice._schedRelDelay > 0) and voice._schedRelDelay or 0.0
+    state.dives[#state.dives + 1] = { voice = voice, from = from, t = 0.0, delay = delay,
                                       dur = math_max(0.05, rel or 0.3) }
 end
 
@@ -372,6 +390,19 @@ function Slide:noteOff(ev, state, track, isPlayback)
         voice = p and p.voice
         if p then p.diving = (ev.action == "Y") end
     else
+        -- Flush any pending final slide pitch before release closes the recording
+        for i = #state.handles, 1, -1 do
+            local h = state.handles[i]
+            if h.ev == ev then
+                local semis = h.liveSemis or self:currentSemis(state)
+                if h.rec and h.recSemis ~= semis then
+                    local e = h:advance()
+                    h:bend({ semis = semis })
+                    h.recSemis, h.kfTick = semis, e
+                end
+                break
+            end
+        end
         voice = state.voices[ev]
     end
     if voice and voice.noteOff then voice:noteOff() end
@@ -406,12 +437,24 @@ function Slide:updateVoices(dt, state, track)
     -- Dives
     for i = #state.dives, 1, -1 do
         local d = state.dives[i]
-        d.t = d.t + dt
-        if not d.voice:isSounding() or d.t > d.dur then
+        if not d.voice:isSounding() then
             table.remove(state.dives, i)
+        elseif d.delay and d.delay > 0 then
+            d.delay = d.delay - dt
+            if d.delay <= 0 then
+                d.t = -d.delay
+                d.delay = 0
+                if d.voice.setGlideRate then d.voice:setGlideRate(self.GLIDE_RATE) end
+                d.voice:setPitch(d.from - 12.0 * math_min(1.0, d.t / d.dur))
+            end
         else
-            if d.voice.setGlideRate then d.voice:setGlideRate(self.GLIDE_RATE) end
-            d.voice:setPitch(d.from - 12.0 * (d.t / d.dur))
+            d.t = d.t + dt
+            if d.t > d.dur then
+                table.remove(state.dives, i)
+            else
+                if d.voice.setGlideRate then d.voice:setGlideRate(self.GLIDE_RATE) end
+                d.voice:setPitch(d.from - 12.0 * (d.t / d.dur))
+            end
         end
     end
 

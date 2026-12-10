@@ -163,9 +163,12 @@ function TrackFx.installOn(Looper)
         local track = self.tracks[trackIdx]
         if not track or not slot then return end
         if self.FX_SLOTS[slot] then slot = self:getTrackFxId(trackIdx, slot) end
+        local fxDef = Synth.FX_BY_ID[slot]
         track.fx[slot] = track.fx[slot] or 0.5
         track.fx.on[slot] = not track.fx.on[slot]
-        if track.fx.on[slot] and track.fx[slot] <= 0.0 then track.fx[slot] = 0.5 end
+        if track.fx.on[slot] and track.fx[slot] <= 0.0 and not (fxDef and fxDef.zeroOff == false) then
+            track.fx[slot] = 0.5
+        end
         if track.fx.on[slot] then require("src.stats"):fxOn(slot) end
         Synth:configureTrackFx(track)
     end
@@ -174,9 +177,14 @@ function TrackFx.installOn(Looper)
         local track = self.tracks[trackIdx]
         if not track or not slot then return end
         if self.FX_SLOTS[slot] then slot = self:getTrackFxId(trackIdx, slot) end
+        local fxDef = Synth.FX_BY_ID[slot]
         local cur = track.fx[slot] or 0.5
         track.fx[slot] = math_floor(math_max(0.0, math_min(1.0, cur + delta)) * 100 + 0.5) / 100
-        track.fx.on[slot] = track.fx[slot] > 0.0
+        if fxDef and fxDef.zeroOff == false then
+            track.fx.on[slot] = true
+        else
+            track.fx.on[slot] = track.fx[slot] > 0.0
+        end
         Synth:configureTrackFx(track)
     end
 end

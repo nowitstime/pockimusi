@@ -317,23 +317,26 @@ function Chrome:drawCircleFaceButtons(cx, cy, faceLabels, col, flashMap, activeM
             self:setColor(shade(col, on and 0.14 or 0.06))
             love.graphics.circle("fill", p.x, p.y, r)
 
-            -- Clipped moon-phase polygon inside the button lens
+            -- Clipped moon-phase lens rendered with convex horizontal quad strips
             if on and amt > 0.01 then
                 local mr = r - 1.5
-                local pts, steps = {}, 20
-                for i = 0, steps do
-                    local a = -math_pi * 0.5 - (i / steps) * math_pi
-                    pts[#pts + 1] = p.x + math_cos(a) * mr
-                    pts[#pts + 1] = p.y + math_sin(a) * mr
-                end
-                local rx = (amt * 2.0 - 1.0) * mr
-                for i = 0, steps do
-                    local a = math_pi * 0.5 - (i / steps) * math_pi
-                    pts[#pts + 1] = p.x + math_cos(a) * rx
-                    pts[#pts + 1] = p.y + math_sin(a) * mr
-                end
                 self:setColor(col, 0.34)
-                love.graphics.polygon("fill", pts)
+                if amt >= 0.99 then
+                    love.graphics.circle("fill", p.x, p.y, mr)
+                else
+                    local rx, strips = (amt * 2.0 - 1.0) * mr, 12
+                    for i = 0, strips - 1 do
+                        local a0 = -math_pi * 0.5 - (i / strips) * math_pi
+                        local a1 = -math_pi * 0.5 - ((i + 1) / strips) * math_pi
+                        local c0, s0 = math_cos(a0), math_sin(a0)
+                        local c1, s1 = math_cos(a1), math_sin(a1)
+                        local xl0, xl1 = p.x + c0 * mr, p.x + c1 * mr
+                        local xr0, xr1 = p.x - c0 * rx, p.x - c1 * rx
+                        love.graphics.polygon("fill",
+                            xl0, p.y + s0 * mr, xl1, p.y + s1 * mr,
+                            xr1, p.y + s1 * mr, xr0, p.y + s0 * mr)
+                    end
+                end
             end
 
             self:setColor(on and col or shade(col, 0.4))

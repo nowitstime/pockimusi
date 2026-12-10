@@ -72,7 +72,7 @@ function Chrome:drawCenterStage()
     love.graphics.rectangle("line", 8, 50, 624, SH, 6, 6)
     love.graphics.setLineWidth(1)
     if self.drawStageOrnament and playMode then
-        self:drawStageOrnament(8, 50, 624, 272, Config.shade(instCol, 0.75), false)
+        self:drawStageOrnament(8, 50, 624, SH, Config.shade(instCol, 0.75), false)
     end
 
     if not self.haloDrawn then

@@ -131,8 +131,13 @@ void pocki_ks_render_voice(PockiEngine *eng, PockiVoice *v, float *bl, float *br
     float lp = ks->lp_state;
     float dc_x = ks->dc_x, dc_y = ks->dc_y;
 
+    const float decay_k = is_elec ? 0.52f : 0.72f;
+    float decay_env = pocki_expf(-age * decay_k);
+    const float decay_mul = pocki_expf(-dt * decay_k);
+
     for (uint32_t n = 0; n < frames; n++) {
         age += dt;
+        decay_env *= decay_mul;
         if (age >= max_dur) {
             env = 0.0f;
             v->kind = VOICE_OFF;
@@ -166,7 +171,6 @@ void pocki_ks_render_voice(PockiEngine *eng, PockiVoice *v, float *bl, float *br
         float dry = is_elec
             ? pocki_tanhf(y * 2.85f + body_bp * 1.15f + body_lp * 0.45f)
             : pocki_tanhf(y * 3.2f + body_lp * 1.45f + body_bp * 0.85f);
-        float decay_env = pocki_expf(-age * (is_elec ? 0.52f : 0.72f));
         float fade = (max_dur - age < 0.04f) ? ((max_dur - age) * 25.0f) : 1.0f;
         float e = env * decay_env * fade;
 

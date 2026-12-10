@@ -111,7 +111,10 @@ function Patches.preview(def, state, semis, vel, opts, length)
     if Patches._lastPreview then
         local prev = Patches._lastPreview
         Patches._lastPreview = nil
-        pcall(function() if prev.noteOff then prev:noteOff(0.02) end end)
+        pcall(function()
+            if prev.damp then prev:damp(0.02)
+            elseif prev.noteOff then prev:noteOff(0.02) end
+        end)
     end
     local pOpts = {}
     if opts then
@@ -132,10 +135,12 @@ function Patches.preview(def, state, semis, vel, opts, length)
     local v = Patches.noteOn(def, state, semis, vel or 0.8, pOpts)
     Patches._lastPreview = v
     if v and v.isSustaining and v:isSustaining() then
+        -- Cancellable so on v2 it doesn't run synchronously and clear _lastPreview
+        -- before the next rapid preview step can cut it.
         Synth:schedule(length or 0.35, function()
             if Patches._lastPreview == v then Patches._lastPreview = nil end
-            v:noteOff()
-        end)
+            if not (v.isReleased and v:isReleased()) then v:noteOff() end
+        end, true)
     end
     return v
 end

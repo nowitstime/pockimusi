@@ -8,6 +8,17 @@
 -- device, and the runtime may not flush a buffer when it exits)
 if io and io.stdout and io.stdout.setvbuf then io.stdout:setvbuf("line") end
 
+-- Room for LuaJIT's compiled code. At the defaults (512 KB, 1000 traces) the
+-- app's UI fills it, and LuaJIT throws away everything it compiled and starts
+-- again, dozens of times while paging around, which costs whole frames. Up
+-- to 4 MB of RAM; does nothing where the JIT is off or there is no LuaJIT
+if jit and jit.opt and jit.opt.start then
+    pcall(jit.opt.start, "maxmcode=4096", "maxtrace=4000")
+end
+
+-- Start-up timeline (to log.txt): from here, before the app's code loads
+local BootTime    = require("src.boottime")
+
 local Input       = require("src.input")
 local Synth       = require("src.synth")
 local Looper      = require("src.looper")
@@ -20,6 +31,9 @@ local Stats       = require("src.stats")
 local Patterns    = require("src.patterns")
 local Song        = require("src.song")
 local Migrate     = require("src.migrate")
+local Osd         = require("src.osd")
+local PerfLog     = require("src.perflog")
+local FileWriter  = require("src.filewriter")
 
 local math_min = math.min
 
@@ -29,18 +43,23 @@ local math_min = math.min
 
 function love.load()
     local t0 = love.timer.getTime()
+    BootTime.mark("load")
     love.window.setTitle("Pockimusi - 4-Track Handheld Groovebox")
     Migrate.run()              -- first boot under the new name: copy old PocketGroove saves
     Chrome:init()
+    Osd:init()                 -- volume/brightness pop-up (appliance image only)
     Display:init(Chrome)       -- remembered look (CRISP / PIXEL), fullscreen & audio test opts
     Chrome:showBootFrame()     -- the boot screen (if on) shows while the sounds are made
+    BootTime.mark("audio0")
     local Config = require("src.config")
     Config.NATIVE_AUDIO_SHIM = (Display.audioShim == "MINIAUDIO") and "miniaudio" or "queueable"
+    if Display.audioBlock then Config.NATIVE_BLOCK_FRAMES = Display.audioBlock end  -- display.txt audio_block=N
     if Display.audioEngine == "NATIVE" then
         local isWeb = love and love.system and love.system.getOS and love.system.getOS() == "Web"
         Synth:selectBackend(isWeb and "web" or "native")
     end
     Synth:init()
+    BootTime.mark("audio1")
     Looper:init(Instruments)
     Looper:setNoteHandler(function(kind, ev, track)
         Instruments:handleLooperNote(kind, ev, track)
@@ -56,6 +75,7 @@ function love.load()
     end
     -- Boot cost, to the PortMaster log (log.txt) on the device
     print(string.format("[Pockimusi] loaded in %.2fs", love.timer.getTime() - t0))
+    BootTime.mark("loaded")
 end
 
 -- Save on the way out, and when the app goes to the background
@@ -64,31 +84,63 @@ function love.quit()
     Stats:save()
     if Song:hasSong() then Song:save() end
     Synth:shutdown()
+    FileWriter:flush(5.0)      -- the saves above are on the card before LÖVE exits
     return false
 end
 
 function love.focus(focused)
-    if not focused then Autosave:saveNow(); Stats:save() end
+    if not focused then Autosave:saveNow(); Stats:save(); FileWriter:flush(2.0) end
+    Chrome:invalidateStageCache()  -- the GPU may drop canvas pictures while away
 end
 
+-- The window changed: pictures drawn for the old one are redrawn
+function love.resize() Chrome:invalidateStageCache() end
+function love.visible() Chrome:invalidateStageCache() end
+function love.displayrotated() Chrome:invalidateStageCache() end
+function love.joystickadded() Input:refreshJoysticks() end
+function love.joystickremoved() Input:refreshJoysticks() end
+
 function love.update(dt)
+    PerfLog:frame(dt, Synth)   -- handheld: a smoothness line in the log every 5 s
+    PerfLog:beginUpdate()
     dt = math_min(dt, 0.05)
+    Instruments:endDrawMemo()      -- rows shared within a draw are never reused after it
 
     Input:update(dt)
-    local controlsBlocked = Modes:update(dt)
+    local bootBlocked = Chrome.updateBoot and Chrome:updateBoot()
+    local controlsBlocked = bootBlocked or Modes:update(dt)
+    if Chrome.motionUpdate then Chrome:motionUpdate() end
+    PerfLog:mark("input/modes")
 
     Song:update(dt)            -- song mode: fades and the next switch point
     Looper:update(dt)
     Song:afterLooper()         -- the song position follows the playhead
+    PerfLog:mark("song/looper")
 
     Instruments:update(dt, controlsBlocked)
+    PerfLog:mark("instruments")
     Synth:update(dt, Looper)
+    PerfLog:mark("synth")
     Autosave:update(dt)
+    PerfLog:mark("autosave")
     Stats:update(dt)
+    PerfLog:mark("stats")
+    FileWriter:update()        -- saves finished on the writer thread
+    Osd:update(dt)
+    PerfLog:endUpdate()
 end
 
 function love.draw()
+    PerfLog:beginDraw()
+    Instruments:beginDrawMemo()
     Chrome:draw()
+    Instruments:endDrawMemo()
+    PerfLog:endDraw()
+    if not BootTime.reported then
+        if not BootTime.t.frame then BootTime.mark("frame") end
+        -- the app takes input once the boot screen (if on) is over
+        if not Chrome:bootActive() then BootTime.report() end
+    end
 end
 
 -- Desktop-only test keys for sustained voices: hold H (bass) or G (warm pad, bright)

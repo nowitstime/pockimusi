@@ -1,0 +1,63 @@
+# Speed pass (docs/APPLIANCE_IMAGE.md Step 5): drop what an appliance that
+# only runs Pockimusi never uses. Smaller Image = less for U-Boot to read off
+# the card, fewer drivers probing at boot. The dev variant (Wi-Fi + SSH) adds
+# networking back with its own fragment.
+
+# Everything is built in; no modules to load or ship
+# CONFIG_MODULES is not set
+
+# No networking at all (Pockimusi uses no sockets). This also drops Wi-Fi
+# (RTW88 probing with missing firmware), Bluetooth, netfilter, IPv6, NFS, 9P.
+# CONFIG_NET is not set
+
+# Filesystems: squashfs (root), vfat (POCKIMUSI), tmpfs/proc/sysfs/devtmpfs
+# CONFIG_EXT4_FS is not set
+# CONFIG_BTRFS_FS is not set
+# CONFIG_F2FS_FS is not set
+# CONFIG_XFS_FS is not set
+# CONFIG_EXFAT_FS is not set
+# CONFIG_NTFS3_FS is not set
+# CONFIG_ISO9660_FS is not set
+# CONFIG_UDF_FS is not set
+# CONFIG_FUSE_FS is not set
+# CONFIG_OVERLAY_FS is not set
+# CONFIG_QUOTA is not set
+# CONFIG_NETWORK_FILESYSTEMS is not set
+CONFIG_SQUASHFS=y
+CONFIG_SQUASHFS_LZ4=y
+# decompress on all 4 cores at once
+# CONFIG_SQUASHFS_COMPILE_DECOMP_SINGLE is not set
+CONFIG_SQUASHFS_COMPILE_DECOMP_MULTI_PERCPU=y
+CONFIG_VFAT_FS=y
+
+# No initramfs, swap, zram, containers, VMs
+# CONFIG_BLK_DEV_INITRD is not set
+# CONFIG_SWAP is not set
+# CONFIG_ZRAM is not set
+# CONFIG_ZSWAP is not set
+# CONFIG_VIRTUALIZATION is not set
+# CONFIG_NAMESPACES is not set
+# CONFIG_AUDIT is not set
+# CONFIG_SECURITY is not set
+# CONFIG_BPF_SYSCALL is not set
+
+# Hardware this device doesn't have, or that the app doesn't use
+# CONFIG_PCI is not set
+# CONFIG_MTD is not set
+# CONFIG_SCSI is not set
+# CONFIG_ATA is not set
+# CONFIG_MD is not set
+# CONFIG_MEDIA_SUPPORT is not set
+# CONFIG_USB_STORAGE is not set
+# CONFIG_INPUT_TOUCHSCREEN is not set
+# CONFIG_INPUT_TABLET is not set
+# CONFIG_INPUT_MOUSE is not set
+# CONFIG_LOGO is not set
+
+# Debugging and tracing
+# CONFIG_FTRACE is not set
+# CONFIG_KALLSYMS_ALL is not set
+# CONFIG_IKCONFIG is not set
+# CONFIG_KPROBES is not set
+# CONFIG_PROFILING is not set
+# CONFIG_DEBUG_FS is not set

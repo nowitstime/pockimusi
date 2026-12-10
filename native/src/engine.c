@@ -68,6 +68,7 @@ static void pocki_init_dsp_state(PockiEngine *eng) {
 
     pocki_memzero(eng->voices, sizeof(eng->voices));
     pocki_memzero(eng->ks_pool, sizeof(eng->ks_pool));
+    pocki_memzero(eng->drum_rr_cursor, sizeof(eng->drum_rr_cursor));
 
     for (int t = 0; t < POCKI_NUM_BUSES; t++) {
         pocki_custom_patch_init(&eng->custom_patch[t]);
@@ -137,6 +138,8 @@ int pocki_init(PockiEngine *eng, float sample_rate, uint32_t seed) {
     pocki_memzero(eng, offsetof(PockiEngine, pcm_bank));
     eng->sample_rate = sample_rate;
     eng->inv_sr = 1.0f / sample_rate;
+    eng->pump_atk_c = 1.0f - pocki_expf(-eng->inv_sr / 0.0010f);
+    eng->pump_rel_c = 1.0f - pocki_expf(-eng->inv_sr / 0.0060f);
     eng->rng = seed ? seed : 1337u;
     eng->sample_pos = 0u;
     atomic_init(&eng->cmd_head, 0u);
@@ -148,10 +151,6 @@ int pocki_init(PockiEngine *eng, float sample_rate, uint32_t seed) {
     eng->cmd_seq = 0u;
     if (!keep_pcm) {
         pocki_pcm_bank_init(&eng->pcm_bank, sample_rate, eng->echo[0].l);
-    } else {
-        for (int i = 0; i <= POCKI_NUM_DRUMS; i++) {
-            eng->pcm_bank.slots[i].rr_cursor = 0u;
-        }
     }
     pocki_init_dsp_state(eng);
     pocki_publish_telemetry(eng);

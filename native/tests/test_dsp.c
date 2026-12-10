@@ -1432,6 +1432,158 @@ static int test_custom_synth_patch(void) {
     return 1;
 }
 
+/* Drum bank cache: export -> import into a fresh arena before init gives the
+ * exact same engine (same bytes, same sound); damaged blobs are refused. */
+static int render_drum_run(PockiEngine *eng, float *out, uint32_t blocks) {
+    for (uint32_t b = 0; b < blocks; b++) {
+        if (b % 3u == 0u) {
+            uint8_t d = (uint8_t)(1u + (b / 3u) % 15u);
+            if (!pocki_cmd_drum(eng, 0u, (uint8_t)(1u + b % 4u), d, 0.0f, 0.9f, 1.0f, 1.0f)) return 0;
+        }
+        pocki_render(eng, out + (size_t)b * 256u * 2u, 256u);
+    }
+    return 1;
+}
+
+static int test_pcm_bank_blob_roundtrip(void) {
+    size_t sz = pocki_mem_size();
+    PockiEngine *a = alloc_engine(77u);
+    CHECK(a != NULL, "alloc a");
+    uint32_t n = pocki_pcm_bank_blob_size(a);
+    CHECK(n > 64u * 1024u, "bank blob has a real size");
+    uint8_t *blob = (uint8_t *)malloc((size_t)n + 1u);
+    CHECK(blob != NULL, "blob alloc");
+    CHECK(pocki_pcm_bank_export(a, blob, n - 1u) == 0u, "export refuses a short buffer");
+    /* odd offset: the blob must not need alignment */
+    uint8_t *odd = (uint8_t *)malloc((size_t)n + 1u);
+    CHECK(odd != NULL, "odd alloc");
+    CHECK(pocki_pcm_bank_export(a, odd + 1, n) == n, "export to unaligned buffer");
+    CHECK(pocki_pcm_bank_export(a, blob, n) == n, "export");
+    CHECK(memcmp(blob, odd + 1, n) == 0, "export is the same at any alignment");
+
+    PockiEngine *b = (PockiEngine *)calloc(1, sz);
+    CHECK(b != NULL, "alloc b");
+    CHECK(pocki_pcm_bank_import(b, odd + 1, n, SR) == 1, "import from unaligned blob");
+    CHECK(pocki_init(b, SR, 77u), "init b on imported bank");
+    CHECK(memcmp(a, b, sz) == 0, "imported engine is byte-identical to a generated one");
+
+    /* the same sound, bit for bit, through the round-robin variants */
+    uint32_t blocks = 180u; /* ~1 s */
+    float *oa = (float *)malloc((size_t)blocks * 256u * 2u * sizeof(float));
+    float *ob = (float *)malloc((size_t)blocks * 256u * 2u * sizeof(float));
+    CHECK(oa && ob, "render alloc");
+    CHECK(render_drum_run(a, oa, blocks) && render_drum_run(b, ob, blocks), "drum run");
+    CHECK(peak_buf(oa, blocks * 256u) > 0.05f, "drums are audible");
+    CHECK(memcmp(oa, ob, (size_t)blocks * 256u * 2u * sizeof(float)) == 0, "renders match exactly");
+    /* a played engine exports the same blob (cursors are not part of it) */
+    CHECK(pocki_pcm_bank_export(a, odd, n) == n && memcmp(odd, blob, n) == 0,
+          "export after playing is unchanged");
+
+    /* damaged blobs are refused and leave the arena untouched */
+    PockiEngine *c = (PockiEngine *)calloc(1, sz);
+    CHECK(c != NULL, "alloc c");
+    uint8_t *zero = (uint8_t *)calloc(1, sz);
+    CHECK(zero != NULL, "zero alloc");
+    CHECK(pocki_pcm_bank_import(c, blob, n - 1u, SR) == 0, "truncated blob refused");
+    CHECK(pocki_pcm_bank_import(c, blob, n, 48000.0f) == 0, "other sample rate refused");
+    CHECK(pocki_pcm_bank_import(c, blob, 16u, SR) == 0, "header-only blob refused");
+    CHECK(pocki_pcm_bank_import(c, NULL, n, SR) == 0, "null blob refused");
+    blob[n / 2u] ^= 0x10u;
+    CHECK(pocki_pcm_bank_import(c, blob, n, SR) == 0, "flipped sample bit refused");
+    blob[n / 2u] ^= 0x10u;
+    blob[0] ^= 0x01u;
+    CHECK(pocki_pcm_bank_import(c, blob, n, SR) == 0, "bad magic refused");
+    blob[0] ^= 0x01u;
+    CHECK(memcmp(c, zero, sz) == 0, "refused imports wrote nothing");
+    CHECK(pocki_pcm_bank_import(c, blob, n, SR) == 1, "repaired blob accepted again");
+
+    free(zero); free(c); free(oa); free(ob); free(b); free(odd); free(blob); free(a);
+    return 1;
+}
+
+static int test_pcm_bank_copy(void) {
+    size_t sz = pocki_mem_size();
+    PockiEngine *src = (PockiEngine *)calloc(1, sz);
+    PockiEngine *dst = (PockiEngine *)calloc(1, sz);
+    CHECK(src && dst, "alloc src/dst");
+    CHECK(pocki_init(src, SR, 1337u) == 1, "init src");
+    CHECK(pocki_pcm_bank_copy(dst, src, 48000.0f) == 0, "wrong SR refused");
+    CHECK(pocki_pcm_bank_copy(src, src, SR) == 0, "self-copy refused");
+    CHECK(pocki_pcm_bank_copy(dst, NULL, SR) == 0, "null src refused");
+    CHECK(pocki_pcm_bank_copy(dst, src, SR) == 1, "copy succeeded");
+    CHECK(pocki_init(dst, SR, 1337u) == 1, "init dst keeps copied bank");
+
+    const uint32_t blocks = 12u;
+    float *oa = (float *)malloc((size_t)blocks * 256u * 2u * sizeof(float));
+    float *ob = (float *)malloc((size_t)blocks * 256u * 2u * sizeof(float));
+    CHECK(oa && ob, "render alloc");
+    CHECK(render_drum_run(src, oa, blocks) && render_drum_run(dst, ob, blocks), "drum run");
+    CHECK(peak_buf(oa, blocks * 256u) > 0.05f, "copied bank audible");
+    CHECK(memcmp(oa, ob, (size_t)blocks * 256u * 2u * sizeof(float)) == 0, "copied bank matches bit-for-bit");
+
+    free(oa); free(ob); free(dst); free(src);
+    return 1;
+}
+
+static int test_shimmer_short_hit_and_idle(void) {
+    PockiEngine *eng = alloc_engine(1337u);
+    CHECK(eng != NULL, "alloc engine");
+    pocki_cmd_track_fx_ex(eng, 1, 0, POCKI_FX_SHIMMER, 1, 0.90f, 0.70f, 0.70f);
+    pocki_cmd_drum(eng, 0, 1, 14, 0.0f, 1.0f, 0.15f, 1.0f); /* short ~9 ms hat_tick */
+
+    float buf[256 * 2];
+    float tail_pk = 0.0f;
+    for (int b = 0; b < 40; b++) {
+        pocki_render(eng, buf, 256u);
+        if (b >= 6) {
+            float p = peak_buf(buf, 256u);
+            if (p > tail_pk) tail_pk = p;
+        }
+    }
+    CHECK(tail_pk > 0.002f, "short hit shimmer tail is not swallowed");
+
+    /* Let shimmer + reverb fully drain to idle */
+    for (int b = 0; b < 600; b++) {
+        pocki_render(eng, buf, 256u);
+    }
+    CHECK(peak_buf(buf, 256u) < 1e-5f, "shimmer drained to silence");
+
+    /* Quiet wake-up hit must not release a loud ghost burst from frozen buffers */
+    pocki_cmd_drum(eng, 0, 1, 14, 0.0f, 0.001f, 0.15f, 1.0f);
+    float wake_pk = 0.0f;
+    for (int b = 0; b < 16; b++) {
+        pocki_render(eng, buf, 256u);
+        float p = peak_buf(buf, 256u);
+        if (p > wake_pk) wake_pk = p;
+    }
+    CHECK(wake_pk < 0.004f, "no ghost burst from frozen shimmer buffer");
+    free(eng);
+    return 1;
+}
+
+static int test_organ_leslie_continuous(void) {
+    PockiEngine *eng = alloc_engine(1337u);
+    CHECK(eng != NULL, "alloc engine");
+    PockiNoteOpts opts = default_opts(4);
+    opts.bright = 0.5f;
+    opts.move = 0.0f;
+    pocki_cmd_note_on(eng, 0, 1u, 1, 41, 0.0f, 0.8f, &opts);
+
+    float buf[256 * 2];
+    for (int b = 0; b < 16; b++) pocki_render(eng, buf, 256u);
+    float prev_l = buf[255 * 2];
+    float prev_r = buf[255 * 2 + 1];
+
+    /* Abruptly step Leslie rotor speed from slow to fast */
+    pocki_cmd_voice_tone(eng, 0, 1u, 0.5f, 1.0f);
+    pocki_render(eng, buf, 256u);
+    float jump_l = fabsf(buf[0] - prev_l);
+    float jump_r = fabsf(buf[1] - prev_r);
+    CHECK(jump_l < 0.12f && jump_r < 0.12f, "organ Leslie rotor step is phase-continuous");
+    free(eng);
+    return 1;
+}
+
 static void run_test(const char *name, int (*fn)(void)) {
     if (fn()) {
         printf("  PASS  %s\n", name);
@@ -1477,6 +1629,10 @@ int main(void) {
     run_test("fx_wave2_and_multifilter",    test_fx_wave2_and_multifilter);
     run_test("custom_synth_patch",          test_custom_synth_patch);
     run_test("gate_follows_bar",            test_gate_follows_bar);
+    run_test("pcm_bank_blob_roundtrip",     test_pcm_bank_blob_roundtrip);
+    run_test("pcm_bank_copy",               test_pcm_bank_copy);
+    run_test("shimmer_short_hit_and_idle",  test_shimmer_short_hit_and_idle);
+    run_test("organ_leslie_continuous",     test_organ_leslie_continuous);
     printf("Result: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }
