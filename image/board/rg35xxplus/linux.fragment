@@ -1,0 +1,17 @@
+# Changes on top of ROCKNIX's H700 config (linux.config)
+# No initramfs: the squashfs rootfs is mounted straight from the SD card
+CONFIG_INITRAMFS_SOURCE=""
+# Panel init sequence built in (copied in by external.mk). Wi-Fi/BT firmware
+# isn't needed yet.
+CONFIG_EXTRA_FIRMWARE="panels/anbernic,rg35xx-plus-panel.panel"
+CONFIG_EXTRA_FIRMWARE_DIR="external-firmware"
+CONFIG_LOCALVERSION="-pockimusi"
+# Seed the kernel's random pool early from the Crypto Engine's TRNG (without
+# it crng init came at 3.4 s, and anything calling getrandom() early waits)
+CONFIG_CRYPTO_DEV_SUN8I_CE=y
+CONFIG_CRYPTO_DEV_SUN8I_CE_TRNG=y
+CONFIG_HW_RANDOM=y
+# USB updates over the USB-C port (device mode, configfs gadget; see
+# /sbin/pocki-usb): a serial port for the web updater, and USB-drive mode
+# (mass storage, already on in linux.config)
+CONFIG_USB_CONFIGFS_ACM=y

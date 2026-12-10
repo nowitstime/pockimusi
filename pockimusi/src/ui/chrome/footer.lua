@@ -36,14 +36,21 @@ local MID = FOOT_Y + 17          -- the strip's centre line (atHintLine moves it
 local TOAST_TIME = 2.4           -- Looper:showToast's duration
 Chrome.TOAST_TIME = TOAST_TIME
 
+-- Move the hint glyph centre line without pcall/closure overhead (LuaJIT-friendly)
+function Chrome:setHintLine(y)
+    local old = MID
+    MID = y
+    return old
+end
+
 -- Draw fn with the hint glyphs (caps, D-pad, face, words) centred on line y
 -- instead of the strip's: the CORNERS layout's top corners and floor use it
 function Chrome:atHintLine(y, fn)
     local old = MID
     MID = y
-    local ok, err = pcall(fn)
+    local res = fn()
     MID = old
-    if not ok then error(err, 0) end
+    return res
 end
 
 -- Hints per page: { kind, keys, word }. kind = "key" (keycaps), "dpad"

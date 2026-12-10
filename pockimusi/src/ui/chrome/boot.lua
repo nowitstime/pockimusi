@@ -196,6 +196,42 @@ local function trimList(list, n)
     for i = #list, n + 1, -1 do list[i] = nil end
 end
 
+-- Run from love.update() before Modes/Instruments so skipping the boot screen
+-- never fires a note, pauses playback, or triggers a mode action on that frame.
+function Chrome:updateBoot()
+    if self:bootActive() then
+        local now = love.timer.getTime()
+        if not self.bootStart then self.bootStart = now end
+        local e = now - self.bootStart
+        local skipped
+        if e > 0.3 then
+            local list = Input.BUTTON_LIST
+            if list then
+                for i = 1, #list do
+                    local b = list[i]
+                    if Input.pressed[b] then e = self.BOOT_TIME; skipped = b; break end
+                end
+            end
+        end
+        if e >= self.BOOT_TIME then
+            bootReport(self, now - self.bootStart, skipped and ("skipped with " .. skipped) or "done")
+            self.bootDone, self.bootPreview = true, false
+            if skipped then self._bootSwallow = true end
+        end
+        return true
+    end
+    if self._bootSwallow then
+        local list = Input.BUTTON_LIST
+        if list then
+            for i = 1, #list do
+                if Input.down[list[i]] then return true end
+            end
+        end
+        self._bootSwallow = false
+    end
+    return false
+end
+
 function Chrome:drawBoot()
     if self.bootDone then return end
     if not self:bootActive() then
@@ -218,14 +254,8 @@ function Chrome:drawBoot()
         st.lite = true
         print(string.format("[Pockimusi] boot screen: slow frames (%.0f ms), drawing it lite", st.time / 7 * 1000))
     end
-    local skipped
-    if e > 0.3 then
-        for _, b in ipairs(Input.BUTTON_LIST or {}) do
-            if Input.pressed[b] then e = self.BOOT_TIME; skipped = b end
-        end
-    end
     if e >= self.BOOT_TIME then
-        bootReport(self, now - self.bootStart, skipped and ("skipped with " .. skipped) or "done")
+        bootReport(self, now - self.bootStart, "done")
         self.bootDone, self.bootPreview = true, false
         return
     end

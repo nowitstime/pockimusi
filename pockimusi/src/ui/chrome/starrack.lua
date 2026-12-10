@@ -129,23 +129,26 @@ local function drawMoonPhaseDial(self, cx, cy, r, norm, label, readout, col, isS
     self:setColor(DIAL_BG, 1.0)
     love.graphics.circle("fill", cx, cy, faceR)
 
-    -- Waxing / waning clipped Moon-Phase polygon inside the dial lens
+    -- Waxing / waning moon-phase lens rendered with convex horizontal quad strips
     if isOn and norm > 0.01 then
         local mr = faceR - 0.8
-        local pts, steps = {}, 18
-        for i = 0, steps do
-            local a = -math_pi * 0.5 - (i / steps) * math_pi
-            pts[#pts + 1] = cx + math_cos(a) * mr
-            pts[#pts + 1] = cy + math_sin(a) * mr
-        end
-        local rx = (norm * 2.0 - 1.0) * mr
-        for i = 0, steps do
-            local a = math_pi * 0.5 - (i / steps) * math_pi
-            pts[#pts + 1] = cx + math_cos(a) * rx
-            pts[#pts + 1] = cy + math_sin(a) * mr
-        end
         self:setColor(isSel and col or SILVER, isSel and 0.44 or 0.24)
-        love.graphics.polygon("fill", pts)
+        if norm >= 0.99 then
+            love.graphics.circle("fill", cx, cy, mr)
+        else
+            local rx, strips = (norm * 2.0 - 1.0) * mr, 12
+            for i = 0, strips - 1 do
+                local a0 = -math_pi * 0.5 - (i / strips) * math_pi
+                local a1 = -math_pi * 0.5 - ((i + 1) / strips) * math_pi
+                local c0, s0 = math_cos(a0), math_sin(a0)
+                local c1, s1 = math_cos(a1), math_sin(a1)
+                local xl0, xl1 = cx + c0 * mr, cx + c1 * mr
+                local xr0, xr1 = cx - c0 * rx, cx - c1 * rx
+                love.graphics.polygon("fill",
+                    xl0, cy + s0 * mr, xl1, cy + s1 * mr,
+                    xr1, cy + s1 * mr, xr0, cy + s0 * mr)
+            end
+        end
     end
 
     -- Lunar bezel ring
@@ -217,7 +220,7 @@ local function drawStereoVU(self, x, y, h, lvlA, lvlB, col, isOn)
             local frac = (s + 0.5) / segs
             local sy = y + h - (s + 1) * sh - s * gap
             local lit = lv >= frac * 0.92 and lv > 0.01
-            local sc = (s >= segs - 2) and C.RED or ((s >= segs - 4) and C.GOLD or col)
+            local sc = (s >= segs - 2) and C.RED or ((s >= segs - 4) and (C.AMBER or col) or col)
             if lit then
                 self:setColor(sc, 0.92)
             else
@@ -405,7 +408,7 @@ local function drawScope(self, sx, sy, sw, sh, mode, id, p0, p1, p2, customC, cu
             local pi = clamp(math_floor(p1 * 4.99) + 1, 1, 5)
             local mask = GATE_MASKS[pi]
             local bw = (w - 15) / 16
-            local curStep = math_floor((Looper.phase or 0) * 16) % 16
+            local curStep = ((Looper.currentStep or 1) - 1) % 16
             for s = 0, 15 do
                 local open = (math_floor(mask / (2 ^ s)) % 2) == 1
                 local bh = open and (h * 0.82) or (h * (1.0 - p0 * 0.85) * 0.82)

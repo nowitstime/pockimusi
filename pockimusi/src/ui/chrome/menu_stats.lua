@@ -81,10 +81,19 @@ end
 -- ---------------------------------------------------------------------------
 -- RACE
 -- ---------------------------------------------------------------------------
+local raceRankCache = { data = nil, notes = -1, list = nil }
 local function drawRace(self)
     local C = Config.COLORS
     local d = Stats.data or {}
-    local list = Stats:ranking()
+    local list
+    if raceRankCache.data == d and raceRankCache.notes == (d.notes or 0) and raceRankCache.list then
+        list = raceRankCache.list
+    else
+        list = Stats:ranking()
+        raceRankCache.data = d
+        raceRankCache.notes = d.notes or 0
+        raceRankCache.list = list
+    end
     local bx, bw = X + 22, W - 44
     local top = Y + 62
 

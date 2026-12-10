@@ -69,7 +69,7 @@ Catalog.FX_CATALOG = {
           { id = "cutoff", label = "CUTOFF", default = 0.50, fmt = fmtHpfCut },
           { id = "peak",   label = "PEAK",   default = 0.25, fmt = fmtPct },
       } },
-    { id = "radio",   label = "RADIO",   full = "LO-FI MEGAPHONE FILTER",  scope = "BAND-PASS",   group = "FILTER", isFilter = true,
+    { id = "radio",   label = "RADIO",   full = "LO-FI MEGAPHONE FILTER",  scope = "BAND-PASS",   group = "FILTER", isFilter = true, zeroOff = false,
       cParams = function(p1, p2) return p1, p2, 0.45 end,
       params = {
           { id = "tuning", label = "TUNING", default = 0.50, fmt = fmtRadioHz },
@@ -99,7 +99,7 @@ Catalog.FX_CATALOG = {
           { id = "depth",  label = "DEPTH",  default = 0.50, fmt = fmtPct },
           { id = "speed",  label = "SPEED",  default = 0.35, fmt = fmtLfo(0.08, 2.1) },
       } },
-    { id = "ring",    label = "RING",    full = "METALLIC RING MOD",       scope = "RING MOD",    group = "MOD",
+    { id = "ring",    label = "RING",    full = "METALLIC RING MOD",       scope = "RING MOD",    group = "MOD", zeroOff = false,
       cParams = function(p1, p2) return p1, 0.65, p2 end,
       params = {
           { id = "pitch",  label = "PITCH",  default = 0.50, fmt = fmtRingHz },
@@ -117,7 +117,7 @@ Catalog.FX_CATALOG = {
           { id = "mix",    label = "MIX",    default = 0.50, fmt = fmtPct },
           { id = "size",   label = "SIZE",   default = 0.55, fmt = fmtPct },
       } },
-    { id = "crush",   label = "CRUSH",   full = "LO-FI BITCRUSHER",        scope = "BITCRUSH",    group = "GRIT",
+    { id = "crush",   label = "CRUSH",   full = "LO-FI BITCRUSHER",        scope = "BITCRUSH",    group = "GRIT", zeroOff = false,
       cParams = function(p1, p2) return p1, p2, 0.88 end,
       params = {
           { id = "bits",   label = "BITS",   default = 0.50, fmt = fmtBits },
@@ -129,7 +129,7 @@ Catalog.FX_CATALOG = {
           { id = "warmth", label = "WARMTH", default = 0.50, fmt = fmtPct },
           { id = "wobble", label = "WOBBLE", default = 0.40, fmt = fmtPct },
       } },
-    { id = "phaser",  label = "PHASER",  full = "4-STAGE PHASE SWEEP",     scope = "PHASE SWEEP", group = "MOD",
+    { id = "phaser",  label = "PHASER",  full = "4-STAGE PHASE SWEEP",     scope = "PHASE SWEEP", group = "MOD", zeroOff = false,
       cParams = function(p1, p2) return p1, p2, 0.55 end,
       params = {
           { id = "speed",  label = "SPEED",  default = 0.45, fmt = fmtLfo(0.12, 4.2) },

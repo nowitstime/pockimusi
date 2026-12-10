@@ -87,6 +87,11 @@ function Roller:getDpadSubtitle()
     return "PITCH"
 end
 
+-- A button's name (the Erase page): its roll, not one of the Lead's arp styles
+function Roller:getActionLabel(state, btn)
+    return self.ACTION_LABELS[btn] or btn
+end
+
 -- ---------------------------------------------------------------------------
 -- Track page rows: PATCH (sound), FOLLOW, LENGTH (settings)
 -- ---------------------------------------------------------------------------
