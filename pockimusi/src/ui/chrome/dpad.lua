@@ -32,13 +32,48 @@ return function(Chrome)
 -- `deco` (optional, track C): { fit = { [dirKey] = "hi" | "mid" | "lo" },
 -- path = { dirs, cur, frac } }: chords that fit glow and the rest dim; the
 -- lane's chords drawn as a constellation over the compass
+local DPAD_CARD_R  = 55
+local DPAD_DIAG_R  = 39
+local DPAD_INNER_R = 17
+local DPAD_DIR_DEFS = {
+    { k = "UP",         ang = -math_pi * 0.5,  r = DPAD_CARD_R, lr = DPAD_CARD_R + 15, short = "U"  },
+    { k = "UP_RIGHT",   ang = -math_pi * 0.25, r = DPAD_DIAG_R, lr = DPAD_DIAG_R + 15, short = "UR" },
+    { k = "RIGHT",      ang = 0,               r = DPAD_CARD_R, lr = DPAD_CARD_R + 16, short = "R"  },
+    { k = "DOWN_RIGHT", ang = math_pi * 0.25,  r = DPAD_DIAG_R, lr = DPAD_DIAG_R + 15, short = "DR" },
+    { k = "DOWN",       ang = math_pi * 0.5,   r = DPAD_CARD_R, lr = DPAD_CARD_R + 16, short = "D"  },
+    { k = "DOWN_LEFT",  ang = math_pi * 0.75,  r = DPAD_DIAG_R, lr = DPAD_DIAG_R + 15, short = "DL" },
+    { k = "LEFT",       ang = math_pi,         r = DPAD_CARD_R, lr = DPAD_CARD_R + 16, short = "L"  },
+    { k = "UP_LEFT",    ang = -math_pi * 0.75, r = DPAD_DIAG_R, lr = DPAD_DIAG_R + 15, short = "UL" },
+}
+local dpadGeomCache = {}
+local function getDpadGeom(cx, cy)
+    if dpadGeomCache.cx == cx and dpadGeomCache.cy == cy then
+        return dpadGeomCache.starPts, dpadGeomCache.tipCoords, dpadGeomCache.ringVerts
+    end
+    local starPts, tipCoords, ringVerts = {}, {}, {}
+    for i = 1, #DPAD_DIR_DEFS do
+        local d = DPAD_DIR_DEFS[i]
+        local tx = cx + math_cos(d.ang) * d.r
+        local ty = cy + math_sin(d.ang) * d.r
+        local vAng = d.ang + (math_pi / 8.0)
+        local vx = cx + math_cos(vAng) * DPAD_INNER_R
+        local vy = cy + math_sin(vAng) * DPAD_INNER_R
+        starPts[#starPts + 1] = tx
+        starPts[#starPts + 1] = ty
+        starPts[#starPts + 1] = vx
+        starPts[#starPts + 1] = vy
+        ringVerts[#ringVerts + 1] = { x = tx, y = ty }
+        ringVerts[#ringVerts + 1] = { x = vx, y = vy }
+        tipCoords[d.k] = { tx = tx, ty = ty, vx = vx, vy = vy, d = d }
+    end
+    dpadGeomCache.cx, dpadGeomCache.cy = cx, cy
+    dpadGeomCache.starPts, dpadGeomCache.tipCoords, dpadGeomCache.ringVerts = starPts, tipCoords, ringVerts
+    return starPts, tipCoords, ringVerts
+end
+
 function Chrome:drawStarDpad(cx, cy, labels, col, activeDirKey, guideDirKey, deco)
     local fit = deco and deco.fit
     local C = Config.COLORS
-    local cardR = 55
-    local diagR = 39
-    local innerR = 17
-
     local shade = Config.shade
 
     -- Outer astrolabe ring with 4 intercardinal diamond ticks
@@ -49,35 +84,8 @@ function Chrome:drawStarDpad(cx, cy, labels, col, activeDirKey, guideDirKey, dec
         self:drawDiamond(cx + math_cos(a) * 68, cy + math_sin(a) * 68, 2.4, shade(col, 0.7))
     end
 
-    local dirDefs = {
-        { k = "UP",         ang = -math_pi * 0.5,  r = cardR, lr = cardR + 15, short = "U"  },
-        { k = "UP_RIGHT",   ang = -math_pi * 0.25, r = diagR, lr = diagR + 15, short = "UR" },
-        { k = "RIGHT",      ang = 0,               r = cardR, lr = cardR + 16, short = "R"  },
-        { k = "DOWN_RIGHT", ang = math_pi * 0.25,  r = diagR, lr = diagR + 15, short = "DR" },
-        { k = "DOWN",       ang = math_pi * 0.5,   r = cardR, lr = cardR + 16, short = "D"  },
-        { k = "DOWN_LEFT",  ang = math_pi * 0.75,  r = diagR, lr = diagR + 15, short = "DL" },
-        { k = "LEFT",       ang = math_pi,         r = cardR, lr = cardR + 16, short = "L"  },
-        { k = "UP_LEFT",    ang = -math_pi * 0.75, r = diagR, lr = diagR + 15, short = "UL" },
-    }
-
-    -- Build star polygon points and decompose fill into convex triangles
-    local starPts = {}
-    local tipCoords = {}
-    local ringVerts = {}
-    for i, d in ipairs(dirDefs) do
-        local tx = cx + math_cos(d.ang) * d.r
-        local ty = cy + math_sin(d.ang) * d.r
-        local vAng = d.ang + (math_pi / 8.0)
-        local vx = cx + math_cos(vAng) * innerR
-        local vy = cy + math_sin(vAng) * innerR
-        table.insert(starPts, tx)
-        table.insert(starPts, ty)
-        table.insert(starPts, vx)
-        table.insert(starPts, vy)
-        table.insert(ringVerts, { x = tx, y = ty })
-        table.insert(ringVerts, { x = vx, y = vy })
-        tipCoords[d.k] = { tx = tx, ty = ty, vx = vx, vy = vy, d = d }
-    end
+    local dirDefs = DPAD_DIR_DEFS
+    local starPts, tipCoords, ringVerts = getDpadGeom(cx, cy)
 
     -- Star fill rendered as 16 convex triangles from center to avoid triangulation overlap at vertex 1 (UP)
     self:setColor(shade(col, 0.16))

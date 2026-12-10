@@ -47,6 +47,17 @@ local function newStep(slot, start)
     return { slot = slot, start = start or 0, len = 0, mutes = muteState(), moves = {}, takes = {} }
 end
 
+-- A step's mutes onto the tracks. A track going out is silenced, as
+-- Looper:toggleMute does: the looper skips a muted track's events, the ends
+-- of notes still sounding included, so they would ring on through the step.
+local function setMutes(mutes)
+    for i = 1, 4 do
+        local muted = mutes[i] and true or false
+        Looper.tracks[i].muted = muted
+        if muted then Looper:silenceTrack(i) end
+    end
+end
+
 function Song:hasSong()
     return #self.data.steps > 0
 end
@@ -177,6 +188,9 @@ function Song:recordMove(m)
     local step = self.data.steps[self.stepIdx]
     if not (self.recording and step) then return end
     m.at = self.stepPos
+    -- written this pass: neither played nor wiped by Song:advance until the
+    -- recording stops (a move at 0 on a fresh step is crossed straight away)
+    m.fresh = true
     self.touched[moveKey(m)] = true
     -- the same kind already at this spot: replaced
     for i = #step.moves, 1, -1 do
@@ -217,10 +231,15 @@ end
 
 -- The song's next step (or its end)
 function Song:nextStep(at)
+    local curStep = self.data.steps[self.stepIdx]
+    if curStep then
+        for _, m in ipairs(curStep.moves) do m.fresh = nil end
+    end
     local nextIdx = self.stepIdx + 1
     local step = self.data.steps[nextIdx]
+    local looped = false
     if not step and self:setting("atEnd", "STOP") == "LOOP" and #self.data.steps > 0 then
-        nextIdx, step = 1, self.data.steps[1]
+        nextIdx, step, looped = 1, self.data.steps[1], true
     end
     if not step then
         -- the end: stop
@@ -231,12 +250,13 @@ function Song:nextStep(at)
         Looper:showToast("SONG END", "state", require("src.toast").HINT_PLAY_S)
         return at
     end
+    if looped then self.touched = {} end
     local data = self.nextData
     if not data or data.slot ~= step.slot then
         data = { data = (Song._prepare(step.slot)) or nil, writes = Patterns.writes[step.slot] or 0 }
     end
     self:switchTo(step.slot, data.data or nil, data.writes)
-    for i = 1, 4 do Looper.tracks[i].muted = step.mutes[i] and true or false end
+    setMutes(step.mutes)
     self.stepIdx, self.stepPos, self.stepFresh = nextIdx, 0, true
     self.cursor = nextIdx
     self.lastTick = step.start % Looper:getLoopTicks()
@@ -278,12 +298,13 @@ function Song:playFromTop()
     local step = self.data.steps[1]
     local data = Song._prepare(step.slot)
     for _, st in ipairs(self.data.steps) do
+        for _, m in ipairs(st.moves) do m.fresh = nil end
         for _, list in pairs(st.takes) do
             for _, ev in ipairs(list) do ev.skipOnce = nil end
         end
     end
     self:switchTo(step.slot, data or nil)
-    for i = 1, 4 do Looper.tracks[i].muted = step.mutes[i] and true or false end
+    setMutes(step.mutes)
     Synth:setFadeGain(1.0)
     self.playFx = { s = false, h = false, d = false, c = false }
     Looper.tick = step.start % Looper:getLoopTicks()
@@ -342,6 +363,7 @@ function Song:beginRecording()
     self.armed = false
     self.data = { steps = { newStep(Session.patternSlot or "A", 0) } }
     self.stepIdx, self.stepPos, self.stepFresh, self.lastTick = 1, 0, true, 0
+    self:keepOwnMutes()
     self.playing = true
     self:rolling(true)
     Looper:showToast("SONG REC", "state")

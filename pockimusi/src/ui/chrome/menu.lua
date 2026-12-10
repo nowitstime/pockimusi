@@ -226,11 +226,24 @@ local function savedLabel(t)
     return ok and s and s:upper() or ""
 end
 
--- `text` cut to fit `w` pixels in `font`, with ".." when it was cut
+-- `text` cut to fit `w` pixels in `font`, with ".." when it was cut.
+-- Steps back over UTF-8 continuation bytes (0x80..0xBF) so multi-byte glyphs
+-- like middle-dot `·` are never split mid-character.
 function Chrome:fitText(text, font, w)
     if font:getWidth(text) <= w then return text end
-    while #text > 1 and font:getWidth(text .. "..") > w do text = text:sub(1, -2) end
-    return text .. ".."
+    local i = #text
+    while i > 1 and font:getWidth(text:sub(1, i) .. "..") > w do
+        i = i - 1
+        while i > 1 do
+            local b = text:byte(i + 1)
+            if b and b >= 0x80 and b <= 0xBF then
+                i = i - 1
+            else
+                break
+            end
+        end
+    end
+    return text:sub(1, i) .. ".."
 end
 
 -- The little tape deck, the big one (tapedeck.lua) pared down, in a small
@@ -341,7 +354,8 @@ function Chrome:drawMenuSlots()
         else
             local head = string.format("%d BPM  %s", sum.bpm, sum.key)
             self:menuText(head, tx, cy - 7, self.fontSmall, cur and C.TEXT or C.MUTED)
-            self:menuText(savedLabel(sum.saved), tx + self.fontSmall:getWidth(head) + 14, cy - 7, self.fontTiny, C.DIM)
+            local sl = sum.savedLabel or savedLabel(sum.saved)
+            self:menuText(sl, tx + self.fontSmall:getWidth(head) + 14, cy - 7, self.fontTiny, C.DIM)
             -- the instruments, cut off before the little deck
             local names = self:fitText(table.concat(sum.instruments, " / "), self.fontTiny, mapX - 14 - tx)
             self:menuText(names, tx, cy + 8, self.fontTiny, C.MUTED)

@@ -1,0 +1,254 @@
+#!/bin/sh
+# Pockimusi appliance init (PID 1): bring the system up, write a boot log to
+# the POCKIMUSI partition, and run Pockimusi. The power button saves (LÖVE
+# quits, Pockimusi autosaves on quit) and turns the device off.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+T0=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)
+P0=$(pocki-powerd --since-power-on 2>/dev/null)   # seconds since SoC reset
+
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev 2>/dev/null
+mount -t tmpfs tmp /tmp
+mount -t tmpfs run /run
+[ -n "$T0" ] || T0=$(cut -d' ' -f1 /proc/uptime)
+echo performance > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null
+# Read the big libraries LÖVE loads into the page cache on another core while
+# init carries on (sequential reads beat page faults from squashfs)
+cat /usr/lib/libgallium-*.so /usr/lib/liblove-11.5.so /usr/lib/libSDL2-2.0.so.0* \
+    /usr/lib/libluajit-5.1.so.2* /usr/lib/libstdc++.so.6* /usr/bin/love > /dev/null 2>&1 &
+# GPU: at most 600 MHz, like ROCKNIX on the H700 (the 648 MHz point is an
+# overclock there)
+echo 600000000 > /sys/class/devfreq/1800000.gpu/max_freq 2>/dev/null
+
+# ---- Data partition (POCKIMUSI) ----------------------------------------------
+DATA=/mnt/POCKIMUSI
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  DEV=$(findfs LABEL=POCKIMUSI 2>/dev/null) && break
+  sleep 0.1
+done
+# ---- USB-drive mode: Select held at power-on ---------------------------------
+# The POCKIMUSI partition opens on the PC as a removable drive (Pockimusi.love,
+# saves, logs, conf). Ejecting it on the PC, or pressing Start, carries on
+# into the game. Not mounted here meanwhile: only one side may own it.
+if [ -n "$DEV" ] && pocki-powerd --held 314; then   # 314 = BTN_SELECT
+  printf '\033[2J\033[H' > /dev/tty1
+  { echo "USB drive mode"; echo
+    echo "Connect the USB-C port to a computer:"
+    echo "POCKIMUSI opens as a drive."; echo
+    echo "Eject it on the computer when done,"
+    echo "or press Start, to play."; } > /dev/tty1
+  if pocki-usb drive "$DEV" 2> /tmp/usb.txt; then
+    last=
+    while ! pocki-usb ejected && ! pocki-powerd --held 315; do   # 315 = BTN_START
+      st=$(pocki-usb state)
+      if [ "$st" != "$last" ]; then
+        case "$st" in
+          configured) msg="Connected" ;;
+          "not attached") msg="Waiting for the cable..." ;;
+          *) msg="USB: $st" ;;
+        esac
+        printf '\033[9;1H\033[K%s' "$msg" > /dev/tty1
+        last=$st
+      fi
+      sleep 0.2
+    done
+    pocki-usb stop
+    sync
+  else
+    echo "USB device mode failed: $(cat /tmp/usb.txt)" > /dev/tty1
+    sleep 5
+  fi
+  printf '\033[2J\033[H' > /dev/tty1
+fi
+
+# Linux marks a FAT volume dirty while mounted and clears it on a clean unmount;
+# only after a power cut is it still set, so only then run the (slower) check.
+# FAT32 keeps that flag at byte 0x41 of the boot sector.
+if [ -n "$DEV" ]; then
+  state=$(dd if="$DEV" bs=1 skip=65 count=1 2>/dev/null | od -An -tu1 | tr -d ' ')
+  if [ $(( ${state:-0} & 1 )) = 1 ]; then
+    echo "Checking the POCKIMUSI drive after a power cut..." > /dev/tty1
+    fsck.fat -a -w "$DEV" > /tmp/fsck.txt 2>&1
+  fi
+fi
+# No "flush" option: it made every save and shader-cache write wait for the
+# card, which stalled the app. Power off always unmounts cleanly.
+if [ -n "$DEV" ] && mount -t vfat -o rw,noatime "$DEV" "$DATA"; then
+  LOGDIR=$DATA/logs
+else
+  DATA=/tmp/data
+  LOGDIR=$DATA/logs
+fi
+mkdir -p "$LOGDIR" "$DATA/conf"
+LOG=$LOGDIR/boot.txt
+[ -f /tmp/fsck.txt ] && cp /tmp/fsck.txt "$LOGDIR/fsck.txt"
+if [ "$DATA" = /tmp/data ]; then
+  echo "POCKIMUSI drive not found: nothing will be saved this time" > /dev/tty1
+  sleep 3
+fi
+
+# ---- Sound: unmute the codec path; pocki-powerd restores the saved volume --
+for c in 'DAC' 'Speaker' 'Line Out'; do
+  amixer -q -c 0 sset "$c" unmute 2>/dev/null
+done
+amixer -q -c 0 sset 'DAC' 100% 2>/dev/null
+
+# ---- Power, volume and brightness keys, low battery --------------------------
+# pocki-powerd: power key saves (SIGTERM to LÖVE) and turns off; volume keys
+# change 'Line Out'; Menu + volume changes brightness; shuts down at 3 %.
+pocki-powerd "$DATA" > "$LOGDIR/powerd.txt" 2>&1 &
+POWERD=$!
+
+# ---- USB audio ---------------------------------------------------------------
+# A USB-C headphone adapter plugged in at boot gets the sound: alsa-lib's
+# "default" device follows ALSA_CARD. The port only turns host (an "a_" mode)
+# when something is plugged in, and then the device needs a moment to show up.
+usb_audio_card() {
+  for c in /proc/asound/card[0-9]*; do
+    [ -e "$c/usbid" ] && { cat "$c/id"; return; }
+  done
+}
+case $(cat /sys/devices/platform/soc/5100000.usb/musb-hdrc.*/mode 2>/dev/null) in
+  a_*) for i in $(seq 20); do
+         ALSA_CARD=$(usb_audio_card); [ -n "$ALSA_CARD" ] && break
+         sleep 0.1
+       done ;;
+esac
+[ -n "$ALSA_CARD" ] && export ALSA_CARD || unset ALSA_CARD
+
+# ---- Boot log (in the background, so it doesn't hold up the launch) -----------
+TL=$(cut -d' ' -f1 /proc/uptime)
+PL=$(pocki-powerd --since-power-on 2>/dev/null)
+( sleep 5
+{
+  echo "Pockimusi appliance boot log"
+  echo "Times: 'power-on' counts from SoC reset (after the PMIC turns on, so it"
+  echo "leaves out the power-key hold); 'uptime' counts from kernel start."
+  echo "power-on at init start: $P0"
+  echo "power-on before launch: $PL"
+  echo "uptime at init start: $T0"
+  echo "uptime before launch: $TL"
+  echo; echo "### uname";      uname -a
+  echo; echo "### cmdline";    cat /proc/cmdline
+  echo; echo "### display";    ls -la /dev/fb* /dev/dri 2>&1
+  echo; echo "### input";      grep -E '^N: Name' /proc/bus/input/devices
+  echo; echo "### sound";      cat /proc/asound/cards; amixer -c 0 scontents 2>&1
+  echo; echo "### usb";        for d in /sys/bus/usb/devices/*; do [ -e "$d/idVendor" ] && echo "$(basename "$d") $(cat "$d/idVendor"):$(cat "$d/idProduct") $(cat "$d/product" 2>/dev/null)"; done
+  for m in /sys/devices/platform/soc/5100000.usb/musb-hdrc.*/mode; do echo "musb mode: $(cat "$m" 2>/dev/null)"; done
+  echo "ALSA_CARD=${ALSA_CARD:-(built-in codec)}"
+  echo; echo "### battery";    cat /sys/class/power_supply/battery/capacity 2>&1
+  echo; echo "### dmesg";      dmesg
+} > "$LOG" 2>&1
+sync ) &
+
+# ---- Pockimusi ---------------------------------------------------------------
+# The built-in app is unpacked in /usr/share/pockimusi; conf.lua looks for
+# libs/ relative to the working directory. A Pockimusi.love on the drive wins.
+GAME=/usr/share/pockimusi
+cd "$GAME"
+[ -f "$DATA/Pockimusi.love" ] && GAME=$DATA/Pockimusi.love
+
+# Local time for saved-at times and per-day stats: a POSIX TZ string in
+# POCKIMUSI/conf/timezone.txt, e.g. CST6CDT,M3.2.0,M11.1.0 (US Central) or
+# CET-1CEST,M3.5.0,M10.5.0/3 (central Europe). No file: UTC.
+[ -f "$DATA/conf/timezone.txt" ] && export TZ=$(tr -d '\r\n' < "$DATA/conf/timezone.txt")
+export HOME=$DATA
+export XDG_DATA_HOME=$DATA/conf
+export SDL_VIDEODRIVER=kmsdrm
+export SDL_AUDIODRIVER=alsa
+
+export LOVE_GRAPHICS_USE_OPENGLES=1
+# Mesa keeps compiled shaders here, so later boots skip shader compiles
+mkdir -p "$DATA/cache"
+export XDG_CACHE_HOME=$DATA/cache
+export MESA_SHADER_CACHE_DIR=$DATA/cache/mesa
+# Pockimusi's boot timeline counts from here: init start, so init's own time shows
+export POCKIMUSI_UP0=$T0
+# pocki-powerd writes volume/brightness changes here for the on-screen pop-up
+export POCKIMUSI_OSD_FILE=/run/pocki-osd
+# The built-in buttons (gpio-keys-gamepad), by position like other pads: a = bottom (B), b = right (A), x = top (X), y = left (Y)
+export SDL_GAMECONTROLLERCONFIG="19000000010000000100000000010000,RG35XX Plus,a:b0,b:b1,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9,guide:b10,dpup:b11,dpdown:b12,dpleft:b13,dpright:b14,platform:Linux,"
+
+# ---- Performance snapshots: logs/perf.txt, 10 s and 30 s after launch ---------
+perf_snapshot() {
+  echo "=== $(cut -d' ' -f1 /proc/uptime) s uptime ==="
+  for p in /sys/devices/system/cpu/cpufreq/policy*; do
+    echo "cpu $(basename "$p"): $(cat "$p/scaling_governor") $(cat "$p/scaling_cur_freq") kHz (max $(cat "$p/scaling_max_freq"))"
+  done
+  for d in /sys/class/devfreq/*; do
+    [ -e "$d/cur_freq" ] && echo "devfreq $(basename "$d"): $(cat "$d/governor") $(cat "$d/cur_freq") Hz"
+  done
+  for t in /sys/class/thermal/thermal_zone*; do
+    echo "thermal $(cat "$t/type"): $(cat "$t/temp")"
+  done
+  echo "loadavg: $(cat /proc/loadavg)"
+  top -b -n 1 | head -n 15
+  echo
+}
+( sleep 10; perf_snapshot > "$LOGDIR/perf.txt" 2>&1
+  sleep 20; perf_snapshot >> "$LOGDIR/perf.txt" 2>&1 ) &
+
+# ---- CPU governor: performance while starting, then schedutil ----------------
+# Override with one word in POCKIMUSI/conf/governor.txt (e.g. performance).
+GOV=schedutil
+[ -f "$DATA/conf/governor.txt" ] && GOV=$(tr -d ' \r\n' < "$DATA/conf/governor.txt")
+( sleep 15
+  for p in /sys/devices/system/cpu/cpufreq/policy*; do
+    echo "$GOV" > "$p/scaling_governor" 2>/dev/null
+    # a floor of about 1 GHz under schedutil, so the UI thread never crawls
+    # (the audio thread is real-time, which schedutil already runs at max)
+    [ "$GOV" = schedutil ] && for f in $(cat "$p/scaling_available_frequencies" 2>/dev/null); do
+      [ "$f" -ge 1000000 ] && { echo "$f" > "$p/scaling_min_freq"; break; }
+    done
+  done ) &
+
+# ---- USB serial port for the web updater (after launch, so it costs boot
+# nothing; the port then waits for a cable without using any CPU) -------------
+# pocki-usbd answers the web updater there (sends, save backups, restarts).
+( sleep 3; pocki-usb serial > "$LOGDIR/usb.txt" 2>&1
+  pocki-usb state >> "$LOGDIR/usb.txt" 2>&1
+  exec pocki-usbd "$DATA" >> "$LOGDIR/usb.txt" 2>&1 ) &
+
+printf '\033[?25l\033[2J' > /dev/tty1
+while true; do
+  # Debugging: "strace" in POCKIMUSI/conf/debug.txt traces startup to logs/strace.txt
+  if grep -qs strace "$DATA/conf/debug.txt"; then
+    strace -f -tt -o "$LOGDIR/strace.txt" love "$GAME" > "$LOGDIR/pockimusi.txt" 2>&1
+  else
+    love "$GAME" > "$LOGDIR/pockimusi.txt" 2>&1
+  fi
+  status=$?
+  sync
+  # Web updater (pocki-usbd COMMIT): it stopped LÖVE to put new files in
+  # place; wait until it's done (/run/pocki-hold), then start the game again.
+  if [ -e /run/pocki-restart ] && [ ! -e /run/poweroff ]; then
+    rm -f /run/pocki-restart
+    printf '\033[2J\033[H' > /dev/tty1
+    echo "Updating..." > /dev/tty1
+    i=0
+    while [ -e /run/pocki-hold ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+    rm -f /run/pocki-hold
+    GAME=/usr/share/pockimusi
+    [ -f "$DATA/Pockimusi.love" ] && GAME=$DATA/Pockimusi.love
+    printf '\033[2J' > /dev/tty1
+    continue
+  fi
+  # Power key or low battery: pocki-powerd saved and stopped LÖVE; let it exit
+  # so nothing holds the data partition, then unmount and turn off below.
+  if [ -e /run/poweroff ]; then
+    wait "$POWERD" 2>/dev/null
+    status=0
+  fi
+  # Quitting from the app turns the device off, like the power button. After
+  # a crash, show the end of its log for a while first (logs/pockimusi.txt).
+  if [ "$status" != 0 ]; then
+    { printf '\033[2J\033[H'; echo "Pockimusi stopped (exit $status):"; tail -n 20 "$LOGDIR/pockimusi.txt"; } > /dev/tty1
+    sleep 20
+  fi
+  echo "Turning off..." > /dev/tty1
+  kill "$POWERD" 2>/dev/null; wait "$POWERD" 2>/dev/null
+  sync
+  umount "$DATA" 2>/dev/null || mount -o remount,ro "$DATA" 2>/dev/null
+  poweroff -f
+done

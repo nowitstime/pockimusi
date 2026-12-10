@@ -433,10 +433,15 @@ end
 
 -- Every frame, every track: tone and chord changes on sounding notes
 function Pad:updateVoices(dt, state, track)
-    -- Live notes: the D-pad's tone right now
+    -- Live notes: only push setTone when bright/move actually changed
     for _, note in pairs(state.live) do
-        for _, v in ipairs(note.voices) do
-            if v.setTone then v:setTone(state.bright, state.move) end
+        if note._sentBright ~= state.bright or note._sentMove ~= state.move then
+            note._sentBright = state.bright
+            note._sentMove   = state.move
+            for i = 1, #note.voices do
+                local v = note.voices[i]
+                if v.setTone then v:setTone(state.bright, state.move) end
+            end
         end
         if state.follow then
             self:followChord(note)
@@ -449,9 +454,13 @@ function Pad:updateVoices(dt, state, track)
         Util.advanceElapsed(note)
         local kf = toneAt(ev, note.elapsed)
         if kf then
-            note.bright = unit(kf.bright, note.bright)
-            note.move = unit(kf.move, note.move)
-            setTone(note)
+            local nb = unit(kf.bright, note.bright)
+            local nm = unit(kf.move, note.move)
+            if nb ~= note.bright or nm ~= note.move then
+                note.bright = nb
+                note.move = nm
+                setTone(note)
+            end
         end
         if state.follow then self:followChord(note) end
     end

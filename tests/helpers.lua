@@ -133,8 +133,17 @@ end
 -- ---------------------------------------------------------------------------
 -- Fresh modules: every test gets new Looper / Synth / Input / ... singletons
 -- ---------------------------------------------------------------------------
+-- Before the modules are dropped: a sound device a test opened (on a machine
+-- that has one) must stop, or its thread keeps rendering into an engine the
+-- garbage collector frees
+local function stopAudio()
+    local S = package.loaded["src.synth"]
+    if type(S) == "table" and S.shutdown then pcall(S.shutdown, S) end
+end
+
 function H.fresh(opts)
     opts = opts or {}
+    stopAudio()
     for name in pairs(package.loaded) do
         if name:sub(1, 4) == "src." or name == "main" then
             package.loaded[name] = nil
@@ -198,6 +207,7 @@ end
 
 -- Load the real main.lua with real sound generation, as the game boots
 function H.loadMain()
+    stopAudio()
     for name in pairs(package.loaded) do
         if name:sub(1, 4) == "src." or name == "main" then
             package.loaded[name] = nil

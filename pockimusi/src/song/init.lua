@@ -112,8 +112,7 @@ end
 -- or false, message for one that can't be read.
 local function prepare(slot)
     if not Patterns.isSlot(slot) then return false, "NO SLOT " .. tostring(slot) end
-    local fs = love.filesystem
-    if not (fs.getInfo and fs.getInfo(Patterns.fileName(slot))) then return nil end
+    if not require("src.filewriter"):exists(Patterns.fileName(slot)) then return nil end
     local data = Patterns.read(slot)
     if not data then return false, "PATTERN " .. slot .. " COULDN'T BE READ" end
     -- make sure its sounds are built before the switch
@@ -181,9 +180,24 @@ function Song:cut(slot)
     return true
 end
 
+-- The mutes of the pattern on screen as they are now: while the song plays it
+-- sets its own over them, and these are what the slot's file gets
+function Song:keepOwnMutes()
+    local own = { slot = Session.patternSlot }
+    for i = 1, 4 do own[i] = Looper.tracks[i].muted and true or false end
+    self.ownMutes = own
+end
+
+-- The mutes to write into `slot` instead of the ones sounding, or nil
+function Song:mutesToSave(slot)
+    local own = self.playing and self.ownMutes
+    return own and own.slot == slot and own or nil
+end
+
 -- The switch itself (also used directly, e.g. by the writing grid later)
 function Song:switchTo(slot, data, writes)
     self:takesOff()
+    if not self.playing then self:keepOwnMutes() end
     Patterns.flush()
     -- the slot was written since it was read (it was on screen and changed): read it again
     if writes and (Patterns.writes[slot] or 0) ~= writes then
@@ -193,7 +207,8 @@ function Song:switchTo(slot, data, writes)
         self.history[#self.history + 1] = { slot = Session.patternSlot, bars = Looper.bars }
         if #self.history > 4 then table.remove(self.history, 1) end
     end
-    if slot == Session.patternSlot then
+    local changed = slot ~= Session.patternSlot
+    if not changed then
         -- the one playing again: it carries on as it is
         data = nil
     elseif data then
@@ -204,10 +219,11 @@ function Song:switchTo(slot, data, writes)
             Looper:showToast("PATTERN " .. slot .. " COULDN'T BE LOADED", "warn")
             return false
         end
-    elseif slot ~= Session.patternSlot then
+    else
         Patterns.blank()
     end
     Session.patternSlot = slot
+    if changed then self:keepOwnMutes() end
     self.switches = self.switches + 1
     self.summaries[slot] = Patterns.summary(slot)
     Looper:showToast("PATTERN " .. slot, "blip")

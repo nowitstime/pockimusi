@@ -1,0 +1,2 @@
+source "$BR2_EXTERNAL_POCKIMUSI_PATH/package/love/Config.in"
+source "$BR2_EXTERNAL_POCKIMUSI_PATH/package/pocki-powerd/Config.in"

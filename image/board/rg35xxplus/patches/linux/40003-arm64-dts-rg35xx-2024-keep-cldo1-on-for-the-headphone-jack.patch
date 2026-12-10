@@ -1,0 +1,25 @@
+From: Pockimusi appliance image
+Subject: [PATCH] arm64: dts: allwinner: rg35xx-2024: keep cldo1 on for the headphone jack
+
+ROCKNIX patch 20163 lets the codec switch cldo1 ("vcc-spkr-amp") off
+with the Speaker path. On the RG35XX Plus that also silences the
+headphone jack, so turning the speaker off for headphones gave no sound
+at all. Keep the supply on; the PA GPIO still switches the amplifier.
+
+---
+--- a/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-2024.dts
++++ b/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-2024.dts
+@@ -480,7 +480,12 @@
+ 			};
+ 
+ 			reg_cldo1: cldo1 {
+-				/* Switched by the codec with the speaker path */
++				/*
++				 * Speaker amplifier, but the headphone jack goes
++				 * dead without it too: keep it on. The codec still
++				 * switches the amplifier with the PA GPIO.
++				 */
++				regulator-always-on;
+ 				regulator-min-microvolt = <3300000>;
+ 				regulator-max-microvolt = <3300000>;
+ 				regulator-name = "vcc-spkr-amp";

@@ -70,8 +70,10 @@ function Harp:updateVisuals(dt, state, controlsBlocked, isActive)
 
     -- The D-pad chooses this harp's chord only while its track is the active one
     if isActive or not state.currentChord then
-        local dirKey = controlsBlocked and "NEUTRAL" or Input:get8WayDirection()
-        state.currentChord = Theory:getChordForDirection(dirKey, Input.down.L1, Input.down.R1, state.colour)
+        local active = isActive and not controlsBlocked
+        local dirKey = active and Input:get8WayDirection() or "NEUTRAL"
+        state.currentChord = Theory:getChordForDirection(
+            dirKey, active and Input.down.L1 or false, active and Input.down.R1 or false, state.colour)
     end
 end
 
@@ -100,7 +102,11 @@ end
 
 function Harp:previewRowSound(state, rowIdx)
     if rowIdx ~= 1 then return end
-    self:pluck(state, nil, Theory:getRootSemis(), 0.82, 1.0)
+    if self:getPatch(state) then
+        Patches.preview(self, state, Theory:getRootSemis(), 0.82, { decay = 1.0 })
+    else
+        self:pluck(state, nil, Theory:getRootSemis(), 0.82, 1.0)
+    end
 end
 
 function Harp:getSoundRows(state)

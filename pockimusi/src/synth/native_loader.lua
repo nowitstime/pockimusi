@@ -10,6 +10,9 @@ local Catalog = require("src.synth.catalog")
 local okFfi, ffi = pcall(require, "ffi")
 
 local cachedLib, cachedPath, lastLoadError, probeDone = nil, nil, nil, false
+-- The embedded library's extracted path and its manifest fingerprint
+-- ("size:sha256 prefix"), so data derived from that exact build can be cached.
+local embeddedPath, embeddedTag = nil, nil
 
 local function ensureCdef()
     if not okFfi then return end
@@ -53,6 +56,12 @@ uint32_t pocki_drum_count(void);
 uint32_t pocki_fx_count(void);
 int      pocki_init(PockiEngine *eng, float sample_rate, uint32_t seed);
 void     pocki_reset(PockiEngine *eng);
+uint32_t pocki_pcm_bank_blob_size(const PockiEngine *eng);
+uint32_t pocki_pcm_bank_export(const PockiEngine *eng, void *out, uint32_t cap);
+int      pocki_pcm_bank_import(PockiEngine *eng, const void *blob, uint32_t len,
+                               float sample_rate);
+int      pocki_pcm_bank_copy(PockiEngine *dst, const PockiEngine *src,
+                             float sample_rate);
 
 int pocki_cmd_note_on(PockiEngine *eng, uint64_t at_sample, uint32_t voice_id,
                       uint8_t track, uint16_t patch_idx, float semis, float vel,
@@ -91,10 +100,14 @@ void pocki_bench_setup(PockiEngine *eng);
 void pocki_bench_setup_heavy(PockiEngine *eng);
 
 int  pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames);
+int  pocki_host_start_async(PockiEngine *eng, float sample_rate, uint32_t period_frames);
+int  pocki_host_start_status(void);
+int  pocki_host_open_ms(void);
 void pocki_host_stop(void);
 int  pocki_host_is_running(void);
 int  pocki_host_poll(void);
 const char *pocki_host_backend_name(void);
+const char *pocki_host_describe(void);
 ]]
 end
 
@@ -303,14 +316,19 @@ local function extractEmbeddedLib()
     local info = fs.getInfo(arcPath)
     if not info then return nil end
 
-    local tag = readManifestTag(fs, arcPath) or tostring(info.size or 0)
+    local manifestTag = readManifestTag(fs, arcPath)
+    local tag = manifestTag or tostring(info.size or 0)
+    local function found(p)
+        if p then embeddedPath, embeddedTag = p, manifestTag end
+        return p
+    end
 
     -- On Android with t.externalstorage = true, getSaveDirectory() lives on
     -- external storage which is mounted noexec; dlopen requires internal app
     -- storage (getAppdataDirectory()). Extract there first before falling back.
     if target:sub(1, 8) == "android-" then
         local internalDst = extractToInternalAndroid(fs, arcPath, name, tag)
-        if internalDst then return internalDst end
+        if internalDst then return found(internalDst) end
     end
 
     local dstDir  = "native_libs/" .. target
@@ -340,7 +358,7 @@ local function extractEmbeddedLib()
         end
         pcall(fs.write, tagRel, tag)
     end
-    return fullDst
+    return found(fullDst)
 end
 
 local function candidatePaths()
@@ -468,6 +486,12 @@ return {
     loadNativeLib       = loadNativeLib,
     getLastError        = function() return lastLoadError end,
     getLibPath          = function() return cachedPath end,
+    -- Fingerprint of the loaded library build, or nil when it is not the
+    -- manifest-checked library embedded in the .love (dev builds, overrides)
+    getLibTag           = function()
+        if cachedPath and cachedPath == embeddedPath then return embeddedTag end
+        return nil
+    end,
     isAvailable         = function()
         local lib = loadNativeLib()
         return lib ~= nil
