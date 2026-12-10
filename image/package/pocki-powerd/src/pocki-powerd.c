@@ -24,6 +24,10 @@
  * pocki-powerd --since-power-on prints the seconds since the SoC came out of
  * reset (the arm64 system counter, which the bootloaders don't reset), for
  * boot timing that includes the bootloaders.
+ *
+ * pocki-powerd --held <key code> exits 0 if that key (e.g. 314, BTN_SELECT) is
+ * held down right now on any input device, else 1. pocki-init uses it for
+ * Select at power-on (USB-drive mode).
  */
 #define _GNU_SOURCE
 #include <alsa/asoundlib.h>
@@ -388,6 +392,35 @@ static int print_since_power_on(void)
 	return 1;
 }
 
+static int key_held(int code)
+{
+	unsigned long keys[(KEY_MAX + 8 * sizeof(long)) / (8 * sizeof(long))];
+	DIR *d = opendir("/dev/input");
+	struct dirent *e;
+	int held = 0;
+
+	if (code <= 0 || code > KEY_MAX)
+		return 0;
+	while (d && !held && (e = readdir(d))) {
+		char path[300];
+		int fd;
+		if (strncmp(e->d_name, "event", 5) != 0)
+			continue;
+		snprintf(path, sizeof(path), "/dev/input/%s", e->d_name);
+		fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+		if (fd < 0)
+			continue;
+		memset(keys, 0, sizeof(keys));
+		if (ioctl(fd, EVIOCGKEY(sizeof(keys)), keys) >= 0 &&
+		    (keys[code / (8 * sizeof(long))] >> (code % (8 * sizeof(long)))) & 1)
+			held = 1;
+		close(fd);
+	}
+	if (d)
+		closedir(d);
+	return held;
+}
+
 static int is_headphone_jack(int fd, const char *name)
 {
 	unsigned long sw[(SW_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = { 0 };
@@ -408,6 +441,8 @@ int main(int argc, char **argv)
 
 	if (argc > 1 && strcmp(argv[1], "--since-power-on") == 0)
 		return print_since_power_on();
+	if (argc > 2 && strcmp(argv[1], "--held") == 0)
+		return key_held(atoi(argv[2])) ? 0 : 1;
 	if (argc > 1)
 		data_dir = argv[1];
 	signal(SIGCHLD, SIG_DFL);
