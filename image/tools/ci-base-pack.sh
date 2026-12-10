@@ -13,7 +13,7 @@
 # relocatable). COMPRESS overrides the compressor (default: zstd).
 set -e
 OUT=$(cd "$1" && pwd)
-BUNDLE=$2
+case $2 in /*) BUNDLE=$2 ;; *) BUNDLE=$(pwd)/$2 ;; esac   # we cd below
 COMPRESS=${COMPRESS:-zstd -T0 -3}
 LIST=$(mktemp)
 cd "$OUT"
