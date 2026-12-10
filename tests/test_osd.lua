@@ -62,6 +62,20 @@ return {
         end)
     end },
 
+    { "osd: the first key after boot pops up (no file until the daemon writes one)", function()
+        local Osd = fresh()
+        local file = {}
+        withFile(file, function()
+            Osd:init("/run/pocki-osd")
+            Osd:update(0.016)
+            H.eq(Osd:alpha(), 0, "nothing at boot")
+            file[1] = "seq=1\nkind=volume\nvalue=23\nmax=31\nmuted=0\n"
+            Osd:update(0.05)
+            H.eq(Osd:alpha(), 1, "shown on the first volume press")
+            H.eq(Osd.value, 23)
+        end)
+    end },
+
     { "osd: off without POCKIMUSI_OSD_FILE, and never opens a file", function()
         local Osd = fresh()
         local opened = withFile({ "seq=9\nkind=volume\nvalue=1\nmax=31\nmuted=0\n" }, function()
