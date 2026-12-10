@@ -62,3 +62,12 @@ sh inventory.sh keys   # then press every button when asked (20 s per input devi
 
 Each run writes `inventory-<date>.tar.gz` next to the script. Copy both off the device (scp, or read the card on a PC) and share them with the stopwatch notes.
 The script only reads: it changes nothing on the device.
+
+## Step 3: Pockimusi on the card
+
+The image now boots straight into Pockimusi: Mesa (Panfrost) + SDL2 on KMS/DRM, LÖVE 11.5 (`package/love`), ALSA, and the `Pockimusi.love` from this repo built in.
+
+- **Update the app:** copy a newer `Pockimusi.love` to the root of the `POCKIMUSI` drive. It wins over the built-in one.
+- **Saves:** `POCKIMUSI/conf/love/pockimusi/`.
+- **Power button:** Pockimusi saves, then the device turns off. Quitting from the app turns it off too.
+- **Logs:** `POCKIMUSI/logs/boot.txt` (system) and `POCKIMUSI/logs/pockimusi.txt` (the app's output). If the app crashes, the end of its log stays on screen for 20 s before the device turns off.

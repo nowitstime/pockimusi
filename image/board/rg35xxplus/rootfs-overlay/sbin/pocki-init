@@ -1,6 +1,7 @@
 #!/bin/sh
-# Pockimusi appliance init (PID 1). Step 2: bring the system up, write a boot
-# log to the POCKIMUSI partition, and show a status screen.
+# Pockimusi appliance init (PID 1): bring the system up, write a boot log to
+# the POCKIMUSI partition, and run Pockimusi. The power button saves (LÖVE
+# quits, Pockimusi autosaves on quit) and turns the device off.
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 T0=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)
 
@@ -10,8 +11,9 @@ mount -t devtmpfs dev /dev 2>/dev/null
 mount -t tmpfs tmp /tmp
 mount -t tmpfs run /run
 [ -n "$T0" ] || T0=$(cut -d' ' -f1 /proc/uptime)
+echo performance > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null
 
-# The data partition: third partition of the boot card
+# ---- Data partition (POCKIMUSI) ----------------------------------------------
 DATA=/mnt/POCKIMUSI
 for i in 1 2 3 4 5 6 7 8 9 10; do
   DEV=$(findfs LABEL=POCKIMUSI 2>/dev/null) && break
@@ -20,32 +22,20 @@ done
 if [ -n "$DEV" ] && mount -t vfat -o rw,noatime,flush "$DEV" "$DATA"; then
   LOGDIR=$DATA/logs
 else
-  LOGDIR=/tmp/logs
+  DATA=/tmp/data
+  LOGDIR=$DATA/logs
 fi
-mkdir -p "$LOGDIR"
+mkdir -p "$LOGDIR" "$DATA/conf"
 LOG=$LOGDIR/boot.txt
 
-{
-  echo "Pockimusi appliance boot log"
-  echo "uptime at init start: $T0"
-  echo "uptime now: $(cut -d' ' -f1 /proc/uptime)"
-  echo; echo "### uname";            uname -a
-  echo; echo "### cmdline";          cat /proc/cmdline
-  echo; echo "### model";            tr '\0' '\n' < /proc/device-tree/model; echo
-  echo; echo "### mounts";           cat /proc/mounts
-  echo; echo "### partitions";       cat /proc/partitions
-  echo; echo "### display";          ls -la /dev/fb* /dev/dri 2>&1; cat /sys/class/graphics/fb0/modes 2>&1
-  echo; echo "### backlight";        for b in /sys/class/backlight/*; do echo "$b: $(cat $b/brightness 2>/dev/null)/$(cat $b/max_brightness 2>/dev/null)"; done
-  echo; echo "### input";            cat /proc/bus/input/devices
-  echo; echo "### sound";            cat /proc/asound/cards 2>&1
-  echo; echo "### power";            for p in /sys/class/power_supply/*; do echo "== $p"; cat $p/uevent 2>/dev/null; done
-  echo; echo "### cpufreq";          cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>&1
-  echo; echo "### dmesg";            dmesg
-} > "$LOG" 2>&1
-sync
+# ---- Sound: unmute the codec (names vary between kernels: try each) ----------
+for c in 'Line Out' 'DAC' 'Headphone' 'Master' 'Speaker' 'Line Out Playback'; do
+  amixer -q -c 0 sset "$c" 80% unmute 2>/dev/null
+done
 
-# Power button (PMIC key, "axp20x-pek"): any press turns the device off
-# cleanly. Step 4 replaces this with "save, then turn off".
+# ---- Power button ------------------------------------------------------------
+# PMIC key ("axp20x-pek"): ask LÖVE to quit (SDL turns SIGTERM into a quit,
+# and Pockimusi saves in love.quit), wait up to 5 s, then power off.
 power_watch() {
   for e in /sys/class/input/event*; do
     [ "$(cat "$e/device/name" 2>/dev/null)" = "axp20x-pek" ] && PEK=/dev/input/${e##*/}
@@ -53,6 +43,9 @@ power_watch() {
   [ -n "$PEK" ] || return
   # each struct input_event is 24 bytes on arm64: one read = one key event
   dd if="$PEK" bs=24 count=1 of=/dev/null 2>/dev/null
+  touch /run/poweroff
+  killall -TERM love 2>/dev/null
+  for i in $(seq 50); do pidof love >/dev/null || break; sleep 0.1; done
   echo "Turning off..." > /dev/tty1
   sync
   umount "$DATA" 2>/dev/null
@@ -60,22 +53,47 @@ power_watch() {
 }
 power_watch &
 
-# Status screen on the display console
+# ---- Boot log ----------------------------------------------------------------
 {
-  printf '\033[2J\033[H'
-  echo "Pockimusi appliance image: Step 2"
-  echo
-  echo "Kernel $(uname -r) reached init at ${T0}s"
-  echo "Data partition: ${DEV:-not found} -> $LOGDIR"
-  echo
-  grep -E '^N: Name' /proc/bus/input/devices
-  echo
-  echo "Boot log written to $LOG"
-  echo "Press the power button to turn off."
-} > /dev/tty1 2>&1
+  echo "Pockimusi appliance boot log"
+  echo "uptime at init start: $T0"
+  echo "uptime before launch: $(cut -d' ' -f1 /proc/uptime)"
+  echo; echo "### uname";      uname -a
+  echo; echo "### cmdline";    cat /proc/cmdline
+  echo; echo "### display";    ls -la /dev/fb* /dev/dri 2>&1
+  echo; echo "### input";      grep -E '^N: Name' /proc/bus/input/devices
+  echo; echo "### sound";      cat /proc/asound/cards; amixer -c 0 scontents 2>&1
+  echo; echo "### battery";    cat /sys/class/power_supply/battery/capacity 2>&1
+  echo; echo "### dmesg";      dmesg
+} > "$LOG" 2>&1
+sync
 
-# A shell on the console for a USB keyboard; PID 1 must never exit
+# ---- Pockimusi ---------------------------------------------------------------
+GAME=/usr/share/pockimusi/Pockimusi.love
+[ -f "$DATA/Pockimusi.love" ] && GAME=$DATA/Pockimusi.love
+
+export HOME=$DATA
+export XDG_DATA_HOME=$DATA/conf
+export SDL_VIDEODRIVER=kmsdrm
+export SDL_AUDIODRIVER=alsa
+export LOVE_GRAPHICS_USE_OPENGLES=1
+export POCKIMUSI_UP0=$(cut -d' ' -f1 /proc/uptime)
+# The built-in buttons (gpio-keys-gamepad), labels as printed on the device
+export SDL_GAMECONTROLLERCONFIG="19000000010000000100000000010000,RG35XX Plus,a:b1,b:b0,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9,guide:b10,dpup:b11,dpdown:b12,dpleft:b13,dpright:b14,platform:Linux,"
+
+printf '\033[?25l\033[2J' > /dev/tty1
 while true; do
-  setsid cttyhack sh -l < /dev/tty1 > /dev/tty1 2>&1
-  sleep 1
+  love "$GAME" > "$LOGDIR/pockimusi.txt" 2>&1
+  status=$?
+  sync
+  [ -e /run/poweroff ] && sleep 10
+  # Quitting from the app turns the device off, like the power button. After
+  # a crash, show the end of its log for a while first (logs/pockimusi.txt).
+  if [ "$status" != 0 ]; then
+    { printf '\033[2J\033[H'; echo "Pockimusi stopped (exit $status):"; tail -n 20 "$LOGDIR/pockimusi.txt"; } > /dev/tty1
+    sleep 20
+  fi
+  echo "Turning off..." > /dev/tty1
+  umount "$DATA" 2>/dev/null
+  poweroff -f
 done
