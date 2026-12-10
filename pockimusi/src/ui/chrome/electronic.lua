@@ -77,6 +77,9 @@ end
 local RING_OF = { kick = 0, snare = 1, ghost = 1, hat = 2, pedal = 2, hat_open = 2, ride = 3, crash = 3, perc1 = 3, perc2 = 3 }
 
 function Chrome:drawBreaksView(def, state, track, col)
+    -- PROTOTYPE: the Track page's LOOK (TEST) row picks a candidate view
+    local look = self.BREAKS_LOOKS and self.BREAKS_LOOKS[state.look or ""]
+    if look then return look(self, def, state, track, col) end
     local C = Config.COLORS
     local brk = def:getBreak(state)
     local cx, cy, r0, gap = 320, 238, 22, 10

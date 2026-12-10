@@ -69,6 +69,7 @@ function Breaks:newState()
         viewPos = nil,                 -- where in the break the live stretch is (0..1)
         viewMode = nil,
         hitsKey = nil, hits = nil,     -- the break's hits at the track's swing (cache)
+        look = "STEMS",                -- PROTOTYPE: Track page LOOK (TEST) row (stage view)
     }
 end
 
@@ -125,6 +126,15 @@ local function indexWhere(list, pred)
     return 1
 end
 
+-- PROTOTYPE: candidate stage views, picked on the Track page (chrome/breakslooks.lua)
+Breaks.LOOKS = { "STEMS", "SPLIT", "WAVE+HITS", "KIT", "DECK", "STARS", "CLASSIC" }
+
+local function lookItems()
+    local items = {}
+    for i, l in ipairs(Breaks.LOOKS) do items[i] = { label = l } end
+    return items
+end
+
 function Breaks:getSoundRows(state)
     local bi = indexWhere(Library.LIST, function(b) return b.id == state.breakId end)
     local kitName = self:kitName(state)
@@ -133,6 +143,8 @@ function Breaks:getSoundRows(state)
         { key = "BREAK", label = "BREAK", value = Library.LIST[bi].name, kind = "setting",
           items = breakItems(), index = bi },
         { key = "KIT", label = "KIT", value = kitName, kind = "setting", items = kitItems(), index = ki },
+        { key = "LOOK", label = "LOOK (TEST)", value = state.look, kind = "setting",
+          items = lookItems(), index = indexWhere(Breaks.LOOKS, function(l) return l == state.look end) },
     }
 end
 
@@ -147,6 +159,10 @@ function Breaks:cycleSetting(state, key, delta)
         local name = self:kitName(state)
         local i = indexWhere(Library.KITS, function(k) return k.name == name end)
         state.kit = Library.KITS[((i - 1 + delta) % n) + 1].name
+    elseif key == "LOOK" then
+        local n = #self.LOOKS
+        local i = indexWhere(self.LOOKS, function(l) return l == state.look end)
+        state.look = self.LOOKS[((i - 1 + delta) % n) + 1]
     end
 end
 
@@ -480,13 +496,16 @@ end
 -- Save / load (Phase C)
 -- ---------------------------------------------------------------------------
 function Breaks:saveState(state)
-    return { breakId = state.breakId, kit = state.kit }
+    return { breakId = state.breakId, kit = state.kit, look = state.look }
 end
 
 function Breaks:loadState(state, data)
     if type(data) ~= "table" then return end
     if type(data.breakId) == "string" and Library.byId[data.breakId] then state.breakId = data.breakId end
     if type(data.kit) == "string" and Library.kitByName[data.kit] then state.kit = data.kit end
+    for _, l in ipairs(self.LOOKS) do
+        if data.look == l then state.look = l end
+    end
 end
 
 return Breaks

@@ -129,6 +129,7 @@ for _, part in ipairs({
     "laneorbit",
     "pad",
     "electronic",
+    "breakslooks",
     "song",
     "menu",
     "menu_bench",
