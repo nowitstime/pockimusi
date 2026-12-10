@@ -43,6 +43,7 @@ local FILES = {
     "test_song",
     "test_catalog",
     "test_display",
+    "test_conf",
     "test_corners",
     "test_regressions",
     "test_smoke",
