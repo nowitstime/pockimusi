@@ -474,6 +474,15 @@ return {
             H.truthy(ok, "draws " .. look .. ": " .. tostring(err))
         end
         H.release("Y"); H.play(0.05)
+        -- a held B note parks a star on the edge (LEAD: HOLD STAR)
+        H.hold("B"); H.play(0.1)
+        for _, opt in ipairs(Chrome.MOCK_OPTS.LEADHOLD) do
+            Chrome:setMockOpt("LEADHOLD", opt)
+            local ok, err = pcall(function() love.draw() end)
+            H.truthy(ok, "draws hold star " .. opt .. ": " .. tostring(err))
+        end
+        H.release("B"); H.play(0.05)
+        Chrome:setMockOpt("LEADHOLD", "ON")
         Chrome:setMockOpt("LEADSKY", "POLISHED")
     end },
 

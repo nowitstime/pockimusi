@@ -7,6 +7,8 @@
 -- recorded notes ahead of the playhead, and the steps a held arp is about to
 -- play. Notes that sound (live or playback) burst on the edge.
 -- Looks: POLISHED, LANES, MOON, WARP, GRID (TRACE = the old pitch trace).
+-- POLISHED and GRID show the note letter bottom-left; a held B note parks a
+-- star on the edge that follows its pitch (testing: LEAD: HOLD STAR).
 -- ============================================================================
 
 local Config   = require("src.config")
@@ -118,10 +120,28 @@ local function recentHits(state)
     return out
 end
 
+-- Notes being held right now (B on the live track, or recorded B notes
+-- playing back): their live pitch, so a held star can ride the edge
+local function holdingNotes(state)
+    local out = {}
+    local h = state.handles and state.handles[#state.handles]
+    if h and h.ev and h.ev.action == "B" and h:isHeld() then
+        local v = state.voices and state.voices[h.ev]
+        out[#out + 1] = { semis = (v and v.getPitch and v:getPitch()) or h.bentSemis or h.ev.semis or 0, live = true }
+    end
+    for ev, p in pairs(state.playing or {}) do
+        local v = p.voice
+        if ev.action == "B" and v and v.isReleased and not v:isReleased() then
+            out[#out + 1] = { semis = (v.getPitch and v:getPitch()) or p.semis or 0 }
+        end
+    end
+    return out
+end
+
 -- A pitch range that eases toward what's on screen, so stars don't jump
-local function easedRange(state, notes, hits)
+local function easedRange(state, notes, hits, holds)
     local lo, hi
-    for _, list in ipairs({ notes, hits }) do
+    for _, list in ipairs({ notes, hits, holds or {} }) do
         for _, nt in ipairs(list) do
             lo = lo and math_min(lo, nt.semis) or nt.semis
             hi = hi and math_max(hi, nt.semis) or nt.semis
@@ -235,21 +255,51 @@ local function flyIn(self, col, notes, hits, window, x0, py, lenPx, edgeAt)
     end
 end
 
+-- A held note: a star parked on the edge that slides with the pitch
+local function heldStars(self, col, holds, x, py, clock)
+    local C = Config.COLORS
+    for _, hd in ipairs(holds) do
+        local y = py(hd.semis, 1)
+        local pulse = 0.5 + 0.5 * math_sin(clock * 7)
+        glow(self, col, x, y, 5.5 + pulse * 1.5, 0.9)
+        self:setColor(col, 0.5 + 0.3 * pulse)
+        love.graphics.setLineWidth(1.2)
+        love.graphics.circle("line", x, y, 6 + pulse * 1.5)
+        love.graphics.setLineWidth(1)
+        self:drawStarGlint(x, y, 6.5, C.TEXT, 1)
+    end
+end
+
+-- The note's letter in the bottom-left corner: the held note, else the last
+local function noteLetter(self, ty, x0, holds, ctx)
+    local C = Config.COLORS
+    local semis, a
+    if holds[1] then semis, a = holds[1].semis, 1
+    elseif ctx.lastHit then semis, a = ctx.lastHit.semis, math_max(0.35, 1 - (ctx.lastAge or 0)) end
+    if not semis then return end
+    love.graphics.setFont(self.fontTiny)
+    self:setColor(C.TEXT, a)
+    love.graphics.print(Theory.NOTE_NAMES[(math_floor(semis + 0.5) % 12) + 1], x0 + 6, ty + TH - 12)
+end
+
 -- ---------------------------------------------------------------------------
 -- The looks
 -- ---------------------------------------------------------------------------
 local LOOKS = {}
 
-function LOOKS.POLISHED(self, col, ty, notes, hits, lo, hi, window)
+function LOOKS.POLISHED(self, col, ty, notes, hits, lo, hi, window, ctx)
     panel(self, col, ty, 1)
     local x0 = TX + 8
     local pps = (TW - 14) / window
-    local function py(s) return ty + TH - 9 - (s - lo) / (hi - lo) * (TH - 18) end
-    edge(self, col, ty, strongestHit(hits), x0)
+    -- (the bottom row is kept clear for the note letter, as on GRID)
+    local function py(s) return ty + TH - 14 - (s - lo) / (hi - lo) * (TH - 22) end
+    edge(self, col, ty, math_min(1, strongestHit(hits) + (ctx.holds[1] and 0.4 or 0)), x0)
     flyIn(self, col, notes, hits, window, x0, py, {
         place = function(nt) return x0 + nt.ahead * pps, py(nt.semis) end,
         trail = function(nt) return math_min(nt.len, window * 0.25) * pps * 2.6 end,
     }, function() return x0 end)
+    heldStars(self, col, ctx.holds, x0, py, ctx.clock)
+    noteLetter(self, ty, x0, ctx.holds, ctx)
 end
 
 function LOOKS.GRID(self, col, ty, notes, hits, lo, hi, window, ctx)
@@ -279,12 +329,8 @@ function LOOKS.GRID(self, col, ty, notes, hits, lo, hi, window, ctx)
         place = function(nt) return x0 + nt.ahead * pps, py(nt.semis) end,
         trail = function(nt) return math_min(nt.len, window * 0.25) * pps * 2.6 end,
     }, function() return x0 end)
-    local last = ctx.lastHit
-    if last then
-        love.graphics.setFont(self.fontTiny)
-        self:setColor(C.TEXT, math_max(0.35, 1 - (ctx.lastAge or 0)))
-        love.graphics.print(Theory.NOTE_NAMES[(math_floor(last.semis + 0.5) % 12) + 1], x0 + 6, ty + TH - 12)
-    end
+    heldStars(self, col, ctx.holds, x0, py, ctx.clock)
+    noteLetter(self, ty, x0, ctx.holds, ctx)
 end
 
 function LOOKS.LANES(self, col, ty, notes, hits, lo, hi, window)
@@ -393,17 +439,12 @@ function Chrome:drawLeadSky(def, state, track, col, ty)
     local window = AHEAD_STEPS * stepSec
     local notes = comingNotes(def, state, track, window)
     local hits = recentHits(state)
-    local lo, hi = easedRange(state, notes, hits)
+    local holds = (self.mockOpt and self.mockOpt.LEADHOLD == "OFF") and {} or holdingNotes(state)
+    local lo, hi = easedRange(state, notes, hits, holds)
     local last = state.skyHits and state.skyHits[#state.skyHits]
-    local ctx = { lastHit = last, lastAge = last and ((state.skyClock or 0) - last.t) / (stepSec * 8) or nil }
+    local ctx = { lastHit = last, lastAge = last and ((state.skyClock or 0) - last.t) / (stepSec * 8) or nil,
+                  holds = holds, clock = state.skyClock or 0 }
     LOOKS[look](self, col, ty, notes, hits, lo, hi, window, ctx)
-    if #notes == 0 and #hits == 0 then
-        local C = Config.COLORS
-        love.graphics.setFont(self.fontTiny)
-        self:setColor(C.DIM)
-        local hint = "NOTES FLY IN HERE"
-        love.graphics.print(hint, math_floor(320 - self.fontTiny:getWidth(hint) * 0.5), math_floor(ty + TH * 0.5 - 6))
-    end
 end
 
 end

@@ -16,10 +16,12 @@ LOOKS = {
     "WARP":     ("CLASSIC", "CHORD 2 OCT", 'H.hold("Y"); H.play(0.21)'),
     "GRID":     ("DNB",     "CHORD",       ''),
     "TRACE":    ("CLASSIC", "CHORD",       ''),
+    # POLISHED with B held and the D-pad bending it up (LEAD: HOLD STAR)
+    "HOLD":     ("CLASSIC", "CHORD 2 OCT", 'H.hold("B"); H.play(0.3); H.hold("UP"); H.play(0.25)'),
 }
 names = sys.argv[1:] or list(LOOKS)
 for v in names:
     style, pat, extra = LOOKS[v]
-    S.SCENES["leadsky-" + v.lower()] = SCENE % (style, pat, v, extra)
+    S.SCENES["leadsky-" + v.lower()] = SCENE % (style, pat, "POLISHED" if v == "HOLD" else v, extra)
 sys.argv = ["x"] + ["leadsky-" + v.lower() for v in names]
 S.main()
