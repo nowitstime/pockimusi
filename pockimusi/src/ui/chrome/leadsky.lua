@@ -1,14 +1,13 @@
 -- ============================================================================
--- src/ui/chrome/leadsky.lua — Lead "note sky" (testing: LEAD: NOTE SKY)
+-- src/ui/chrome/leadsky.lua — Lead "note sky"
 -- (part of src/ui/chrome.lua: adds methods to the Chrome table)
 --
 -- The Lead stage's lower box as stars that fly in from the right and play as
 -- they reach the glowing left edge. Coming notes are real: the track's
 -- recorded notes ahead of the playhead, and the steps a held arp is about to
 -- play. Notes that sound (live or playback) burst on the edge.
--- Looks: POLISHED, LANES, MOON, WARP, GRID (TRACE = the old pitch trace).
--- POLISHED and GRID show the note letter bottom-left; a held B note parks a
--- star on the edge that follows its pitch (testing: LEAD: HOLD STAR).
+-- The note letter sits bottom-left; a held B note parks a star on the edge
+-- that follows its pitch.
 -- ============================================================================
 
 local Config   = require("src.config")
@@ -22,7 +21,6 @@ local math_max   = math.max
 local math_abs   = math.abs
 local math_cos   = math.cos
 local math_sin   = math.sin
-local math_sqrt  = math.sqrt
 local math_pi    = math.pi
 
 return function(Chrome)
@@ -281,15 +279,13 @@ local function noteLetter(self, ty, x0, holds, ctx)
 end
 
 -- ---------------------------------------------------------------------------
--- The looks
+-- The sky
 -- ---------------------------------------------------------------------------
-local LOOKS = {}
-
-function LOOKS.POLISHED(self, col, ty, notes, hits, lo, hi, window, ctx)
+local function drawSky(self, col, ty, notes, hits, lo, hi, window, ctx)
     panel(self, col, ty, 1)
     local x0 = TX + 8
     local pps = (TW - 14) / window
-    -- (the bottom row is kept clear for the note letter, as on GRID)
+    -- (the bottom row is kept clear for the note letter)
     local function py(s) return ty + TH - 14 - (s - lo) / (hi - lo) * (TH - 22) end
     edge(self, col, ty, math_min(1, strongestHit(hits) + (ctx.holds[1] and 0.15 or 0)), x0)
     flyIn(self, col, notes, hits, window, x0, py, {
@@ -300,149 +296,20 @@ function LOOKS.POLISHED(self, col, ty, notes, hits, lo, hi, window, ctx)
     noteLetter(self, ty, x0, ctx.holds, ctx)
 end
 
-function LOOKS.GRID(self, col, ty, notes, hits, lo, hi, window, ctx)
-    local C = Config.COLORS
-    panel(self, col, ty, 0.7)
-    local x0 = TX + 8
-    local pps = (TW - 14) / window
-    -- beat lines sliding in (a small star on each bar line)
-    if Looper.playing then
-        local beatSec = Looper:getLoopDuration() / (4 * Looper.bars)
-        local u = Looper.phase * 4 * Looper.bars
-        local b = math_floor(u) + 1
-        while (b - u) * beatSec <= window do
-            local x = x0 + (b - u) * beatSec * pps
-            if inX(x) then
-                local bar = (b % 4) == 0
-                self:setColor(col, bar and 0.28 or 0.12)
-                love.graphics.line(x, ty + 4, x, ty + TH - 4)
-                if bar then self:drawStarGlint(x, ty + 5, 2.6, col, 0.6) end
-            end
-            b = b + 1
-        end
-    end
-    local function py(s) return ty + TH - 14 - (s - lo) / (hi - lo) * (TH - 22) end
-    edge(self, col, ty, strongestHit(hits), x0)
-    flyIn(self, col, notes, hits, window, x0, py, {
-        place = function(nt) return x0 + nt.ahead * pps, py(nt.semis) end,
-        trail = function(nt) return math_min(nt.len, window * 0.25) * pps * 2.6 end,
-    }, function() return x0 end)
-    heldStars(self, col, ctx.holds, x0, py, ctx.clock)
-    noteLetter(self, ty, x0, ctx.holds, ctx)
-end
-
-function LOOKS.LANES(self, col, ty, notes, hits, lo, hi, window)
-    local C = Config.COLORS
-    panel(self, col, ty, 0.6)
-    local x0 = TX + 22
-    local pps = (TX + TW - 8 - x0) / window
-    -- a lane per distinct pitch on screen, labelled with its scale degree
-    local keys, deg = {}, {}
-    for _, list in ipairs({ notes, hits }) do
-        for _, nt in ipairs(list) do
-            local k = math_floor(nt.semis + 0.5)
-            if not deg[k] then keys[#keys + 1] = k; deg[k] = nt.deg or 1 end
-        end
-    end
-    table.sort(keys)
-    if #keys == 0 then return end
-    local idx = {}
-    for i, k in ipairs(keys) do idx[k] = i end
-    local laneH = math_min(14, (TH - 8) / #keys)
-    local top = ty + TH * 0.5 + laneH * #keys * 0.5
-    local function ly(s) return top - (idx[math_floor(s + 0.5)] - 0.5) * laneH end
-    local lit = {}
-    for _, h in ipairs(hits) do lit[math_floor(h.semis + 0.5)] = math_max(lit[math_floor(h.semis + 0.5)] or 0, 1 - h.age) end
-    love.graphics.setFont(self.fontTiny)
-    for _, k in ipairs(keys) do
-        local y = ly(k)
-        local root = deg[k] == 1
-        self:setColor(col, root and 0.22 or 0.12)
-        love.graphics.line(x0, y, TX + TW - 6, y)
-        local a = lit[k] or 0
-        local lbl = tostring(deg[k])
-        self:setColor(a > 0 and C.TEXT or (root and col or C.MUTED), a > 0 and 1 or 0.8)
-        love.graphics.print(lbl, math_floor(TX + 9 - self.fontTiny:getWidth(lbl) * 0.5), math_floor(y - 6))
-        if a > 0 then
-            glow(self, col, x0, y, 4, a)
-            self:drawStarGlint(x0, y, 6 + a * 3, C.TEXT, 1)
-        else
-            self:setColor(col, 0.45)
-            love.graphics.circle("line", x0, y, 2.6)
-        end
-    end
-    for _, nt in ipairs(notes) do
-        local near = 1 - nt.ahead / window
-        local x, y = x0 + nt.ahead * pps, ly(nt.semis)
-        if inX(x) and x > x0 + 4 then
-            if not nt.ghost then trail(self, col, x, y, math_min(nt.len, window * 0.25) * pps * 2.2, nt.accent and 3 or 2.2, 0.35 + 0.5 * near) end
-            star(self, col, x, y, nt, near)
-        end
-    end
-end
-
-function LOOKS.MOON(self, col, ty, notes, hits, lo, hi, window)
-    panel(self, col, ty, 0.8)
-    local cx, R = TX - 30, 46
-    local midY = ty + TH * 0.5
-    local pps = (TW - 24) / window
-    local function py(s) return ty + TH - 9 - (s - lo) / (hi - lo) * (TH - 18) end
-    local function edgeX(y) local dy = y - midY; return cx + math_sqrt(math_max(0, R * R - dy * dy)) end
-    local hit = strongestHit(hits)
-    for i = 0, 8 do
-        self:setColor(col, (0.06 + hit * 0.05) * (1 - i / 9))
-        love.graphics.setLineWidth(3)
-        love.graphics.arc("line", "open", cx, midY, R + i * 2.5, -0.45, 0.45)
-    end
-    self:setColor(col, 0.7 + hit * 0.3)
-    love.graphics.setLineWidth(1.6)
-    love.graphics.arc("line", "open", cx, midY, R, -0.5, 0.5)
-    love.graphics.setLineWidth(1)
-    flyIn(self, col, notes, hits, window, TX, py, {
-        place = function(nt) local y = py(nt.semis); return edgeX(y) + nt.ahead * pps, y end,
-        trail = function(nt) return math_min(nt.len, window * 0.25) * pps * 2.4 end,
-    }, edgeX)
-end
-
-function LOOKS.WARP(self, col, ty, notes, hits, lo, hi, window)
-    panel(self, col, ty, 1.2)
-    local x0 = TX + 8
-    local midY = ty + TH * 0.5
-    local function base(s) return ty + TH - 9 - (s - lo) / (hi - lo) * (TH - 18) end
-    local function py(s, near) return midY + (base(s) - midY) * (0.35 + 0.65 * near) end
-    local function px(sec) return x0 + (TW - 16) * (math_max(0, sec / window) ^ 0.7) end
-    for i = 0, 4 do
-        local yy = ty + 6 + i * (TH - 12) / 4
-        self:setColor(col, 0.08)
-        love.graphics.line(x0, yy, TX + TW - 6, midY + (yy - midY) * 0.35)
-    end
-    edge(self, col, ty, strongestHit(hits), x0)
-    flyIn(self, col, notes, hits, window, x0, py, {
-        place = function(nt, near) return px(nt.ahead), py(nt.semis, near), 0.4 + 0.75 * near end,
-        trail = function(nt, x) return px(nt.ahead + math_min(nt.len, window * 0.25) * 1.6) - x end,
-    }, function() return x0 end)
-end
-
 -- ---------------------------------------------------------------------------
 -- Entry: the Lead view calls this in place of the pitch trace
 -- ---------------------------------------------------------------------------
-function Chrome:leadSkyLook()
-    local look = self.mockOpt and self.mockOpt.LEADSKY or "TRACE"
-    return LOOKS[look] and look or nil
-end
-
 function Chrome:drawLeadSky(def, state, track, col, ty)
-    local look = self:leadSkyLook()
     local stepSec = Looper:getLoopDuration() / (16 * Looper.bars)
     local window = AHEAD_STEPS * stepSec
     local notes = comingNotes(def, state, track, window)
     local hits = recentHits(state)
-    local holds = (self.mockOpt and self.mockOpt.LEADHOLD == "OFF") and {} or holdingNotes(state)
+    local holds = holdingNotes(state)
     local lo, hi = easedRange(state, notes, hits, holds)
     local last = state.skyHits and state.skyHits[#state.skyHits]
     local ctx = { lastHit = last, lastAge = last and ((state.skyClock or 0) - last.t) / (stepSec * 8) or nil,
                   holds = holds, clock = state.skyClock or 0 }
-    LOOKS[look](self, col, ty, notes, hits, lo, hi, window, ctx)
+    drawSky(self, col, ty, notes, hits, lo, hi, window, ctx)
 end
 
 end

@@ -103,6 +103,7 @@
 - **Upgrade pass (2026-12-09, project thread):**
   - Away from boss music: `POP` (`BROKEN` 1-5-3-5, syncopated short `PLUCK`, `SPARKLE` high pedal) and `DNB` (`ROLL` two-step roller with ghost notes, `STAB` jungle off-beat skank, `RUSH` run down with 3-3-2 accents). Sequence styles now accent on the beat (not just the start of each pass) with a little velocity life.
   - Rows reordered so the musical choice comes first (`ARP STYLE` right after `PATCH`); `ARP PATTERN` renamed `ARP NOTES` since it's the note pool and `STYLE` is the pattern. Stage header shows style, notes and the button being previewed; ghost notes drawn small.
+  - **Note sky (2026-12-10/11):** the lower box's pitch trace is replaced by stars that fly in from the right (recorded notes ahead of the playhead + the steps a held arp will play) and burst at the glowing left edge. Jack picked the plain look (out of POLISHED / LANES / MOON / WARP / GRID test looks), with the note letter bottom-left, no idle hint, and a soft star parked on the edge while `B` holds a note, sliding with its pitch. The test looks and switches are removed.
 
 ## Next
 
@@ -111,5 +112,6 @@
 - [x] Default-track refresh: `REGISTER`, `ARP STYLE` (`CLASSIC` / `ACID` / `GROOVE` / `WILD`), bar-locked grooves, immediate mid-step press, dynamic face icons & ladder preview.
 - [ ] Loop slop: an overdub-replace mode was tried (2026-12-09) and pulled; needs more design before building.
 - [ ] Playtest on device: do `POP` and `DNB` get away from boss music (try them on softer patches too)? Tune `ACID` / `GROOVE` / `WILD`.
-- [ ] Rebuild `Pockimusi.love` once the parallel preset passes land (not rebuilt in this pass, to avoid binary conflicts).
+- [x] Rebuild `Pockimusi.love`.
+- [x] Note sky display (upgrade pass done 2026-12-11).
 - [ ] Later phase: note repeat on Bass (covered by Roller).

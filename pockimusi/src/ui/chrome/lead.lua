@@ -140,12 +140,8 @@ function Chrome:drawLeadView(def, state, track, col)
         love.graphics.print(tag, math_floor(ox + ow - 5 - self.fontTiny:getWidth(tag)), oy + 3)
     end
 
-    -- the lower box: the note sky (testing: LEAD: NOTE SKY) or the pitch trace
-    if self:leadSkyLook() then
-        self:drawLeadSky(def, state, track, col, 244)
-    else
-        self:drawPitchTrace(def, state, col, 244, 34)
-    end
+    -- the lower box: the note sky
+    self:drawLeadSky(def, state, track, col, 244)
 end
 
 end

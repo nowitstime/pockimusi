@@ -457,7 +457,7 @@ return {
         H.eq(semisOf(arp(M, L, "X", 6)), "19 16 12 7 4 0", "RUSH runs down from an octave up")
     end },
 
-    { "note sky: played notes land on the edge; every look draws with recorded and coming notes", function()
+    { "note sky: played notes land on the edge; it draws with recorded, coming and held notes", function()
         local M, L, st = boot()
         local Chrome = require("src.ui.chrome")
         H.tap("L2"); arp(M, L, "A", 8); H.tap("L2")
@@ -468,22 +468,14 @@ return {
         H.truthy(#st.skyHits >= math.min(8, before), "playback lands too")
         local def = M.Instruments:getDefinition("lead")
         H.hold("Y"); H.play(0.1)
-        for _, look in ipairs(Chrome.MOCK_OPTS.LEADSKY) do
-            Chrome:setMockOpt("LEADSKY", look)
-            local ok, err = pcall(function() love.draw() end)
-            H.truthy(ok, "draws " .. look .. ": " .. tostring(err))
-        end
+        local ok, err = pcall(function() love.draw() end)
+        H.truthy(ok, "draws with recorded and coming notes: " .. tostring(err))
         H.release("Y"); H.play(0.05)
-        -- a held B note parks a star on the edge (LEAD: HOLD STAR)
+        -- a held B note parks a star on the edge
         H.hold("B"); H.play(0.1)
-        for _, opt in ipairs(Chrome.MOCK_OPTS.LEADHOLD) do
-            Chrome:setMockOpt("LEADHOLD", opt)
-            local ok, err = pcall(function() love.draw() end)
-            H.truthy(ok, "draws hold star " .. opt .. ": " .. tostring(err))
-        end
+        ok, err = pcall(function() love.draw() end)
+        H.truthy(ok, "draws the hold star: " .. tostring(err))
         H.release("B"); H.play(0.05)
-        Chrome:setMockOpt("LEADHOLD", "ON")
-        Chrome:setMockOpt("LEADSKY", "POLISHED")
     end },
 
     { "face labels and action labels follow the active ARP STYLE", function()
