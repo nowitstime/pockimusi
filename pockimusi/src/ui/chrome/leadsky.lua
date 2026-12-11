@@ -260,13 +260,11 @@ local function heldStars(self, col, holds, x, py, clock)
     local C = Config.COLORS
     for _, hd in ipairs(holds) do
         local y = py(hd.semis, 1)
-        local pulse = 0.5 + 0.5 * math_sin(clock * 7)
-        glow(self, col, x, y, 5.5 + pulse * 1.5, 0.9)
-        self:setColor(col, 0.5 + 0.3 * pulse)
-        love.graphics.setLineWidth(1.2)
-        love.graphics.circle("line", x, y, 6 + pulse * 1.5)
-        love.graphics.setLineWidth(1)
-        self:drawStarGlint(x, y, 6.5, C.TEXT, 1)
+        local pulse = 0.5 + 0.5 * math_sin(clock * 5)
+        glow(self, col, x, y, 4 + pulse * 0.6, 0.5)
+        self:setColor(col, 0.25 + 0.15 * pulse)
+        love.graphics.circle("line", x, y, 5 + pulse * 0.8)
+        self:drawStarGlint(x, y, 5, mix(col, C.TEXT, 0.6), 0.9)
     end
 end
 
@@ -293,7 +291,7 @@ function LOOKS.POLISHED(self, col, ty, notes, hits, lo, hi, window, ctx)
     local pps = (TW - 14) / window
     -- (the bottom row is kept clear for the note letter, as on GRID)
     local function py(s) return ty + TH - 14 - (s - lo) / (hi - lo) * (TH - 22) end
-    edge(self, col, ty, math_min(1, strongestHit(hits) + (ctx.holds[1] and 0.4 or 0)), x0)
+    edge(self, col, ty, math_min(1, strongestHit(hits) + (ctx.holds[1] and 0.15 or 0)), x0)
     flyIn(self, col, notes, hits, window, x0, py, {
         place = function(nt) return x0 + nt.ahead * pps, py(nt.semis) end,
         trail = function(nt) return math_min(nt.len, window * 0.25) * pps * 2.6 end,
