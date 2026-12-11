@@ -15,3 +15,10 @@ CONFIG_HW_RANDOM=y
 # /sbin/pocki-usb): a serial port for the web updater, and USB-drive mode
 # (mass storage, already on in linux.config)
 CONFIG_USB_CONFIGFS_ACM=y
+# Utilization clamping so schedutil doesn't force 1.5 GHz / 1.16 V on every
+# 5.8 ms SCHED_FIFO audio wakeup (tuned via sched_util_clamp_min_rt_default)
+CONFIG_UCLAMP_TASK=y
+# Timer-events-oriented cpuidle governor: better C-state picks for periodic
+# 5.8 ms audio and 16.7 ms vsync wakeups
+# CONFIG_CPU_IDLE_GOV_MENU is not set
+CONFIG_CPU_IDLE_GOV_TEO=y

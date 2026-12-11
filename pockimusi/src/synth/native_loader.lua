@@ -331,6 +331,21 @@ local function extractEmbeddedLib()
         if internalDst then return found(internalDst) end
     end
 
+    -- When launched from an unpacked directory (e.g. /usr/share/pockimusi on
+    -- the appliance image), the library is already on disk and can be loaded
+    -- directly without copying it into the save directory.
+    if target:sub(1, 8) ~= "android-" and fs.getSource and not (fs.isFused and fs.isFused()) and io and io.open then
+        local src = fs.getSource()
+        if type(src) == "string" and src ~= "" and not src:lower():match("%.love$") then
+            local directPath = src:gsub("[/\\]+$", "") .. "/" .. arcPath
+            local f = io.open(directPath, "rb")
+            if f then
+                f:close()
+                return found(directPath)
+            end
+        end
+    end
+
     local dstDir  = "native_libs/" .. target
     local dstRel  = dstDir .. "/" .. name
     local tagRel  = dstRel .. ".tag"
@@ -481,6 +496,8 @@ return {
     detectPlatform      = detectPlatform,
     allocAlignedEngine  = allocAlignedEngine,
     androidInternalDirs = androidInternalDirs,
+    _extractEmbeddedLib = extractEmbeddedLib,
+    _getEmbeddedInfo    = function() return embeddedPath, embeddedTag end,
     queryPatchCount     = queryPatchCount,
     queryFxCount        = queryFxCount,
     loadNativeLib       = loadNativeLib,

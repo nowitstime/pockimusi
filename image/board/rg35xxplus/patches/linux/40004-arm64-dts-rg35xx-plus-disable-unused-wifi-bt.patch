@@ -1,0 +1,30 @@
+From: Pockimusi appliance image
+Subject: [PATCH] arm64: dts: allwinner: rg35xx-plus: disable unused Wi-Fi and Bluetooth
+
+The release appliance image builds with CONFIG_NET=n and never uses the
+RTL8821CS Wi-Fi/Bluetooth combo chip. ROCKNIX patch 20127 enables &mmc1
+in rg35xx-2024.dts, which still powers reg_cldo4 (vcc-wifi, 3.3 V) and
+runs the 200 ms pwrseq delay + SDIO probe at boot. Disable &mmc1 and
+&uart1 in rg35xx-plus.dts so the Wi-Fi rail stays off and neither bus
+probes at boot.
+
+---
+--- a/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-plus.dts
++++ b/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-plus.dts
+@@ -29,6 +29,7 @@
+ /* SDIO WiFi RTL8821CS */
+ &mmc1 {
+ 	mmc-pwrseq = <&wifi_pwrseq>;
++	status = "disabled";
+ 
+ 	sdio_wifi: wifi@1 {
+ 		reg = <1>;
+@@ -51,7 +52,7 @@
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&uart1_pins>, <&uart1_rts_cts_pins>;
+ 	uart-has-rtscts;
+-	status = "okay";
++	status = "disabled";
+ 
+ 	bluetooth {
+ 		compatible = "realtek,rtl8821cs-bt", "realtek,rtl8723bs-bt";

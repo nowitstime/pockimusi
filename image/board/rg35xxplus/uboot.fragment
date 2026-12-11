@@ -4,3 +4,18 @@
 CONFIG_BOOTCOMMAND="load mmc 0:1 ${scriptaddr} boot.scr && source ${scriptaddr}; run distro_bootcmd"
 # CONFIG_ENV_IS_IN_FAT is not set
 CONFIG_ENV_IS_NOWHERE=y
+
+# Decompress Image.lz4 directly in booti (not enabled by default on sunxi)
+CONFIG_LZ4=y
+
+# Drop unused U-Boot subsystems to shrink the binary and speed up boot.
+# uboot-lpddr4.config sets CONFIG_EFI_LOADER=n (invalid Kconfig syntax);
+# disable it properly here.
+# CONFIG_EFI_LOADER is not set
+# CONFIG_VIDEO is not set
+# CONFIG_VIDEO_DE2 is not set
+# CONFIG_VIDEO_SUNXI is not set
+CONFIG_NO_NET=y
+# CONFIG_NET is not set
+# CONFIG_USB is not set
+# CONFIG_USB_GADGET is not set

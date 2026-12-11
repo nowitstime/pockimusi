@@ -1,0 +1,26 @@
+From: Pockimusi appliance image
+Subject: [PATCH] arm64: dts: allwinner: rg35xx-2024: add lower GPU OPPs
+
+ROCKNIX patch 20007 starts gpu_opp_table at 420 MHz, which is far more
+than Pockimusi's lightweight 640x480 2D interface needs. Add 216 MHz
+(24 MHz * 9) and 312 MHz (24 MHz * 13) at the existing 900 mV floor so
+Panfrost devfreq (simple_ondemand) can scale down and save power.
+
+---
+--- a/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-2024.dts
++++ b/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-2024.dts
+@@ -252,6 +252,14 @@
+ 	gpu_opp_table: opp-table-1 {
+ 		compatible = "operating-points-v2";
+ 
++		opp-216000000 {
++			opp-hz = /bits/ 64 <216000000>;
++			opp-microvolt = <900000>;
++		};
++		opp-312000000 {
++			opp-hz = /bits/ 64 <312000000>;
++			opp-microvolt = <900000>;
++		};
+ 		opp-420000000 {
+ 			opp-hz = /bits/ 64 <420000000>;
+ 			opp-microvolt = <900000>;

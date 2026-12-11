@@ -1163,4 +1163,94 @@ return {
         b._opening = nil
         if not ok then error(err, 0) end
     end },
+
+    { "native loader: unpacked directory uses on-disk library directly without copying to save dir", function()
+        H.fresh()
+        local origLoader = package.loaded["src.synth.native_loader"]
+        local origIoOpen = io.open
+        local origSystem = love.system
+        local origFs = love.filesystem
+
+        local ok, err = pcall(function()
+            package.loaded["src.synth.native_loader"] = nil
+            local NL = require("src.synth.native_loader")
+            local target, name = NL.detectPlatform()
+            local arcPath = "libs/" .. target .. "/" .. name
+            local tag = "516968:628431ddf48e2bef"
+            local directPath = "/usr/share/pockimusi/" .. arcPath
+
+            local writes = {}
+            local fakeSrc = "/usr/share/pockimusi"
+            local fakeFused = false
+            local store = {
+                [arcPath] = "FAKE_ELF_BYTES",
+                ["libs/manifest.txt"] = arcPath .. "=" .. tag .. "\n",
+            }
+            love.filesystem = {
+                getInfo = function(p) return store[p] and { type = "file", size = #store[p] } or nil end,
+                read = function(p) return store[p] end,
+                write = function(p, data) writes[#writes + 1] = p; store[p] = data; return true end,
+                createDirectory = function() return true end,
+                getSaveDirectory = function() return "/fake/save" end,
+                getSource = function() return fakeSrc end,
+                isFused = function() return fakeFused end,
+            }
+            io.open = function(p, mode)
+                if p == directPath then
+                    return { close = function() end }
+                end
+                return origIoOpen(p, mode)
+            end
+
+            -- 1. Unpacked directory: loads directly without writing to save dir, preserving manifestTag
+            local p1 = NL._extractEmbeddedLib()
+            H.eq(p1, directPath, "unpacked dir returns direct on-disk path")
+            H.eq(#writes, 0, "unpacked dir does not copy library to save dir")
+            local embPath, embTag = NL._getEmbeddedInfo()
+            H.eq(embPath, directPath, "embeddedPath set to direct path")
+            H.eq(embTag, tag, "manifestTag preserved for drum_bank_cache")
+
+            -- 2. .love archive: extracts to save dir
+            fakeSrc = "/mnt/POCKIMUSI/Pockimusi.love"
+            local p2 = NL._extractEmbeddedLib()
+            H.eq(p2, "/fake/save/native_libs/" .. target .. "/" .. name, ".love extracts to save dir")
+            H.truthy(#writes > 0, ".love wrote extracted library")
+            local embPath2, embTag2 = NL._getEmbeddedInfo()
+            H.eq(embPath2, p2, "embeddedPath set to extracted path")
+            H.eq(embTag2, tag, "manifestTag preserved after extraction")
+
+            -- 3. Fused executable: ignores direct path and extracts to save dir
+            writes = {}
+            store["native_libs/" .. target .. "/" .. name] = nil
+            store["native_libs/" .. target .. "/" .. name .. ".tag"] = nil
+            fakeSrc = "/usr/share/pockimusi"
+            fakeFused = true
+            local p3 = NL._extractEmbeddedLib()
+            H.eq(p3, "/fake/save/native_libs/" .. target .. "/" .. name, "fused binary extracts to save dir")
+            H.truthy(#writes > 0, "fused binary wrote extracted library")
+
+            -- 4. Android target never takes the direct unpacked path
+            writes = {}
+            fakeFused = false
+            love.system = { getOS = function() return "Android" end }
+            local aTarget, aName = NL.detectPlatform()
+            local aArc = "libs/" .. aTarget .. "/" .. aName
+            local aDirect = "/usr/share/pockimusi/" .. aArc
+            store[aArc] = "FAKE_ANDROID_ELF"
+            store["libs/manifest.txt"] = aArc .. "=" .. tag .. "\n"
+            io.open = function(p, mode)
+                if p == aDirect then return { close = function() end } end
+                if p:match("^/data/") then return nil end
+                return origIoOpen(p, mode)
+            end
+            local p4 = NL._extractEmbeddedLib()
+            H.truthy(p4 ~= aDirect, "Android skips direct unpacked path")
+        end)
+
+        io.open = origIoOpen
+        love.system = origSystem
+        love.filesystem = origFs
+        package.loaded["src.synth.native_loader"] = origLoader
+        if not ok then error(err, 0) end
+    end },
 }

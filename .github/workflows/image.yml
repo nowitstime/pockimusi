@@ -52,11 +52,11 @@ jobs:
 
       # Everything under image/ that the base build depends on. Left out:
       # what only the assemble stage uses (overlay, post-build/post-image,
-      # boot.cmd, genimage.cfg, data/, pocki-powerd, docs and tools).
+      # boot.cmd, genimage.cfg, data/, pocki-powerd/src, docs and inventory.sh).
       - name: Base key
         id: key
         env:
-          BASE_HASH: ${{ hashFiles('image/**', '!image/board/rg35xxplus/rootfs-overlay/**', '!image/board/rg35xxplus/post-build.sh', '!image/board/rg35xxplus/post-image.sh', '!image/board/rg35xxplus/boot.cmd', '!image/board/rg35xxplus/genimage.cfg', '!image/board/rg35xxplus/data/**', '!image/package/pocki-powerd/**', '!image/**/*.md', '!image/notes/**', '!image/tools/**') }}
+          BASE_HASH: ${{ hashFiles('image/**', '!image/board/rg35xxplus/rootfs-overlay/**', '!image/board/rg35xxplus/post-build.sh', '!image/board/rg35xxplus/post-image.sh', '!image/board/rg35xxplus/boot.cmd', '!image/board/rg35xxplus/genimage.cfg', '!image/board/rg35xxplus/data/**', '!image/package/pocki-powerd/src/**', '!image/**/*.md', '!image/notes/**', '!image/tools/inventory.sh') }}
         run: echo "base=br-base-v1-${BUILDROOT_VERSION}-${BASE_HASH}" >> "$GITHUB_OUTPUT"
 
       - name: Restore base bundle
@@ -123,7 +123,7 @@ jobs:
           path: base.tar.zst
           key: ${{ steps.key.outputs.base }}
 
-      # ---- Stage 2: assemble (always) ----------------------------------------
+      # ---- Stage 2: assemble (only when reusing a cached bundle) -------------
       - name: Unpack base bundle
         if: steps.base.outputs.cache-hit == 'true'
         run: |
@@ -137,6 +137,7 @@ jobs:
           find image -exec touch -h -d '2000-01-01 00:00:00' {} +
 
       - name: Assemble image
+        if: steps.base.outputs.cache-hit == 'true'
         run: |
           make -C "$BR_SRC" BR2_EXTERNAL=$PWD/image O="$BR_OUT" pocki-powerd-rebuild
           make -C "$BR_SRC" BR2_EXTERNAL=$PWD/image O="$BR_OUT" all

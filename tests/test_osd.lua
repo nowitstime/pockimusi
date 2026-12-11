@@ -104,4 +104,63 @@ return {
         Osd.shown = nil
         H.truthy(M ~= nil)
     end },
+
+    { "osd: real file stat fast-path handles missing-then-created, skips unchanged reads, detects rename", function()
+        local Osd = fresh()
+        local path = os.tmpname()
+        local tmp = path .. ".tmp"
+        os.remove(path) -- start missing, like /run/pocki-osd before first key press
+
+        local reads = 0
+        local origRead = Osd.read
+        Osd.read = function(self)
+            reads = reads + 1
+            return origRead(self)
+        end
+
+        local function atomicWrite(body)
+            local f = assert(io.open(tmp, "wb"))
+            f:write(body)
+            f:close()
+            assert(os.rename(tmp, path))
+        end
+
+        local expectStat = jit and jit.os == "Linux" and (jit.arch == "arm64" or jit.arch == "x64")
+        local ok, err = pcall(function()
+            Osd:init(path)
+            for _ = 1, 5 do Osd:update(0.05) end
+            H.eq(Osd:alpha(), 0, "still hidden while file is missing")
+            if expectStat then H.eq(reads, 0, "missing file skipped open/read via stat") end
+
+            -- First key press creates the file via atomic rename
+            atomicWrite("seq=1\nkind=volume\nvalue=19\nmax=31\nmuted=0\n")
+            Osd:update(0.05)
+            H.eq(Osd:alpha(), 1, "pops up when file first appears")
+            H.eq(Osd.kind, "volume")
+            H.eq(Osd.value, 19)
+            local afterFirst = reads
+            if expectStat then H.eq(afterFirst, 1, "read once on creation") end
+
+            -- Unchanged file across many polls must not re-open/re-read
+            for _ = 1, 10 do Osd:update(0.05) end
+            if expectStat then H.eq(reads, afterFirst, "unchanged file skipped redundant reads") end
+
+            -- Second key press replaces the file via atomic rename (new inode/mtime)
+            atomicWrite("seq=2\nkind=brightness\nvalue=80\nmax=100\nmuted=0\n")
+            Osd:update(0.05)
+            H.eq(Osd.kind, "brightness", "detected rename update")
+            H.eq(Osd.value, 80)
+            H.eq(Osd:alpha(), 1)
+            if expectStat then H.eq(reads, afterFirst + 1, "read once more after rename") end
+
+            -- Unchanged again after rename
+            for _ = 1, 5 do Osd:update(0.05) end
+            if expectStat then H.eq(reads, afterFirst + 1, "skipped redundant reads after rename") end
+        end)
+
+        Osd.read = origRead
+        os.remove(tmp)
+        os.remove(path)
+        if not ok then error(err, 0) end
+    end },
 }

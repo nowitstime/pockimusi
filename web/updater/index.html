@@ -91,7 +91,7 @@
       <button id="disconnect" class="hidden">Disconnect</button>
       <span id="status" class="dim">Not connected</span>
     </div>
-    <p id="nosupport" class="bad hidden" style="margin-top:12px">This browser can't talk to USB serial devices. Use Chrome or Edge on a computer (or a recent Firefox).</p>
+    <p id="nosupport" class="bad hidden" style="margin-top:12px">This browser can't talk to USB serial devices. Use Chrome or Edge on a computer.</p>
   </section>
 
   <section>
@@ -192,6 +192,9 @@ const hex8 = (n) => n.toString(16).padStart(8, "0");
 // ---- serial link ------------------------------------------------------------
 let port = null, reader = null, writer = null;
 let rx = new Uint8Array(0);
+let rxWaiter = null;
+let rxClosed = false;
+let rxError = null;
 let busy = false;
 
 function log(msg) {
@@ -200,19 +203,58 @@ function log(msg) {
   el.scrollTop = el.scrollHeight;
 }
 
-async function pull(timeoutMs) {
-  let timer;
-  const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("device didn't answer")), timeoutMs); });
+function wakeRx(err) {
+  if (!rxWaiter) return;
+  const w = rxWaiter;
+  rxWaiter = null;
+  if (err) w.reject(err);
+  else w.resolve();
+}
+
+async function pump(r) {
   try {
-    const { value, done } = await Promise.race([reader.read(), timeout]);
-    if (done) throw new Error("connection closed");
-    const merged = new Uint8Array(rx.length + value.length);
-    merged.set(rx); merged.set(value, rx.length);
-    rx = merged;
-  } finally { clearTimeout(timer); }
+    for (;;) {
+      const { value, done } = await r.read();
+      if (r !== reader) return;
+      if (done) {
+        rxClosed = true;
+        wakeRx(new Error("connection closed"));
+        return;
+      }
+      if (value && value.length) {
+        const merged = new Uint8Array(rx.length + value.length);
+        merged.set(rx); merged.set(value, rx.length);
+        rx = merged;
+        wakeRx();
+      }
+    }
+  } catch (e) {
+    if (r !== reader) return;
+    rxError = e;
+    rxClosed = true;
+    wakeRx(e);
+  }
+}
+
+function waitForRx(timeoutMs) {
+  if (rxError) return Promise.reject(rxError);
+  if (rxClosed) return Promise.reject(new Error("connection closed"));
+  return new Promise((resolve, reject) => {
+    let waiter;
+    const timer = setTimeout(() => {
+      if (rxWaiter === waiter) rxWaiter = null;
+      reject(new Error("device didn't answer"));
+    }, timeoutMs);
+    waiter = {
+      resolve: () => { clearTimeout(timer); resolve(); },
+      reject: (err) => { clearTimeout(timer); reject(err); },
+    };
+    rxWaiter = waiter;
+  });
 }
 
 async function readLine(timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
   for (;;) {
     const i = rx.indexOf(10);
     if (i >= 0) {
@@ -220,13 +262,15 @@ async function readLine(timeoutMs = 15000) {
       rx = rx.slice(i + 1);
       return line;
     }
-    await pull(timeoutMs);
+    const left = deadline - Date.now();
+    if (left <= 0) throw new Error("device didn't answer");
+    await waitForRx(left);
   }
 }
 
 async function readBytes(n, onProgress) {
   while (rx.length < n) {
-    await pull(15000);
+    await waitForRx(15000);
     if (onProgress) onProgress(Math.min(rx.length, n), n);
   }
   const out = rx.slice(0, n);
@@ -242,9 +286,9 @@ async function send(bytes, onProgress) {
   }
 }
 
-async function command(line) {
+async function command(line, timeoutMs = 15000) {
   await writer.write(enc.encode(line + "\n"));
-  const reply = await readLine();
+  const reply = await readLine(timeoutMs);
   if (reply.startsWith("ERR")) throw new Error(reply.slice(4) || "device error");
   return reply;
 }
@@ -279,7 +323,7 @@ async function list(dir) {
 }
 
 async function commit() {
-  const r = await command("COMMIT");
+  const r = await command("COMMIT", 40000);
   log(`Game restarting (${r})`);
 }
 
@@ -303,8 +347,13 @@ async function sendLove(bytes, from) {
   if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error("that isn't a .love (zip) file");
   setMsg(`Sending ${(bytes.length / 1048576).toFixed(1)} MB…`);
   const t0 = performance.now();
-  await putFile("Pockimusi.love", bytes, showProgress);
-  await commit();
+  try {
+    await putFile("Pockimusi.love", bytes, showProgress);
+    await commit();
+  } catch (e) {
+    await command("ABORT").catch(() => {});
+    throw e;
+  }
   const s = ((performance.now() - t0) / 1000).toFixed(1);
   log(`Sent Pockimusi.love from ${from} (${bytes.length} bytes, ${s} s)`);
   setMsg(`Done in ${s} s. The game is restarting with the new build.`, "ok");
@@ -617,17 +666,22 @@ async function applyPending() {
   const keys = Object.keys(pending).sort();
   if (!keys.length) return;
   await run("Apply", async () => {
-    for (const L of keys) {
-      const path = `${SAVE_DIR}/pattern_${L.toLowerCase()}.txt`;
-      if (pending[L].remove) await command(`DEL ${path}`);
-      else await putFile(path, enc.encode(pending[L].text));
+    try {
+      for (const L of keys) {
+        const path = `${SAVE_DIR}/pattern_${L.toLowerCase()}.txt`;
+        if (pending[L].remove) await command(`DEL ${path}`);
+        else await putFile(path, enc.encode(pending[L].text));
+      }
+      await commit();
+    } catch (e) {
+      await command("ABORT").catch(() => {});
+      throw e;
     }
-    await commit();
     log(`Applied pattern changes: ${keys.join(", ")}`);
     pending = {};
     renderPending();
+    setTimeout(refresh, 6000);
   });
-  setTimeout(refresh, 6000);
 }
 
 function download(name, bytes) {
@@ -671,15 +725,18 @@ function readZip(bytes) {
   let p = v.getUint32(eocd + 16, true);
   const out = [];
   for (let k = 0; k < count; k++) {
-    if (v.getUint32(p, true) !== 0x02014b50) throw new Error("damaged zip");
+    if (p + 46 > bytes.length || v.getUint32(p, true) !== 0x02014b50) throw new Error("damaged zip");
     const method = v.getUint16(p + 10, true), csize = v.getUint32(p + 20, true);
     const nlen = v.getUint16(p + 28, true), xlen = v.getUint16(p + 30, true), clen = v.getUint16(p + 32, true);
     const local = v.getUint32(p + 42, true);
+    if (p + 46 + nlen + xlen + clen > bytes.length) throw new Error("damaged zip");
     const name = dec.decode(bytes.subarray(p + 46, p + 46 + nlen));
     p += 46 + nlen + xlen + clen;
     if (name.endsWith("/")) continue;
     if (method !== 0) throw new Error(`${name} is compressed; use a backup made by this page`);
+    if (local + 30 > bytes.length || v.getUint32(local, true) !== 0x04034b50) throw new Error("damaged zip");
     const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+    if (start + csize > bytes.length) throw new Error("damaged zip");
     out.push({ name: name.split("/").pop(), bytes: bytes.slice(start, start + csize) });
   }
   return out;
@@ -702,6 +759,10 @@ async function connect() {
     reader = port.readable.getReader();
     writer = port.writable.getWriter();
     rx = new Uint8Array(0);
+    rxWaiter = null;
+    rxClosed = false;
+    rxError = null;
+    pump(reader);
     log("Connected");
     setButtons();
     await refresh();
@@ -712,10 +773,15 @@ async function connect() {
 }
 
 async function disconnect() {
-  try { if (reader) { await reader.cancel(); reader.releaseLock(); } } catch {}
-  try { if (writer) writer.releaseLock(); } catch {}
-  try { if (port) await port.close(); } catch {}
+  const r = reader, w = writer, p = port;
   port = reader = writer = null;
+  rx = new Uint8Array(0);
+  rxClosed = true;
+  rxError = null;
+  wakeRx(new Error("connection closed"));
+  try { if (r) { await r.cancel(); r.releaseLock(); } } catch {}
+  try { if (w) w.releaseLock(); } catch {}
+  try { if (p) await p.close(); } catch {}
   busy = false;
   saves = []; devicePatterns = {}; pending = {}; logFiles = [];
   $("status").textContent = "Not connected"; $("status").className = "dim";
@@ -761,13 +827,23 @@ $("latest").onclick = () => run("Send latest", async () => {
 $("builtin").onclick = () => {
   if (!confirm("Remove Pockimusi.love from the device and use the game built into the image? The game restarts.")) return;
   run("Built-in game", async () => {
-    await command("DEL Pockimusi.love"); await commit();
+    try {
+      await command("DEL Pockimusi.love");
+      await commit();
+    } catch (e) {
+      await command("ABORT").catch(() => {});
+      throw e;
+    }
     setMsg("Switched to the built-in game; it's restarting.", "ok");
     setTimeout(refresh, 6000);
   });
 };
 
-$("restart").onclick = () => run("Restart", async () => { await commit(); setMsg("Game restarting.", "ok"); });
+$("restart").onclick = () => run("Restart", async () => {
+  await command("ABORT").catch(() => {});
+  await commit();
+  setMsg("Game restarting.", "ok");
+});
 
 $("saveall").onclick = () => {
   const letters = Object.keys(devicePatterns).sort();
@@ -835,8 +911,13 @@ $("restorefile").onchange = async (e) => {
   if (!files.length) { log("Nothing to restore in that file"); return; }
   if (!confirm(`Restore ${files.length} file(s) (${files.map((f) => f.name).join(", ")})? Files with the same name on the device are replaced and the game restarts.`)) return;
   run("Restore", async () => {
-    for (const f of files) await putFile(`${SAVE_DIR}/${f.name}`, f.bytes);
-    await commit();
+    try {
+      for (const f of files) await putFile(`${SAVE_DIR}/${f.name}`, f.bytes);
+      await commit();
+    } catch (e) {
+      await command("ABORT").catch(() => {});
+      throw e;
+    }
     log(`Restored ${files.length} files`);
     setTimeout(refresh, 6000);
   });

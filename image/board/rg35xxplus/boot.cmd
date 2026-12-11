@@ -6,6 +6,7 @@ load mmc 0:1 ${fdt_addr_r} sun50i-h700-anbernic-rg35xx-plus.dtb
 # kernel_comp_addr_r and back to kernel_addr_r. If that fails, booti returns
 # and the plain Image boots. pocki.kernel= in /proc/cmdline (boot.txt) shows
 # which one booted.
+test -n "${kernel_comp_addr_r}" || setenv kernel_comp_addr_r 0x44000000
 if load mmc 0:1 ${kernel_addr_r} Image.lz4; then
   setenv kernel_comp_size ${filesize}
   setenv bootargs "${bootargs} pocki.kernel=lz4"

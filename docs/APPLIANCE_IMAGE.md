@@ -40,7 +40,7 @@ SD card layout ([genimage.cfg](../image/board/rg35xxplus/genimage.cfg), MBR with
 | Partition | Format | Size | Holds | Why |
 | :-- | :-- | :-- | :-- | :-- |
 | *(raw @ 8 KiB)* | raw | 1016 KiB | `u-boot-sunxi-with-spl.bin` | Allwinner BootROM loads SPL from 8 KiB |
-| 1 `BOOT` | FAT | 64 MiB | `Image`, `sun50i-h700-anbernic-rg35xx-plus.dtb`, `boot.scr` | What U-Boot reads |
+| 1 `BOOT` | FAT | 64 MiB | `Image`, `Image.lz4`, `sun50i-h700-anbernic-rg35xx-plus.dtb`, `boot.scr` | What U-Boot reads |
 | 2 `rootfs` | squashfs (LZ4), **read-only** | auto | BusyBox, Mesa Panfrost, SDL2, LÖVE 11.5, `pocki-powerd`, ALSA, built-in Pockimusi | Fast LZ4 reads, no fsck, pulling power can't corrupt it |
 | 3 `POCKIMUSI` | FAT32, **writable** | 512 MiB | `Pockimusi.love` (override), `conf/` saves & `system.txt`, `cache/mesa/`, `logs/` | Opens on any PC: drop a new `.love` to update, copy saves/WAVs off |
 
@@ -113,9 +113,9 @@ Issues found in the 2026-12-10 implementation review plus on-screen feedback for
 Status 2026-12-10: everything except 4.3 (two-stage CI) is in the step5b image, waiting for the device check. Notes on how it was done:
 - OSD: `/run/pocki-osd` (`seq`, `kind`, `value`, `max`, `muted`); `src/osd.lua` polls it at 20 Hz only when `POCKIMUSI_OSD_FILE` is set, and ignores the state present at start; pop-up in `src/ui/chrome/osd.lua`, tests in `tests/test_osd.lua`.
 - `pocki-powerd` uses `libasound` directly, repeats volume/brightness every 100 ms after 400 ms held (unless the kernel auto-repeats), and needs the power key held 0.5 s.
-- `POCKIMUSI` is mounted **without** `flush` (every write waited for the card, suspected cause of the lag); `fsck.fat -a` runs only when the FAT32 dirty flag (boot sector byte 0x41) is set, i.e. after a power cut. `PARTUUID` lookup is not done yet (label only).
-- Kernel: own patch `40002` cuts `sun4i-codec`'s 700 ms speaker power-up sleep to 20 ms (it blocked the first audio start, most of "audio 1.02s"); CE TRNG seeds the RNG early; LZ4 kernel with plain fallback (`pocki.kernel=` in `/proc/cmdline`).
-- Debugging: `logs/perf.txt` (CPU/GPU freq, temperature, top at 10 s and 30 s after launch) and `strace` in `POCKIMUSI/conf/debug.txt` → `logs/strace.txt`.
+- `POCKIMUSI` is mounted **without** `flush` (every write waited for the card, suspected cause of the lag); `pocki-init` looks up `PARTUUID=504f434b-03` via `pocki-powerd --find-part 504f434b 3` before falling back to `LABEL=POCKIMUSI`; `fsck.fat -a -w` runs only when the FAT32 dirty flag (boot sector byte 0x41) is set, i.e. after a power cut.
+- Kernel & U-Boot: own patches `40002` (cuts `sun4i-codec`'s 700 ms speaker power-up sleep to 20 ms), `40003` (keeps `cldo1` on for headphones and drops `allwinner,pa-supply` to avoid the 100 ms settle sleep), `40004` (disables unused Wi-Fi `&mmc1` and Bluetooth `&uart1` in the release DTS so `reg_cldo4` stays off), and `40005` (adds 216/312 MHz GPU OPPs); CE TRNG seeds the RNG early; U-Boot enables `CONFIG_LZ4=y` for `Image.lz4` (with `kernel_comp_addr_r` fallback and plain `Image` fallback; `pocki.kernel=` in `/proc/cmdline`).
+- Debugging: `perf` in `POCKIMUSI/conf/debug.txt` opts into `POCKIMUSI_PERFLOG=1` and `logs/perf.txt` (CPU/GPU freq, temperature, top at 10 s and 30 s after launch; off by default); `strace` in `POCKIMUSI/conf/debug.txt` writes `logs/strace.txt`. USB gadget uses distinct PIDs (`0x0104` CDC ACM serial vs `0x0106` mass storage) to avoid host driver cache collisions.
 
 #### 4.1 Volume & brightness OSD pop-up
 - [x] **Emit atomic OSD state from `pocki-powerd`:** on every volume or brightness key event (including clamped `0` / `max` taps), atomically write `/run/pocki-osd.tmp` → `rename` `/run/pocki-osd` (`seq`, `kind`, `value`, `max`, `muted`). Start at `seq=0` on boot restore so startup doesn't flash a pop-up. Export `POCKIMUSI_OSD_FILE=/run/pocki-osd` in `pocki-init`.
@@ -153,9 +153,9 @@ Started 2026-12-10. `[~]` = built into the image, waiting for the device check.
   - Test power-button save + clean poweroff 20 times in a row and low-battery shutdown at ≤ 3 %. Shutdown handoff is fixed: `pocki-powerd` saves, stops LÖVE and exits; PID 1 unmounts (`remount,ro` fallback) and powers off.
 - [ ] **Speed pass to ≤ 6 s (stretch 4 s):**
   - [~] `boot.cmd`: `quiet loglevel=0` (dmesg is still in `boot.txt`).
-  - [~] U-Boot (`board/rg35xxplus/uboot.fragment`): load `boot.scr` directly instead of scanning with `distro_bootcmd` (kept as fallback); no `uboot.env` lookup on FAT.
-  - [~] Kernel trim (`board/rg35xxplus/linux-trim.fragment` on top of ROCKNIX's config): `CONFIG_MODULES=n`, `CONFIG_NET=n` (Wi-Fi, BT, netfilter, IPv6 gone), unused filesystems, PCI/MTD/SCSI/media, initrd, swap/zram, tracing; multi-core squashfs decompression. Next: cut further to only the H700/RG35XX Plus drivers once the timings show where the time goes.
-  - [~] CPU governor: `performance` while starting, `schedutil` 15 s after launch; one word in `POCKIMUSI/conf/governor.txt` overrides it. Verify 0 xruns on the AUDIO BENCH page.
+  - [~] U-Boot (`board/rg35xxplus/uboot.fragment`): load `boot.scr` directly instead of scanning with `distro_bootcmd` (kept as fallback), no `uboot.env` lookup on FAT, `CONFIG_LZ4=y` enabled for `Image.lz4` (with `kernel_comp_addr_r` fallback in `boot.cmd`), and unused EFI/video/net/USB subsystems disabled.
+  - [~] Kernel trim (`board/rg35xxplus/linux-trim.fragment` on top of ROCKNIX's config): `CONFIG_MODULES=n`, `CONFIG_NET=n` (Wi-Fi, BT, netfilter, IPv6 gone), unused filesystems/SquashFS compressors, PCI/MTD/SCSI/media, initrd/swap/zram/cgroups/THP, non-H700 ARM server & Allwinner SoC drivers, unused UART/MMC/USB/input/sound/DRM/crypto/debug options, and multi-core LZ4 squashfs decompression; release DTS patch `40004` disables unused Wi-Fi (`&mmc1`) and Bluetooth (`&uart1`) so `reg_cldo4` stays off.
+  - [~] CPU & GPU governors: `performance` + boost while starting, then `schedutil` 15 s after launch (boost off, 600 MHz floor, `CONFIG_UCLAMP_TASK=y` with `sched_util_clamp_min_rt_default=256`, `CONFIG_CPU_IDLE_GOV_TEO=y`); GPU scales 216–600 MHz (`40005`). One word in `POCKIMUSI/conf/governor.txt` overrides it. Verify 0 xruns on the AUDIO BENCH page.
   - [~] Timing from power-on: `pocki-powerd --since-power-on` reads the arm64 system counter (counts from SoC reset, so it includes SPL/TF-A/U-Boot). `boot.txt` logs it at init start and before launch; `POCKIMUSI_UP0` is now init start. `boot.txt` is written in the background.
   - Re-measure cold boot with the Step 1 stopwatch + `boot timeline` log.
   - Candidate: the AXP717 power-key "on" time (how long the key must be held before the PMIC turns on) counts in the stopwatch but not in any log. Find the register and shorten it if it is long.
