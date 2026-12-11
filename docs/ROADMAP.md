@@ -13,11 +13,12 @@ Played on the RG35XX Plus and a laptop with a controller throughout; every phase
 - [x] 4-track looper, quantize grids, 2/4 bars, undo last take, per-pad/track erase
 - [x] Record latch/hold on `L2`; Mix page on `SELECT + R2`; master punch-in FX; per-track + master volume
 - [x] Drums pass 1: dynamics × articulation (flam, ratchet), grid-locked repeat, hat choke, six kits, four-lane view
-- [x] Unified Track page = sound (rows, instrument, effects); four swappable per-track effect slots from ten OpenAL EFX effects
+- [x] Unified Sound (Track) page = sound (rows, instrument, effects); four swappable per-track effect slots from 16 stereo effects (`TONE`, `LOW CUT`, `RADIO`, `DRIVE`, `PUNCH`, `CHORUS`, `FLANGE`, `RING`, `ECHO`, `SPACE`, `CRUSH`, `TAPE`, `PHASER`, `TREMOLO`, `GATE`, `SHIMMER`)
 - [x] Transport = timing: tempo, key, scale, bars, per-track grid and swing, metronome click
-- [x] Colour belongs to the instruments; settings pages set apart by the PLATE look (still being worked out); astrolabe and constellation designs
+- [x] Colour belongs to the instruments; `CORNERS` layout + moonlit `PLATE` settings pages default; astrolabe and constellation designs
 - [x] Thirteen instruments, track C (the chord lane) with chord-follow, pattern slots A–Z and song mode (Phases A–M below)
-- [x] Audio engine v2 (`native/pockidsp` C99 DSP core + LuaJIT FFI native + `pockidsp.wasm` AudioWorklet on Web): sample-accurate timing, 34 real-time pitched patches, 40 hybrid drums, 10 stereo per-track FX, audio-rate pump, lookahead brickwall limiter, offline `.wav` loop export, Sound Check A/B & cross-platform CI packaging (Phase N0–N7; awaiting final RG35XX & browser live sign-off before flipping default backend)
+- [x] Audio engine v2 (`native/pockidsp` C99 DSP core + LuaJIT FFI native + `pockidsp.wasm` AudioWorklet on Web): **default everywhere since 2026-11-30**, with sample-accurate timing, 43 real-time pitched patches (including Wave 1 expansion + Custom Synth), 40 hybrid drums, 16 stereo per-track FX, audio-rate pump, lookahead brickwall limiter, offline `.wav` loop export, Sound Check A/B & cross-platform CI packaging (Phase N0–N7 + deep-dive audit #72)
+- [x] RG35XX Plus dedicated appliance OS & USB updater (`image/`, `web/updater/`): mainline Linux 7.3.5 + Mesa Panfrost + Buildroot booting directly into Pockimusi (~5–6 s cold boot), `pocki-powerd` hardware keys + floating OSD, app-side speed pass (handheld MSAA off, background-thread saves, RT audio thread, async sound-device open, LuaJIT bytecode), USB-drive mode on Select, and Web Serial `/updater/` page (final on-device sign-off for headphone jack & off-state charging)
 
 ## Decisions so far
 
@@ -36,8 +37,9 @@ Played on the RG35XX Plus and a laptop with a controller throughout; every phase
 | Look | Base look set early; refined per instrument, not finalised up front |
 | Page colours | Colour belongs to the instruments; settings pages are set apart by a non-colour treatment (frame, material, glow), not page colours. The PLATE look is the default and still being worked out (SPEC §11) |
 | Default slots | **Drums · Bass · Lead/Arp · Pad** (`Config.DEFAULT_INSTRUMENTS`, changed 2026-12-08; was Drums · Chord Harp · Bass · Pad). Quality pass on those four next / O7 |
-| Saving | Autosave keeps the loop on screen; pattern slots A–H in the menu (`SELECT + START`); song mode (Phase M) |
-| Latency | Fine on device. Revisit only if it gets worse |
+| Saving | Autosave keeps the loop on screen (written on a background thread via `filewriter.lua`); living pattern slots A–Z in the menu (`SELECT + START`); song mode (Phase M); USB `.zip` backup/restore via `/updater/` |
+| Latency | Fine on device; v2 uses a `SCHED_FIFO` RT audio thread on Linux handhelds, ALSA xrun telemetry, and configurable `audio_block` |
+| Appliance OS | Dedicated RG35XX Plus mainline Linux SD image (`image/`) alongside PortMaster: boots straight into Pockimusi (~5–6 s), no OS hotkeys, updated over USB-C via Web Serial (`/updater/`) or Select USB-drive mode |
 
 ---
 
@@ -57,7 +59,7 @@ Played on the RG35XX Plus and a laptop with a controller throughout; every phase
 | **I** | **Tape deck v2 & visual polish** | Ribbons/bends/chord lane need v2 data; final look across all stages |
 | **L** | **Electronic** — no more lab split, grouped instrument picker, tempo to 240, Pump, electronic sounds and acoustic break kits, **Roller**, **Breaks**, **Wobble** | Jungle, drum and bass and EDM; plan in [PHASE_L.md](phases/PHASE_L.md) |
 | **M** | **Song mode** — living pattern slots A–Z, seamless switching, S page, song strip, recording moves & takes | Full song arranging; plan in [PHASE_M.md](phases/PHASE_M.md) |
-| **N** | **Audio engine v2** — portable C99 DSP core (FFI native + WASM AudioWorklet on Web), sample-accurate timing, real-time pitched synths, hybrid drums, 10 stereo FX, master limiter, `.wav` export | Breaks out of v1's mono/60 Hz/OpenAL ceiling and guides instrument polish; plan in [PHASE_N.md](phases/PHASE_N.md) |
+| **N** | **Audio engine v2** — portable C99 DSP core (FFI native + WASM AudioWorklet on Web), sample-accurate timing, real-time pitched synths, hybrid drums, 16 stereo FX, master limiter, `.wav` export | Breaks out of v1's mono/60 Hz/OpenAL ceiling and guides instrument polish; plan in [PHASE_N.md](phases/PHASE_N.md) |
 | **O** | **Onboarding** — footer hint redesign, toast audit, first-minute clarity, menu split (Help / Lab), first-run coach, demo loop | What stands between today's build and the alpha for friends; plan in [PHASE_O.md](phases/PHASE_O.md) |
 | **J** | **Patterns / song, `.wav` export, sample loading** | Patterns/song done in M; `.wav` export moves to N5; sample loading stays for later |
 
@@ -159,7 +161,7 @@ Device play (feel, frame rate, boot time, EFX cost, legibility) happens througho
 - [ ] Deck: divider header pass; frame (richer cut corners, or rounded with an ornament); row spacing per instrument; FOCUS lane as a desktop setting
 - [ ] Prune the test switches; keep a few under a look / appearance heading
 - [x] Boot screen on the RG35XX: works since the boot changes of 2026-11-29 (first frame shown while the sounds are made, lighter drawing); on by default
-- [ ] Boot time: the sounds are still made before the first frame (about 750,000 samples); moving that to the background would shorten it
+- [x] Boot time & frame smoothness (2026-12-10, PR #75): C drum bank cached (`drum_bank_cache.lua`), Lua modules precompiled (`build.py --bytecode`), sound device opens asynchronously on a helper thread, autosave/pattern/stats writes run on a background `love.thread`, and handheld MSAA defaults to 0
 - [ ] Readable at 4 bars (about 7 px per step)
 - [ ] Hints only for the held modifier
 - [ ] 💤 Learn-mode toggle: parked, no free button for it
@@ -189,17 +191,24 @@ Device play (feel, frame rate, boot time, EFX cost, legibility) happens througho
 - [x] M5 Stopped S = writing grid; song rows on the Track page
 - [x] M6 Docs, rebuilt `.love` (1-bar patterns and borrowed loops left for later)
 
-## Phase N · Audio engine v2 ✅ (code complete; device checks open) — details in [PHASE_N.md](phases/PHASE_N.md)
+## Phase N · Audio engine v2 ✅ (default since 2026-11-30) — details in [PHASE_N.md](phases/PHASE_N.md)
 
 - [x] N0 Synth facade hardening & dual-backend seam (`catalog.lua`, `backend_love.lua`, seal Lua leaks, contract tests)
 - [x] N1 C99 core skeleton, `zig cc` cross-compile & audio I/O shims (`miniaudio` + `QueueableSource` + `AUDIO BENCH`) 📱
 - [x] N2 Sample-accurate clock bridge, 6-sound vertical slice & Sound Check V1 vs V2 A/B tool (`src/soundcheck.lua`) 📱
-- [x] N3 All 5 synthesis topologies, 34 pitched patches & 40 hybrid drums (+ per-sound V2 render hashes `v2_hashes.lua`)
-- [x] N4 Per-track FX rack (10), stereo pan, audio-rate pump, master limiter & non-finite/CPU hardening 📱
+- [x] N3 All 5 synthesis topologies, 43 pitched patches (34 core + Wave 1 expansion + Custom Synth) & 40 hybrid drums (+ per-sound V2 render hashes `v2_hashes.lua`)
+- [x] N4 Per-track FX rack (16 stereo FX across 4 swappable slots), stereo pan, audio-rate pump, master limiter & non-finite/CPU hardening 📱
 - [x] N5 Offline deterministic `.wav` loop export (`EXPORT LOOP WAV`, 16/24-bit, Seamless Loop & Loop + Tail, Android `t.externalstorage`); song export deferred until Song Mode finalizes
 - [x] N6 Web Audio Engine v2 (`pockidsp.wasm` + `AudioWorklet` + GitHub Pages deploy, zero `love.js` fork)
-- [x] N7 Cross-platform release CI packaging (`release.yml`, `Pockimusi.sh`), Wobble v2 `NEEDS_BRIGHT` lift, and docs (`SPEC.md`, `ROADMAP.md`, `FUTURE_PLANS.md`)
-- [ ] 📱 Device sign-off before flipping default to v2: RG35XX HEAVY bench / N4 FX / N2 speaker gate, lag measurements across test machines, Windows & Android WAV export reachability, live browser smoke-check
+- [x] N7 Cross-platform release CI packaging (`release.yml`, `Pockimusi.sh`), Wobble v2 `NEEDS_BRIGHT` lift, deep-dive audit fixes (#72), and docs (`SPEC.md`, `ROADMAP.md`, `FUTURE_PLANS.md`)
+- [ ] 📱 Remaining live checks: Windows & Android WAV export reachability, browser smoke-check across engines, and final AUDIO BENCH / xrun confirmation on the consolidated appliance image
+
+## Appliance image & USB updater ✅ (merged to `main`; final hardware verification) — details in [APPLIANCE_IMAGE.md](APPLIANCE_IMAGE.md)
+
+- [x] Steps 1–3 (PRs #70, #71): hardware inventory, Buildroot 2026.11 `br2-external` tree, mainline U-Boot + Linux 7.3.5 + Mesa Panfrost, LÖVE 11.5 on KMS/DRM, `/sbin/pocki-init` (PID 1), `pocki-powerd`
+- [x] Steps 4–5 (PRs #73, #74, #75): X/Y swap, floating volume/brightness OSD (`src/osd.lua`), first-boot ALSA fix (`conf.lua`), kernel trim + LZ4 + `schedutil` + headphone jack `cldo1` fix, two-stage cached CI, app speed pass (`--bytecode`, async sound-device open, background saves, RT audio thread, handheld MSAA 0)
+- [x] USB updater & drive mode (PRs #76, #77, #78): `pocki-usb` + `pocki-usbd` over CDC ACM serial (`/dev/ttyGS0`), Web Serial updater page at `/updater/` (live `.love` push with CRC-32 + restart, A–Z pattern & `.zip` save backup/restore, clipboard log copy), Select-at-boot USB-drive mode
+- [ ] 📱 Final device sign-off on the consolidated `main` card: headphone jack switching, off-state charging, ~5–6 s cold boot, then freeze `image/` for alpha
 
 ## Phase J · Later
 
@@ -227,10 +236,10 @@ The whole app is in testing, so **every** instrument gets a pass, one at a time:
 
 - [x] Chord source (MUSICAL_PARTS §7.4 #1): track C, the chord lane
 - [ ] Remaining §7.4 questions, each decided in its instrument's pass: Dial slur vs re-strike, first shared expression piece
-- [x] Pad latch: wanted, as part of the Pad revamp (the Pad needs the most work)
-- [ ] Default slots: leaning Drums · Bass · Lead/Arp · Pad (see Decisions)
-- [ ] Patch wave by part, brass first (MUSICAL_PARTS §7.3)
-- [ ] A pass per instrument: Drums · Hand Drums · Breaks · Chord Harp (needs a full revamp) · Strum · Bass · Roller · Wobble · Pad (revamp) · Lead/Arp · Dial · Slide · Valves
+- [x] Pad latch: wanted, as part of the Pad revamp (prototyped on `claude/project-thread-p1b09e`)
+- [x] Default slots: **Drums · Bass · Lead/Arp · Pad** (landed in PR #67)
+- [ ] Patch wave by part, brass first (MUSICAL_PARTS §7.3; Wave 1 landed in PR #66)
+- [ ] A pass per instrument: Drums (in branch `claude/drums-pass-1796798118`) · Hand Drums · Breaks (in `claude/breaks-looks`) · Chord Harp (needs a full revamp) · Strum · Bass · Roller & Wobble (stage art in `claude/project-thread-ewgde0`) · Pad (revamp in `claude/project-thread-p1b09e`) · Lead/Arp (Note Sky & styles in `claude/project-thread-3ijpcd`) · Dial · Slide · Valves
 - [x] Library size: thirteen is fine. Instruments may be upgraded or swapped out during the passes
 - [ ] ❓ Group colours (PHASE_L): revisit after the visual work
 
@@ -238,10 +247,8 @@ The whole app is in testing, so **every** instrument gets a pass, one at a time:
 
 ## Immediate plan
 
-1. **Cleanup** ✅: docs brought up to date with what is built and played; the rename to Pockimusi finished (window title, launcher, `.love`, folders, save folder with a one-time copy of old saves).
-2. **Audio engine v2 (Phase N)** ✅ ([PHASE_N.md](phases/PHASE_N.md)): N0–N7 implemented (native C99 core, Web WASM AudioWorklet, `.wav` loop export, Sound Check, cross-platform CI packaging); **v2 is the default since 2026-11-30** (V1 one menu switch away); device checks (lag, RG35XX bench and speaker, WAV reachability, browsers) and the web late-note fix still to do, then extra sound coverage (brass wave for Valves, etc.).
-3. **Onboarding (Phase O)** 🔧 ([PHASE_O.md](phases/PHASE_O.md)), alongside the Phase N device checks: footer hint looks on test (`FOOTER: HINTS`), then toasts, clarity, menu split, first-run coach. With some sound and instrument polish, this makes the alpha. Since 2026-12-04: the CORNERS layout and its tests, `MENU → HELP` (Controls, Found), named mute pads and the after-take undo hint are built; the guide path (O2b, the UI as the guide) is mocked; since 2026-12-05 it is decided as the O6 coach (once a bar, back after a bar of quiet, words on the floor, demo on pattern A), the menu split has proposed categories, and track C's page (O4b) is added because it isn't as intuitive as the others (since 2026-12-06 its round 9 ideas are built behind `TESTING → TRACK C` switches: the orbit and grid views, the progression list with rhythms, constellations and fit glow); Keep (grab what you just played) is wanted, with its design open (FUTURE_PLANS §11c).
-4. **Visual work** (the user's): settings-page styles (PLATE and its options), typography, ornament and animation, the tape deck. The picks so far are the defaults (2026-11-29, feedback/pages.md session 4); the test looks stay in the menu until the rest is chosen.
-5. **Instrument passes**, one at a time (above), starting with the revamps: Pad, Chord Harp, Valves.
-6. **Song mode pass** (the user's own): Phase M works but is rough.
-7. Candidates after that: MIDI export (play on the device, finish the grid in a DAW), optional `.wav` sample loading.
+1. **Appliance image hardware sign-off** 📱 ([APPLIANCE_IMAGE.md](APPLIANCE_IMAGE.md)): confirm headphones, off-state charging, USB Web Updater, and ~5–6 s cold boot on the consolidated `main` card, then pause OS/boot-time tuning and iterate via USB-C `.love` pushes.
+2. **Instrument passes** 🔧: playtest the synced instrument branches (`Drums`, `Pad`, `Lead/Arp`, `Breaks`, `Wobble/Roller`) on device via the USB updater, pick winners (dropping `LOOK (TEST)` rows), merge into `main`, then tackle the Chord Harp and Valves revamps.
+3. **Onboarding (Phase O)** 🔧 ([PHASE_O.md](phases/PHASE_O.md)): build the UI-native first-run coach (`O6`, bar-synced lights + floor hints, no pop-up tutorial walls), hand-built demo loop on Pattern A (`O7`), menu split (`O5`), prune settled `TESTING` switches, and run the unwatched friend hand-off test (`O8`).
+4. **Song mode pass** (the user's own): refine Phase M once the core instruments and onboarding are settled.
+5. **Candidates after alpha:** Keep (Capture MIDI, [FUTURE_PLANS.md](FUTURE_PLANS.md) §11c), MIDI export, optional `.wav` sample loading.
