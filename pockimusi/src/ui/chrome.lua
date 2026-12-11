@@ -126,6 +126,7 @@ for _, part in ipairs({
     "panels",
     "strum",
     "lead",
+    "leadsky",
     "lane",
     "laneorbit",
     "pad",

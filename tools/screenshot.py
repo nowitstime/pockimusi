@@ -119,6 +119,9 @@ SCENES = {
     "lead-arp": 'require("src.instruments"):swapTrackInstrument(3, "lead"); local st = require("src.looper").tracks[3].state;'
                 ' st.pattern = "CHORD 2 OCT"; H.tap("SELECT"); H.tap("SELECT"); H.tap("L2"); H.play(0.3); H.hold("X");'
                 ' H.play(1.7); H.hold("UP"); H.play(0.62)',
+    "lead-dnb": 'require("src.instruments"):swapTrackInstrument(3, "lead"); local st = require("src.looper").tracks[3].state;'
+                ' st.style = "DNB"; H.tap("SELECT"); H.tap("SELECT"); H.tap("L2"); H.play(0.3); H.hold("Y"); H.play(2.2); H.release("Y");'
+                ' H.tap("L2"); H.play(0.3); H.hold("A"); H.play(1.3)',
     "track-lead": 'require("src.instruments"):swapTrackInstrument(3, "lead"); H.tap("SELECT"); H.tap("SELECT");'
                   ' H.hold("SELECT"); H.play(0.3); H.tap("DOWN"); H.tap("DOWN"); H.tap("DOWN")',
     "mix-meters": 'H.tap("L2"); H.tap("B"); H.play(0.2); H.tap("Y"); H.tap("L2"); for _ = 1, 3 do H.tap("SELECT") end;'

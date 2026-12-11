@@ -441,7 +441,7 @@ return {
             harp  = { "bVI", "IVm", "OCT -1", "OCT +1" },
             bass  = { "L5", "LEGATO", "STAC", "OCT -1", "PITCH TRACE", "GLIDE MEDIUM" },
             pad   = { "BRIGHT +", "SWELL", "OCT -1", "MOVE" },
-            lead  = { "NOTE", "PEDAL", "OCT -1", "PITCH TRACE" },
+            lead  = { "NOTE", "PEDAL", "OCT -1" },   -- the note sky (LEAD: NOTE SKY)
         }
         for id, labels in pairs(expect) do
             playOn(M, 3, id)

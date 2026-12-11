@@ -143,6 +143,42 @@ Chrome.FACE_ICONS = {
         love.graphics.circle("fill", x + 7, y - 5, 1.8)
         love.graphics.circle("fill", x + 6, y + 4, 1.5)
     end,
+    -- Lead POP: broken chord (1-5-3-5), syncopated pluck, high sparkle
+    BROKEN = function(self, x, y)
+        lw(1.8); love.graphics.line(x - 8, y + 4, x - 3, y - 5, x + 2, y + 0, x + 7, y - 5); lw(1)
+        for _, p in ipairs({ { -8, 4 }, { -3, -5 }, { 2, 0 }, { 7, -5 } }) do
+            love.graphics.circle("fill", x + p[1], y + p[2], 1.7)
+        end
+    end,
+    PLUCK = function(self, x, y)
+        love.graphics.circle("fill", x - 7, y + 3, 2.4)
+        love.graphics.circle("fill", x - 1, y - 1, 2.0)
+        love.graphics.circle("fill", x + 6, y - 4, 2.4)
+        lw(1.4); love.graphics.line(x - 9, y + 7, x + 9, y + 7); lw(1)
+    end,
+    SPARKLE = function(self, x, y, c)
+        self:drawStarGlint(x + 3, y - 3, 5.0, c)
+        self:setColor(c)
+        love.graphics.circle("fill", x - 7, y + 4, 1.8)
+        love.graphics.circle("fill", x - 2, y + 2, 1.8)
+    end,
+    -- Lead DNB: rolling hits, offbeat stab, a run down
+    ROLL = function(self, x, y)
+        for i = 0, 4 do
+            local h = (i % 2 == 0) and 8 or 4
+            love.graphics.rectangle("fill", x - 9 + i * 4, y + 4 - h, 2.5, h, 1, 1)
+        end
+    end,
+    STAB = function(self, x, y)
+        lw(1.4); love.graphics.line(x - 9, y + 5, x + 9, y + 5); lw(1)
+        love.graphics.rectangle("fill", x - 5, y - 5, 3.5, 8, 1, 1)
+        love.graphics.rectangle("fill", x + 3, y - 5, 3.5, 8, 1, 1)
+    end,
+    RUSH = function(self, x, y)
+        lw(2.0); love.graphics.line(x - 8, y - 5, x + 7, y + 4); lw(1)
+        love.graphics.polygon("fill", x + 8, y + 5, x + 2, y + 4, x + 7, y - 1)
+        lw(1.2); love.graphics.line(x - 9, y - 1, x - 3, y + 3); lw(1)
+    end,
     NOTE = function(self, x, y)
         love.graphics.circle("fill", x - 2, y + 3, 3.5)
         love.graphics.rectangle("fill", x + 0.5, y - 7, 2, 10)
