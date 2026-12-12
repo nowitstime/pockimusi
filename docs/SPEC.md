@@ -67,7 +67,7 @@ All hardware maps to a virtual button table (`down`, `pressed`, `released`). Gam
 | **Chord Harp** ✅ | 9 chords (§3.3) | 4 strings of the chord | voicing −1 oct | voicing +1 oct | wide voicing |
 | **Bass** ✅ | root on neutral + 8 directions (2–8, `↓` = 5th below) | articulations (§7.3) | oct −1 | oct +1 | — ❓ |
 | **Pad** ✅ | brightness / movement | voicings + swell (§7.4) | oct −1 | oct +1 | — |
-| **Lead / Arp** ✅ | as Bass; for arps, where the pattern starts | note + arp up / down / up-down (§7.5) | oct −1 | oct +1 | arp rate ×2 |
+| **Lead / Arp** ✅ | as Bass; for arps, where the pattern starts | note + 3 arp patterns from `ARP STYLE` (§7.5) | oct −1 | oct +1 | arp rate ×2 |
 
 Grain is retired as an instrument; its textures are the **Pad's patches** (§7.4). ✅ Chord harp shoulders shift the voicing octave; chord colour is on the Track page (§3.3). ✅
 
@@ -118,7 +118,7 @@ The same layout on every instrument:
 | Chord Harp | `PATCH` | `COLOUR`, `FOLLOW` (§7.2) |
 | Bass | `PATCH` | `GLIDE`, `FOLLOW`, `PUMP` (§7.3) |
 | Pad | `PATCH` | `FOLLOW`, `ATTACK`, `RELEASE`, `PUMP` (§7.4) |
-| Lead / Arp | `PATCH` | `FOLLOW`, `ARP RATE`, `ARP PATTERN`, `PUMP` (§7.5) |
+| Lead / Arp | `PATCH` | `ARP STYLE`, `ARP NOTES`, `ARP RATE`, `REGISTER`, `FOLLOW`, `PUMP` (§7.5) |
 
 **Effect rows** ✅ follow every instrument's rows: four swappable slots (`X`, `Y`, `A`, `B`, defaulting to `TONE`, `DRIVE`, `ECHO`, `SPACE`) chosen from 16 stereo effects (§9.4). `LEFT / RIGHT` changes the amount in 10 % steps; changing it switches the effect on, and 0 switches it off. The list wraps, so the effects are also a few presses `UP` from the top row.
 
@@ -307,18 +307,26 @@ Four slots, default **1 Drums · 2 Bass · 3 Lead/Arp · 4 Pad** (`Config.DEFAUL
 - ✅ Stage view: the chord, the shape and octave, one glowing line per sounding note, `BRIGHT` and `MOVE` bars.
 - ❓ After playing on the device: glide or re-attack on chord changes; values that spring back; `X` as a charge.
 
-### 7.5 Lead / Arp ✅ (details: [PHASE_F.md](phases/PHASE_F.md))
+### 7.5 Lead / Arp ✅ (details: [PHASE_F.md](phases/PHASE_F.md), [feedback/lead.md](feedback/lead.md))
 
-- ✅ Built on the Bass: the same D-pad degrees, event fields and follow rule, one octave higher. Default in slot 3 (`Drums · Bass · Lead/Arp · Pad`).
+- ✅ Built on the Bass: the same D-pad degrees, event fields and follow rule, one octave higher (`MID` = C4). Default in slot 3 (`Drums · Bass · Lead/Arp · Pad`).
 - ✅ `B` = a held note; moving the D-pad or shoulders while holding glides it (recorded bends).
-- ✅ `A` arp up, `Y` arp down, `X` up-down, running while held (the newest held button wins). The arp walks a ladder of notes over the current chord, set by `ARP PATTERN`; the D-pad degree is where the pattern starts (neutral = the root, `↑` = from the 5th), and can move while it runs. Every step reads the current chord.
-- ✅ Steps fall on the clock's grid at `ARP RATE` with the track's swing. A press within 45 ms of a step plays at once and counts as that step; a press between steps starts on the next one. With the clock paused the arp keeps its own time.
-- ✅ Each arp step is recorded as an ordinary note (degree, octave, pitch, 80 % of the step long) on the arp's own grid.
-- ✅ `L1/R1` octave; `L1 + R1` = arp rate ×2 while held. Notes too high for the voices drop an octave.
-- ✅ Rows: `PATCH` (the sound pool, §6, starting on `SQUARE`), `FOLLOW`, `ARP RATE` (1/8, 1/16, 1/8T), `ARP PATTERN` (`CHORD`, `CHORD 2 OCT`, `7TH`, `7TH 2 OCT`, `SCALE`).
+- ✅ `A` / `Y` / `X` play three arp patterns from the active **`ARP STYLE`**, running while held (the newest held button wins):
+  - `CLASSIC`: `UP` / `DOWN` / `PEDAL`
+  - `POP`: `BROKEN` (1-5-3-5) / `PLUCK` (syncopated short) / `SPARKLE` (high pedal)
+  - `DNB`: `ROLL` (two-step roller with ghost notes) / `STAB` (jungle off-beat skank) / `RUSH` (3-3-2 run down)
+  - `ACID`: `DRIVE` / `SLIDE` (303 legato slides) / `BOUNCE`
+  - `GROOVE`: `OCTAVE` / `SKIP` (3-3-2) / `WEAVE`
+  - `WILD`: `WALK` / `DOUBLE` / `CHAOS`
+- ✅ The arp draws pitches from a ladder over the current chord (`ARP NOTES`); the D-pad degree is where the pattern starts (neutral = root, `↑` = from the 5th), and can move while it runs. Every step reads the current chord, with bar-locked groove masks, ghost notes, beat-aware accents, and 303 legato slides owned by the style.
+- ✅ Steps fall on the clock's grid at `ARP RATE` (`1/4`, `1/8`, `1/16`, `1/8T`) with the track's swing. Mid-step presses fire step 0 immediately and lock on the following beat; a press within 45 ms of a step counts as that step. With the clock paused the arp keeps its own time.
+- ✅ Each arp step is recorded as an ordinary note (degree, octave, pitch, style gate length) on the arp's own grid.
+- ✅ `REGISTER` (`LOW` C3 / `MID` C4 / `HIGH` C5) shifts the track's voice register live and on playback; `L1/R1` = live octave; `L1 + R1` = arp rate ×2 while held. Notes too high for the voices drop an octave.
+- ✅ Rows: `PATCH` (the sound pool, §6, starting on `SQUARE`), `ARP STYLE`, `ARP NOTES` (`CHORD`, `CHORD 2 OCT`, `7TH`, `7TH 2 OCT`, `SCALE`), `ARP RATE`, `REGISTER`, `FOLLOW`, `PUMP`.
+- ✅ **Stage view (`src/ui/chrome/lead.lua`, `src/ui/chrome/leadsky.lua`):** arp ladder preview (style/notes header, active button, rests, accents, ghost dots, octave jumps, slides) above the **Note Sky** lower display (incoming recorded notes and held-arp steps fly in from the right as stars and burst on the glowing left edge, with a soft sliding hold star while `B` is held and the note letter bottom-left).
 - ✅ Bass ↔ Lead swaps keep the track's notes and grid (undoable like any swap).
 - ✅ Follow lookahead is under half a 1/32 for the Lead (a 1/16 for the Bass), so the arp step before a chord change keeps the old chord.
-- ❓ Arp latch; note length as a row; vibrato on long notes (decide in the Lead/Arp pass). Strumming is its own instrument, Strum (built in lab wave 1).
+- ❓ Arp latch; note length as a row; vibrato on long notes. Strumming is its own instrument, Strum (built in lab wave 1).
 
 ### 7.6 From lab wave 1 ✅ (design notes in [lab/](lab/README.md))
 
@@ -427,7 +435,7 @@ Event = {
 - **Portable C99/C11 DSP core** (`native/src/`): zero heap allocation after `pocki_init` (exact static/arena footprint ~2.71 MB), zero OS/libc/libm calls inside the core, `-ffp-contract=off` for cross-architecture bit-determinism (`aarch64` ↔ `x86_64` ↔ `wasm32`), non-finite input hardening + self-heal (`nan_resets`), and idle/silent-tail gating.
 - **Dual-backend facade** (`src/synth/init.lua`):
   - **Native (`backend_native.lua` + `native_loader.lua`):** loaded via LuaJIT FFI from self-contained `Pockimusi.love` (`libs/<target>/`, detected in `conf.lua` even on Boot 1 so OpenAL stays off on ALSA handhelds) or side-by-side platform libs (`linux-aarch64`, `linux-x86_64`, `windows-x64`, `macos-x86_64`, `macos-aarch64`, `android-aarch64`). Two audio I/O shims: `QueueableSource` (desktop/Android) and `miniaudio.h` ALSA/WASAPI/CoreAudio (RG35XX Plus / low-latency handhelds).
-  - **Handheld audio & startup performance:** async background sound-device open (`pocki_host_start_async()`), Linux `SCHED_FIFO` RT audio thread (`POCKIDSP_RT_PRIO`), ALSA underrun/xrun counting + device logging (`pocki_host_describe()`), configurable `audio_block=N` in `display.txt`, cached C drum bank (`src/synth/drum_bank_cache.lua`), and precompiled LuaJIT bytecode (`build.py --bytecode` + `src/bytecode.lua`).
+  - **Handheld audio & startup performance:** async background sound-device open (`pocki_host_start_async()`), Linux `SCHED_FIFO` RT audio thread (`POCKIDSP_RT_PRIO`), hotplug USB-C headphone / USB audio switching (`POCKIDSP_PREFER_USB=1` opens `default:CARD=<id>`, polls ~1 s, and recovers cleanly on ALSA `-ENODEV` / `DISCONNECTED` without spinning the RT thread), ALSA underrun/xrun counting + device logging (`pocki_host_describe()`), line-buffered `stdout` at the top of `conf.lua` (so `logs/pockimusi.txt` streams live), configurable `audio_block=N` in `display.txt`, cached C drum bank (`src/synth/drum_bank_cache.lua`), and precompiled LuaJIT bytecode (`build.py --bytecode` + `src/bytecode.lua`).
   - **Web (`backend_web.lua` + `web/pockidsp-worklet.js` + `web/pockidsp-bridge.js`):** zero-imports `pockidsp.wasm` (~144 KB) running inside a Web Audio `AudioWorklet` on GitHub Pages with zero `love.js` fork and zero `SharedArrayBuffer`, automatically scaling 44.1/48 kHz browser clocks and falling back to v1 if `AudioWorklet` is unavailable.
   - **V1 fallback (`backend_love.lua`):** kept intact and switchable via `MENU → TESTING` (`AUDIO ENGINE` / `AUDIO SHIM`), with `AUDIO BENCH` (TYPICAL & HEAVY 24-voice stress tests) and `SOUND CHECK` (loudness-matched V1 vs V2 A/B audition with per-sound V2 render-hash invalidation in `src/synth/v2_hashes.lua`).
 - **Synthesis, FX & offline export:**
@@ -617,7 +625,7 @@ Global modes and combos live in `modes.lua` (`Modes.current` is read by the UI);
 2. Bass & Dial feel: Bass face-button articulations; Dial slur vs. re-strike. (§7.3, §7.6)
 3. Chord-follow degree mapping details, especially on borrowed chords. (§5)
 4. Drum chance hits & per-pad tune/level mid-jam ergonomics (active pass on `claude/drums-pass-1796798118`). (§7.1)
-5. Arp latch, Pad latch, and instrument stage-view winners (active passes on synced instrument branches). (§7.4, §7.5)
+5. Arp latch, Pad latch, and remaining instrument stage-view winners (Lead/Arp Note Sky landed in PR #80; other passes active on synced branches). (§7.4, §7.5)
 6. Count-in: to the next bar line (built) or a fixed four beats? (§3.5)
 7. Replace vs. overdub; auto-stop after one pass; **Keep** (Capture MIDI) gesture. (§4, [FUTURE_PLANS.md](FUTURE_PLANS.md) §11c)
 8. Song mode refinement pass: how far Phase M's tape/S-page workflow should evolve before Song `.wav` export. (§10.2)

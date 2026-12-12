@@ -18,7 +18,7 @@ Played on the RG35XX Plus and a laptop with a controller throughout; every phase
 - [x] Colour belongs to the instruments; `CORNERS` layout + moonlit `PLATE` settings pages default; astrolabe and constellation designs
 - [x] Thirteen instruments, track C (the chord lane) with chord-follow, pattern slots A–Z and song mode (Phases A–M below)
 - [x] Audio engine v2 (`native/pockidsp` C99 DSP core + LuaJIT FFI native + `pockidsp.wasm` AudioWorklet on Web): **default everywhere since 2026-11-30**, with sample-accurate timing, 43 real-time pitched patches (including Wave 1 expansion + Custom Synth), 40 hybrid drums, 16 stereo per-track FX, audio-rate pump, lookahead brickwall limiter, offline `.wav` loop export, Sound Check A/B & cross-platform CI packaging (Phase N0–N7 + deep-dive audit #72)
-- [x] RG35XX Plus dedicated appliance OS & USB updater (`image/`, `web/updater/`): mainline Linux 7.3.5 + Mesa Panfrost + Buildroot booting directly into Pockimusi (~5–6 s cold boot), `pocki-powerd` hardware keys + floating OSD, app-side speed pass (handheld MSAA off, background-thread saves, RT audio thread, async sound-device open, LuaJIT bytecode), USB-drive mode on Select, and Web Serial `/updater/` page (final on-device sign-off for headphone jack & off-state charging)
+- [x] RG35XX Plus dedicated appliance OS & USB updater (`image/`, `web/updater/`, shipped in **`v0.3.0`**): mainline Linux 7.3.5 + Mesa Panfrost + Buildroot booting directly into Pockimusi (~5–6 s cold boot, 4× MSAA restored in PR #81), `pocki-powerd` hardware keys + floating OSD + 3.5 mm & USB-C audio volume, hotplug USB-C headphones (`POCKIDSP_PREFER_USB=1` + ALSA disconnect recovery), crash log preservation (`logs/crash.txt`) + auto-restart, app-side speed pass (background-thread saves, RT audio thread, async sound-device open, LuaJIT bytecode, live line-buffered `pockimusi.txt`), USB-drive mode on Select, and Web Serial `/updater/` page (on-device verification of USB-C EarPods, off-state charging & `image/audit-fixes-and-perf` hardening pass next)
 
 ## Decisions so far
 
@@ -111,12 +111,12 @@ Device play (feel, frame rate, boot time, EFX cost, legibility) happens througho
 
 ## Phase F · Lead / Arp ✅ — details in [PHASE_F.md](phases/PHASE_F.md)
 
-- [x] F1 Lead on top of Bass: D-pad degree, `B` held note with glides; patches `SQUARE`, `SAW`, `PLUCK`; rows `PATCH`, `FOLLOW`, `ARP RATE`, `ARP PATTERN`
-- [x] F2 Arp: `A` up, `Y` down, `X` up-down; locked to the clock and swing; rate 1/8, 1/16, 1/8T; `L1 + R1` = rate ×2; each step recorded as a note; follows the chords
+- [x] F1 Lead on top of Bass: D-pad degree, `B` held note with glides; patches `SQUARE`, `SAW`, `PLUCK`; upgraded rows `PATCH`, `ARP STYLE`, `ARP NOTES`, `ARP RATE`, `REGISTER`, `FOLLOW`
+- [x] F2 Arp: `A` / `Y` / `X` play three patterns from the active `ARP STYLE` (`CLASSIC`, `POP`, `DNB`, `ACID`, `GROOVE`, `WILD`) with bar-locked groove masks, ghost notes, beat-aware accents, and 303 legato slides; locked to the clock and swing; rate 1/4, 1/8, 1/16, 1/8T; `L1 + R1` = rate ×2; each step recorded as a note; follows the chords
 - [x] F3 Bass ↔ Lead swaps keep events
-- [x] F4 Stage view: arp ladder + pitch trace
+- [x] F4 Stage view: arp ladder + **Note Sky** lower display (PR #80: flying stars burst on the left edge, sliding hold star, note letter)
 - [x] Instrument colour: tracks are coloured by slot, nothing to add
-- [ ] ❓ Arp latch (not built: hold only). Decide in the Lead/Arp pass
+- [ ] ❓ Arp latch (not built: hold only). Still open
 - [x] Strum: built as its own instrument in lab wave 1. The harp stays one note per button
 
 ## Phase G · Mix & FX finish ✅ — details in [PHASE_G.md](phases/PHASE_G.md)
@@ -161,7 +161,7 @@ Device play (feel, frame rate, boot time, EFX cost, legibility) happens througho
 - [ ] Deck: divider header pass; frame (richer cut corners, or rounded with an ornament); row spacing per instrument; FOCUS lane as a desktop setting
 - [ ] Prune the test switches; keep a few under a look / appearance heading
 - [x] Boot screen on the RG35XX: works since the boot changes of 2026-11-29 (first frame shown while the sounds are made, lighter drawing); on by default
-- [x] Boot time & frame smoothness (2026-12-10, PR #75): C drum bank cached (`drum_bank_cache.lua`), Lua modules precompiled (`build.py --bytecode`), sound device opens asynchronously on a helper thread, autosave/pattern/stats writes run on a background `love.thread`, and handheld MSAA defaults to 0
+- [x] Boot time & frame smoothness (2026-12-10/11, PRs #75, #81): C drum bank cached (`drum_bank_cache.lua`), Lua modules precompiled (`build.py --bytecode`), sound device opens asynchronously on a helper thread, autosave/pattern/stats writes run on a background `love.thread`, and 4× MSAA is restored on handhelds (`display.txt msaa=N` overrides; the frame is CPU-bound and Mali resolves in tile memory)
 - [ ] Readable at 4 bars (about 7 px per step)
 - [ ] Hints only for the held modifier
 - [ ] 💤 Learn-mode toggle: parked, no free button for it
@@ -203,12 +203,13 @@ Device play (feel, frame rate, boot time, EFX cost, legibility) happens througho
 - [x] N7 Cross-platform release CI packaging (`release.yml`, `Pockimusi.sh`), Wobble v2 `NEEDS_BRIGHT` lift, deep-dive audit fixes (#72), and docs (`SPEC.md`, `ROADMAP.md`, `FUTURE_PLANS.md`)
 - [ ] 📱 Remaining live checks: Windows & Android WAV export reachability, browser smoke-check across engines, and final AUDIO BENCH / xrun confirmation on the consolidated appliance image
 
-## Appliance image & USB updater ✅ (merged to `main`; final hardware verification) — details in [APPLIANCE_IMAGE.md](APPLIANCE_IMAGE.md)
+## Appliance image & USB updater ✅ (`v0.3.0` shipped; final hardware checks & hardening) — details in [APPLIANCE_IMAGE.md](APPLIANCE_IMAGE.md)
 
 - [x] Steps 1–3 (PRs #70, #71): hardware inventory, Buildroot 2026.11 `br2-external` tree, mainline U-Boot + Linux 7.3.5 + Mesa Panfrost, LÖVE 11.5 on KMS/DRM, `/sbin/pocki-init` (PID 1), `pocki-powerd`
-- [x] Steps 4–5 (PRs #73, #74, #75): X/Y swap, floating volume/brightness OSD (`src/osd.lua`), first-boot ALSA fix (`conf.lua`), kernel trim + LZ4 + `schedutil` + headphone jack `cldo1` fix, two-stage cached CI, app speed pass (`--bytecode`, async sound-device open, background saves, RT audio thread, handheld MSAA 0)
+- [x] Steps 4–5 (PRs #73, #74, #75): X/Y swap, floating volume/brightness OSD (`src/osd.lua`), first-boot ALSA fix (`conf.lua`), kernel trim + LZ4 + `schedutil` + headphone jack `cldo1` fix, two-stage cached CI, app speed pass (`--bytecode`, async sound-device open, background saves, RT audio thread)
 - [x] USB updater & drive mode (PRs #76, #77, #78): `pocki-usb` + `pocki-usbd` over CDC ACM serial (`/dev/ttyGS0`), Web Serial updater page at `/updater/` (live `.love` push with CRC-32 + restart, A–Z pattern & `.zip` save backup/restore, clipboard log copy), Select-at-boot USB-drive mode
-- [ ] 📱 Final device sign-off on the consolidated `main` card: headphone jack switching, off-state charging, ~5–6 s cold boot, then freeze `image/` for alpha
+- [x] USB-C audio hotplug, crash recovery, live logs & **`v0.3.0` release** (PRs #81, #82): `POCKIDSP_PREFER_USB=1` USB headphone switching + `miniaudio.h` ALSA disconnect fix + `pocki-powerd` USB volume keys, `logs/crash.txt` + auto-restart, 4× MSAA restored on handhelds, live line-buffered `pockimusi.txt`, and first tagged `Pockimusi-RG35XXPlus.img.gz` + GPL `legal-info` release
+- [ ] 📱 Remaining device sign-off & hardening: verify USB-C EarPods hotplug, 4× MSAA frame time, 3.5 mm jack, and off-state charging on `v0.3.0`, then rebase and merge `image/audit-fixes-and-perf` (clean FAT32 unmount, battery/uclamp/Wi-Fi DTS power savings, `pocki-usbd` safety fixes)
 
 ## Phase J · Later
 
@@ -239,7 +240,7 @@ The whole app is in testing, so **every** instrument gets a pass, one at a time:
 - [x] Pad latch: wanted, as part of the Pad revamp (prototyped on `claude/project-thread-p1b09e`)
 - [x] Default slots: **Drums · Bass · Lead/Arp · Pad** (landed in PR #67)
 - [ ] Patch wave by part, brass first (MUSICAL_PARTS §7.3; Wave 1 landed in PR #66)
-- [ ] A pass per instrument: Drums (in branch `claude/drums-pass-1796798118`) · Hand Drums · Breaks (in `claude/breaks-looks`) · Chord Harp (needs a full revamp) · Strum · Bass · Roller & Wobble (stage art in `claude/project-thread-ewgde0`) · Pad (revamp in `claude/project-thread-p1b09e`) · Lead/Arp (Note Sky & styles in `claude/project-thread-3ijpcd`) · Dial · Slide · Valves
+- [ ] A pass per instrument: **Lead/Arp** ✅ (POP/DNB styles, `ARP NOTES`, `REGISTER`, and Note Sky merged in PR #80) · Drums (in branch `claude/drums-pass-1796798118`) · Hand Drums · Breaks (in `claude/breaks-looks`) · Chord Harp (needs a full revamp) · Strum · Bass (in `claude/project-thread-osw93u`) · Roller & Wobble (stage art in `claude/project-thread-ewgde0`) · Pad (revamp in `claude/project-thread-p1b09e`) · Dial · Slide · Valves
 - [x] Library size: thirteen is fine. Instruments may be upgraded or swapped out during the passes
 - [ ] ❓ Group colours (PHASE_L): revisit after the visual work
 
@@ -247,8 +248,8 @@ The whole app is in testing, so **every** instrument gets a pass, one at a time:
 
 ## Immediate plan
 
-1. **Appliance image hardware sign-off** 📱 ([APPLIANCE_IMAGE.md](APPLIANCE_IMAGE.md)): confirm headphones, off-state charging, USB Web Updater, and ~5–6 s cold boot on the consolidated `main` card, then pause OS/boot-time tuning and iterate via USB-C `.love` pushes.
-2. **Instrument passes** 🔧: playtest the synced instrument branches (`Drums`, `Pad`, `Lead/Arp`, `Breaks`, `Wobble/Roller`) on device via the USB updater, pick winners (dropping `LOOK (TEST)` rows), merge into `main`, then tackle the Chord Harp and Valves revamps.
-3. **Onboarding (Phase O)** 🔧 ([PHASE_O.md](phases/PHASE_O.md)): build the UI-native first-run coach (`O6`, bar-synced lights + floor hints, no pop-up tutorial walls), hand-built demo loop on Pattern A (`O7`), menu split (`O5`), prune settled `TESTING` switches, and run the unwatched friend hand-off test (`O8`).
+1. **Device verification (`v0.3.0`) & appliance image hardening** 📱 ([APPLIANCE_IMAGE.md](APPLIANCE_IMAGE.md)): confirm USB-C headphones hotplug/unplug, 4× MSAA frame time, 3.5 mm jack, off-state charging, and live `/updater/` logs on the `v0.3.0` card, then rebase and land `image/audit-fixes-and-perf` (clean FAT32 unmount, battery/uclamp/Wi-Fi DTS efficiency, `pocki-usbd` hardening) before pausing OS work and iterating via USB-C `.love` pushes.
+2. **Remaining instrument passes** 🔧: playtest the synced instrument branches (`Drums`, `Pad`, `Bass`, `Breaks`, `Wobble/Roller`) on device via the USB updater, pick winners (dropping `LOOK (TEST)` rows), merge into `main`, then tackle the Chord Harp and Valves revamps.
+3. **Onboarding (Phase O) → `v0.4.0` Friends Alpha** 🔧 ([PHASE_O.md](phases/PHASE_O.md)): build the UI-native first-run coach (`O6`, bar-synced lights + floor hints, no pop-up tutorial walls), hand-built demo loop on Pattern A (`O7`), menu split (`O5`), prune settled `TESTING` switches, and run the unwatched friend hand-off test (`O8`).
 4. **Song mode pass** (the user's own): refine Phase M once the core instruments and onboarding are settled.
 5. **Candidates after alpha:** Keep (Capture MIDI, [FUTURE_PLANS.md](FUTURE_PLANS.md) §11c), MIDI export, optional `.wav` sample loading.
