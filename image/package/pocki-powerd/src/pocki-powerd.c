@@ -3,7 +3,8 @@
  *
  *   Power key (PMIC), held  save and turn off: SIGTERM to LÖVE (Pockimusi
  *   for 0.5 s               saves on quit), wait up to 5 s, then PID 1 powers off
- *   Volume +/-              speaker/headphone level (ALSA "Line Out")
+ *   Volume +/-              speaker/headphone level (ALSA "Line Out"), and
+ *                           a USB sound card's level when one is plugged in
  *   Menu + volume +/-       screen brightness
  *   Battery <= 3 %, not     same as the power key
  *   charging
@@ -60,6 +61,8 @@ static int brightness = 60;  /* percent */
 static int menu_down;
 static int dirty;
 static snd_mixer_t *mixer;
+static snd_mixer_t *usb_mixer;   /* a USB sound card's mixer, or NULL */
+static int usb_card = -1;        /* its card number */
 static unsigned osd_seq;
 
 /* hold-to-repeat for the volume keys, and the power key hold */
@@ -137,6 +140,8 @@ static snd_mixer_elem_t *mixer_elem(const char *name)
 	return snd_mixer_find_selem(mixer, sid);
 }
 
+static void apply_usb_volume(void);
+
 static void apply_volume(void)
 {
 	snd_mixer_elem_t *e = mixer_elem(VOL_CTL);
@@ -145,6 +150,85 @@ static void apply_volume(void)
 	snd_mixer_selem_set_playback_volume_all(e, volume);
 	if (snd_mixer_selem_has_playback_switch(e))
 		snd_mixer_selem_set_playback_switch_all(e, volume > 0);
+	apply_usb_volume();
+}
+
+/* The first USB sound card (USB-C headphones/adapter), or -1. Pockimusi
+ * plays through it when there is one (POCKIDSP_PREFER_USB). */
+static int find_usb_card(void)
+{
+	char path[64];
+	int c;
+	for (c = 0; c < 8; c++) {
+		snprintf(path, sizeof(path), "/proc/asound/card%d/usbid", c);
+		if (access(path, F_OK) == 0)
+			return c;
+	}
+	return -1;
+}
+
+/* Its playback volume: the first control with its own playback volume
+ * ("PCM", "Headset", "Headphone"...); skips "Sidetone" (mic monitoring) */
+static snd_mixer_elem_t *usb_volume_elem(void)
+{
+	snd_mixer_elem_t *e;
+	if (!usb_mixer)
+		return NULL;
+	for (e = snd_mixer_first_elem(usb_mixer); e; e = snd_mixer_elem_next(e)) {
+		if (!snd_mixer_selem_is_active(e) ||
+		    !snd_mixer_selem_has_playback_volume(e) ||
+		    snd_mixer_selem_has_common_volume(e) ||
+		    strstr(snd_mixer_selem_get_name(e), "Sidetone"))
+			continue;
+		return e;
+	}
+	return NULL;
+}
+
+/* Same curve as the codec's Line Out: 1.5 dB a step, top step 0 dB */
+static void apply_usb_volume(void)
+{
+	snd_mixer_elem_t *e = usb_volume_elem();
+	long lo, hi;
+	if (!e)
+		return;
+	if (snd_mixer_selem_set_playback_dB_all(e, (long)(volume - VOL_MAX) * 150, -1) < 0 &&
+	    snd_mixer_selem_get_playback_volume_range(e, &lo, &hi) == 0)
+		snd_mixer_selem_set_playback_volume_all(e, lo + (hi - lo) * volume / VOL_MAX);
+	if (snd_mixer_selem_has_playback_switch(e))
+		snd_mixer_selem_set_playback_switch_all(e, volume > 0);
+}
+
+/* Called often: notices a USB card coming and going, and sets its level */
+static void check_usb_card(void)
+{
+	char name[16];
+	int c = find_usb_card();
+	if (c == usb_card)
+		return;
+	if (usb_mixer) {
+		snd_mixer_close(usb_mixer);
+		usb_mixer = NULL;
+	}
+	usb_card = c;
+	if (c < 0) {
+		fprintf(stderr, "pocki-powerd: USB sound card gone\n");
+		return;
+	}
+	snprintf(name, sizeof(name), "hw:%d", c);
+	if (snd_mixer_open(&usb_mixer, 0) < 0)
+		return;
+	if (snd_mixer_attach(usb_mixer, name) < 0 ||
+	    snd_mixer_selem_register(usb_mixer, NULL, NULL) < 0 ||
+	    snd_mixer_load(usb_mixer) < 0) {
+		snd_mixer_close(usb_mixer);
+		usb_mixer = NULL;
+		usb_card = -1;   /* try again next time (the card may still be settling) */
+		return;
+	}
+	fprintf(stderr, "pocki-powerd: USB sound card %d, volume control '%s'\n", c,
+		usb_volume_elem() ? snd_mixer_selem_get_name(usb_volume_elem()) : "(none)");
+	apply_usb_volume();
 }
 
 /* Headphones in: turn the "Speaker" pin off. The codec then drops the
@@ -363,7 +447,7 @@ static int next_timeout(void)
 	if (power_down_at && (due < 0 || power_down_at + POWER_HOLD_MS < due))
 		due = power_down_at + POWER_HOLD_MS;
 	if (due < 0)
-		return 5000;
+		return 1000;   /* also how soon a USB sound card is noticed */
 	return due > now ? (int)(due - now) : 0;
 }
 
@@ -502,6 +586,7 @@ int main(int argc, char **argv)
 			}
 		}
 		run_timers();
+		check_usb_card();
 		now = time(NULL);
 		if (dirty && now - last_change >= 3)
 			save_settings();

@@ -130,6 +130,40 @@ static void pocki_ma_notification(const ma_device_notification *pNotification) {
     }
 }
 
+#ifdef POCKI_RT_AUDIO
+/* POCKIDSP_PREFER_USB=1 (the handheld image sets it): play through a USB
+ * sound card (USB-C headphones or adapter) whenever one is plugged in, and
+ * move to it or back while running. Desktops leave the choice to the OS. */
+#include <unistd.h>
+static int g_prefer_usb = -1;      /* -1 not read yet */
+static char g_card[32];            /* ALSA id of the USB card in use, "" default */
+static uint32_t g_usb_check = 0u;
+
+static int pocki_prefer_usb(void) {
+    if (g_prefer_usb < 0) {
+        const char *env = getenv("POCKIDSP_PREFER_USB");
+        g_prefer_usb = env && *env && *env != '0';
+    }
+    return g_prefer_usb;
+}
+
+/* ALSA id of the first USB sound card, or "" */
+static void pocki_usb_card(char *out, size_t len) {
+    out[0] = '\0';
+    for (int c = 0; c < 8; c++) {
+        char path[64];
+        snprintf(path, sizeof path, "/proc/asound/card%d/usbid", c);
+        if (access(path, F_OK) != 0) continue;
+        snprintf(path, sizeof path, "/proc/asound/card%d/id", c);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        if (fgets(out, (int)len, f)) out[strcspn(out, "\r\n")] = '\0';
+        fclose(f);
+        if (out[0]) return;
+    }
+}
+#endif
+
 static int pocki_host_open(PockiEngine *eng, float sample_rate, uint32_t period_frames) {
     atomic_store_explicit(&g_engine, eng, memory_order_release);
     g_sample_rate = sample_rate > 0.0f ? sample_rate : 44100.0f;
@@ -146,7 +180,24 @@ static int pocki_host_open(PockiEngine *eng, float sample_rate, uint32_t period_
     cfg.notificationCallback = pocki_ma_notification;
 
     atomic_store_explicit(&g_rt_prio, -1, memory_order_release);
-    if (ma_device_init(pocki_context(), &cfg, &g_device) != MA_SUCCESS) {
+    int ok = 0;
+#ifdef POCKI_RT_AUDIO
+    g_card[0] = '\0';
+    if (pocki_prefer_usb()) {
+        char card[32];
+        pocki_usb_card(card, sizeof card);
+        if (card[0]) {
+            ma_device_id id;
+            memset(&id, 0, sizeof id);
+            snprintf(id.alsa, sizeof id.alsa, "default:CARD=%s", card);
+            cfg.playback.pDeviceID = &id;
+            ok = ma_device_init(pocki_context(), &cfg, &g_device) == MA_SUCCESS;
+            cfg.playback.pDeviceID = NULL;
+            if (ok) snprintf(g_card, sizeof g_card, "%s", card);
+        }
+    }
+#endif
+    if (!ok && ma_device_init(pocki_context(), &cfg, &g_device) != MA_SUCCESS) {
         return 0;
     }
     /* Clear stop/restart flags BEFORE starting so immediate reroute/stop
@@ -276,6 +327,22 @@ int pocki_host_poll(void) {
     if (!eng) return 0;
 
     if (atomic_load_explicit(&g_running, memory_order_acquire)) {
+#ifdef POCKI_RT_AUDIO
+        /* about once a second (the app polls every frame): a USB sound card
+         * plugged in or pulled out moves the sound */
+        if (pocki_prefer_usb() && ++g_usb_check >= 60u) {
+            char card[32];
+            g_usb_check = 0u;
+            pocki_usb_card(card, sizeof card);
+            if (strcmp(card, g_card) != 0) {
+                atomic_store_explicit(&g_stopping, 1, memory_order_release);
+                ma_device_uninit(&g_device);
+                atomic_store_explicit(&g_running, 0, memory_order_release);
+                g_retry_countdown = 0u;
+                return pocki_host_open(eng, g_sample_rate, g_period_frames);
+            }
+        }
+#endif
         if (!atomic_exchange(&g_need_restart, 0)) return 0;
         /* Try lightweight start first; if rerouted/lost, tear down and reopen */
         if (ma_device_is_started(&g_device)) return 1;
@@ -309,8 +376,13 @@ const char *pocki_host_describe(void) {
     char rtText[32];
     if (rt > 0) snprintf(rtText, sizeof rtText, "real-time %d", rt);
     else snprintf(rtText, sizeof rtText, "%s", rt == 0 ? "normal priority" : "priority not set yet");
-    snprintf(g_describe, sizeof g_describe, "%s %u Hz %s, %u x %u frames (%.1f ms), %s",
-             ma_get_backend_name(g_device.pContext->backend), (unsigned)rate,
+    const char *card = "";
+#ifdef POCKI_RT_AUDIO
+    card = g_card;
+#endif
+    snprintf(g_describe, sizeof g_describe, "%s%s%s %u Hz %s, %u x %u frames (%.1f ms), %s",
+             ma_get_backend_name(g_device.pContext->backend), card[0] ? " USB " : "", card,
+             (unsigned)rate,
              ma_get_format_name(g_device.playback.internalFormat), (unsigned)periods, (unsigned)period,
              rate ? 1000.0 * (double)period * (double)periods / (double)rate : 0.0, rtText);
     return g_describe;
