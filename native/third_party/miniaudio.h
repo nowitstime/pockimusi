@@ -28356,6 +28356,9 @@ static ma_result ma_device_wait__alsa(ma_device* pDevice, ma_snd_pcm_t* pPCM, st
             ma_snd_pcm_state_t state = ((ma_snd_pcm_state_proc)pDevice->pContext->alsa.snd_pcm_state)(pPCM);
             if (state == MA_SND_PCM_STATE_XRUN) {
                 /* The PCM is in a xrun state. This will be recovered from at a higher level. We can disregard this. */
+            } else if (state == MA_SND_PCM_STATE_DISCONNECTED) {
+                /* Pockimusi: the card is gone (USB unplugged); don't spin on it. */
+                return MA_NO_DEVICE;
             } else {
                 ma_log_postf(ma_device_get_log(pDevice), MA_LOG_LEVEL_WARNING, "[ALSA] POLLERR detected. status = %d\n", ((ma_snd_pcm_state_proc)pDevice->pContext->alsa.snd_pcm_state)(pPCM));
             }
@@ -28486,12 +28489,17 @@ static ma_result ma_device_write__alsa(ma_device* pDevice, const void* pFrames, 
                 }
 
                 continue;   /* Try writing again. */
+            } else {
+                /* Pockimusi: any other error (-ENODEV when a USB card is pulled out, -ESTRPIPE...)
+                   used to loop here forever on the real-time audio thread. Stop the device instead;
+                   the app reopens on whatever card is there. */
+                return ma_result_from_errno((int)-resultALSA);
             }
         }
     }
 
     if (pFramesWritten != NULL) {
-        *pFramesWritten = resultALSA;
+        *pFramesWritten = resultALSA > 0 ? (ma_uint32)resultALSA : 0;  /* Pockimusi: never a negative count */
     }
 
     return MA_SUCCESS;

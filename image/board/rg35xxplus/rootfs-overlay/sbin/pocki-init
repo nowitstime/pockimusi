@@ -229,12 +229,27 @@ while true; do
     wait "$POWERD" 2>/dev/null
     status=0
   fi
-  # Quitting from the app turns the device off, like the power button. After
-  # a crash, show the end of its log for a while first (logs/pockimusi.txt).
-  if [ "$status" != 0 ]; then
+  # A crash: keep its log (the next start empties pockimusi.txt) in
+  # logs/crash.txt, show the end of it, and start Pockimusi again. Three
+  # crashes within two minutes: leave the message up for 20 s and turn off.
+  if [ "$status" != 0 ] && [ ! -e /run/poweroff ]; then
+    { echo "=== Pockimusi stopped (exit $status) at $(cut -d' ' -f1 /proc/uptime) s uptime ==="
+      cat "$LOGDIR/pockimusi.txt"
+      echo "=== dmesg (end) ==="; dmesg | tail -n 60
+    } > "$LOGDIR/crash.txt" 2>&1
+    sync
     { printf '\033[2J\033[H'; echo "Pockimusi stopped (exit $status):"; tail -n 20 "$LOGDIR/pockimusi.txt"; } > /dev/tty1
+    NOW=$(cut -d' ' -f1 /proc/uptime); NOW=${NOW%.*}
+    CRASHES="$(for t in $CRASHES; do [ $((NOW - t)) -lt 120 ] && echo "$t"; done) $NOW"
+    if [ $(echo $CRASHES | wc -w) -lt 3 ]; then
+      sleep 5
+      echo "Starting again..." > /dev/tty1
+      printf '\033[2J' > /dev/tty1
+      continue
+    fi
     sleep 20
   fi
+  # Quitting from the app turns the device off, like the power button.
   echo "Turning off..." > /dev/tty1
   kill "$POWERD" 2>/dev/null; wait "$POWERD" 2>/dev/null
   sync
