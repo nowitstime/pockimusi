@@ -27,7 +27,7 @@ make -C /tmp/buildroot-2026.11 BR2_EXTERNAL=$PWD/image O=$PWD/image-out all
 # -> image-out/images/pockimusi-rg35xxplus.img
 ```
 
-Downloads and target ccache go to `.buildroot-dl/` and `.buildroot-ccache/` at the repo root. *(Splitting CI into a cached base OS build + fast repack step is tracked in Step 4.2 of [docs/APPLIANCE_IMAGE.md](../docs/APPLIANCE_IMAGE.md).)*
+Downloads and target ccache go to `.buildroot-dl/` and `.buildroot-ccache/` at the repo root.
 
 ## CI
 
@@ -47,7 +47,7 @@ Use a **spare** microSD card. Your muOS card stays as it is: going back is just 
      - **Volume +/-:** steps `Line Out` (0–31).
      - **Menu + Volume +/-:** screen brightness in 10 % steps (5–100 %).
      - **Low battery (≤ 3 %, not charging):** saves and turns off.
-     - **Headphones:** the speaker turns off while headphones are plugged in.
+     - **Headphones:** the speaker turns off while 3.5 mm headphones are plugged in; USB-C headphones / USB sound cards switch automatically on plug/unplug (`POCKIDSP_PREFER_USB=1`) and follow the hardware volume keys (1.5 dB steps).
      - Volume and brightness are saved in `POCKIMUSI/conf/system.txt`; daemon log is `POCKIMUSI/logs/powerd.txt`.
    - **Time zone:** put a POSIX TZ string in `POCKIMUSI/conf/timezone.txt`, e.g. `CST6CDT,M3.2.0,M11.1.0` for US Central (no file: UTC). Pockimusi uses it for "saved at" times and per-day stats.
    - **Debugging:** `POCKIMUSI/logs/perf.txt` has CPU/GPU speed, temperature and `top` 10 s and 30 s after launch. With the word `strace` in `POCKIMUSI/conf/debug.txt`, the app's start is traced to `logs/strace.txt`.
@@ -56,7 +56,7 @@ Use a **spare** microSD card. Your muOS card stays as it is: going back is just 
    - **USB-drive mode (`pocki-usb`):** hold **Select** while pressing power. The screen says *USB drive mode*; connect the USB-C port to a computer and `POCKIMUSI` opens as a removable drive. Copy files, then **eject** it on the computer (or press **Start**) and the device carries on into the game.
    - **Web updater (USB cable):** 3 s after launch the USB-C port also becomes a USB serial device (CDC ACM, "Pockimusi"; no driver needed on Windows 10+, macOS or Linux) answered by `pocki-usbd`. Open the updater page (`web/updater/index.html`, on GitHub Pages at `/updater/`) in Chrome or Edge, click **Connect**, and drop in a `Pockimusi.love` or press **Send latest from GitHub**. The file is checked (CRC-32), the game is stopped (it saves on quit), the file goes in, and the game starts again: no reboot. The same page backs up, restores and deletes saves (`conf/love/pockimusi/`). Log: `POCKIMUSI/logs/usb.txt`. With no cable it uses no CPU.
    - **Saves & shader cache:** `POCKIMUSI/conf/love/pockimusi/` (saves) and `POCKIMUSI/cache/mesa/` (Mesa shader cache so boots after the first skip shader compiles).
-   - **Logs:** `POCKIMUSI/logs/boot.txt` (system + `dmesg`, plus boot times counted from power-on and from kernel start), `POCKIMUSI/logs/pockimusi.txt` (app output), and `POCKIMUSI/logs/powerd.txt` (system keys daemon). If the app exits with an error, the tail of its log stays on screen for 20 s before powering off.
+   - **Logs & crash recovery:** `POCKIMUSI/logs/boot.txt` (system + `dmesg`, plus boot times counted from power-on and from kernel start), `POCKIMUSI/logs/pockimusi.txt` (app output, line-buffered live so `/updater/` can copy it while running), and `POCKIMUSI/logs/powerd.txt` (system keys daemon). After a crash, `pocki-init` saves `POCKIMUSI/logs/crash.txt` (app log + `dmesg` tail), shows the tail on screen for 5 s, and restarts Pockimusi (3 crashes within 2 minutes hold the message for 20 s and power off).
 
 If the screen stays black: wait 30 s, hold power ~10 s to force off, and check `POCKIMUSI/logs/boot.txt` on a PC.
 

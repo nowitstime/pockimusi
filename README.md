@@ -22,7 +22,7 @@ Pockimusi (*POCK-ee-MOO-see*) is built for jamming on a retro handheld (like the
 - **Zero-sample procedural Audio Engine v2** — a portable, allocation-free C99/C11 DSP core (`native/pockidsp`, loaded via LuaJIT FFI natively and `pockidsp.wasm` AudioWorklet on Web) synthesizing **43 pitched patches** (including a per-track Custom Synth) and **40 hybrid drums** live with sample-accurate timing, audio-rate kick pump, and a 2 ms lookahead brickwall limiter.
 - **4 swappable per-track stereo FX slots** — pick any 4 of **16 stereo effects** per track (`TONE`, `LOW CUT`, `RADIO`, `DRIVE`, `PUNCH`, `CHORUS`, `FLANGE`, `RING`, `ECHO`, `SPACE`, `CRUSH`, `TAPE`, `PHASER`, `TREMOLO`, `GATE`, `SHIMMER`) plus live master punch-in FX on `R2`.
 - **Living pattern slots A–Z, Song Mode & `.wav` loop export** — autosaves continuously on a background thread, switches/queues patterns seamlessly without stopping the clock, records full song performances (mutes, switches, fades, FX, overdubs), and renders deterministic 16/24-bit stereo `.wav` loops offline.
-- **Dedicated RG35XX Plus Appliance OS & USB Web Updater** — boot straight from power-off into Pockimusi in ~5–6 seconds on mainline Linux + Mesa Panfrost with dedicated power/volume/brightness keys (no stray OS hotkeys), and update the app, back up/restore saves & patterns, or grab logs over a single USB-C cable from Chrome/Edge.
+- **Dedicated RG35XX Plus Appliance OS & USB Web Updater** — boot straight from power-off into Pockimusi in ~5–6 seconds on mainline Linux + Mesa Panfrost with dedicated power/volume/brightness keys (no stray OS hotkeys), 3.5 mm and hotplug USB-C headphone support, automatic crash recovery (`logs/crash.txt`), and live `.love` updates, save/pattern backups, and real-time log capture over a single USB-C cable from Chrome/Edge.
 
 ---
 
@@ -34,7 +34,7 @@ Pockimusi (*POCK-ee-MOO-see*) is built for jamming on a retro handheld (like the
 | **Bass** | **Bass** · **Roller** · **Wobble** | Held-note synth with glides/bends & articulations; pitched note-repeat roller; beat-locked filter wobble |
 | **Chords** | **Chord Harp** · **Strum** | 9-chord D-pad map + 4 individual strings; thumb-chosen chord voicings strummed on the shoulders |
 | **Texture** | **Pad** | Sustained 4-voicing chord beds with live D-pad brightness and movement |
-| **Lead** | **Lead/Arp** · **Dial** · **Slide** · **Valves** | Held melody + clock-locked arpeggiator; 8-position thumb-roll scale dial; continuous pitch slide; brass-style valve fingering |
+| **Lead** | **Lead/Arp** · **Dial** · **Slide** · **Valves** | Held melody + 6-style clock-locked arpeggiator (`CLASSIC`, `POP`, `DNB`, `ACID`, `GROOVE`, `WILD`) with Note Sky display; 8-position thumb-roll scale dial; continuous pitch slide; brass-style valve fingering |
 
 *(Plus **Track C**, the built-in silent chord lane with live/stepped writing and a progression stamp wheel.)*
 
@@ -46,19 +46,19 @@ Pockimusi (*POCK-ee-MOO-see*) is built for jamming on a retro handheld (like the
 Open [**nowitstime.github.io/pockimusi**](https://nowitstime.github.io/pockimusi/) with a USB/Bluetooth gamepad or keyboard. Powered by Audio Engine v2 (`pockidsp.wasm` + Web Audio `AudioWorklet`) with automatic WebAudio v1 fallback on older browsers.
 
 ### 2. Dedicated RG35XX Plus Appliance SD Image
-Turn an Anbernic RG35XX Plus into a single-purpose pocket instrument on a spare microSD card:
-- **Mainline Linux 7.3.5 + Mesa Panfrost + Buildroot** booting straight into Pockimusi in **~5–6 seconds** with a read-only LZ4 squashfs rootfs and writable `POCKIMUSI` FAT32 data partition.
-- **Hardware keys (`pocki-powerd`)**: hold Power to save and shut down cleanly, Volume ± and Menu + Volume ± with an on-screen floating OSD, headphone jack routing, and automatic save + power-off at ≤ 3 % battery.
-- **USB Web Updater (`/updater/`)**: plug the USB-C port into a computer and open [**nowitstime.github.io/pockimusi/updater/**](https://nowitstime.github.io/pockimusi/updater/) in Chrome or Edge to push the latest `Pockimusi.love` live (CRC-32 checked, automatic save & restart, no reboot), manage A–Z patterns and `.zip` save backups, or copy device logs.
+Turn an Anbernic RG35XX Plus into a single-purpose pocket instrument on a spare microSD card — download `Pockimusi-RG35XXPlus.img.gz` from [**v0.3.0 / GitHub Releases**](https://github.com/nowitstime/pockimusi/releases/latest):
+- **Mainline Linux 7.3.5 + Mesa Panfrost + Buildroot** booting straight into Pockimusi in **~5–6 seconds** with a read-only LZ4 squashfs rootfs, 4× MSAA graphics, and writable `POCKIMUSI` FAT32 data partition.
+- **Hardware keys & audio (`pocki-powerd`)**: hold Power to save and shut down cleanly, Volume ± and Menu + Volume ± with an on-screen floating OSD, 3.5 mm headphone jack switching, hotplug **USB-C headphones / USB audio** (with hardware volume-key control), automatic crash recovery (`logs/crash.txt` + auto-restart), and automatic save + power-off at ≤ 3 % battery.
+- **USB Web Updater (`/updater/`)**: plug the USB-C port into a computer and open [**nowitstime.github.io/pockimusi/updater/**](https://nowitstime.github.io/pockimusi/updater/) in Chrome or Edge to push the latest `Pockimusi.love` live (CRC-32 checked, automatic save & restart, no reboot), manage A–Z patterns and `.zip` save backups, or copy live device logs while the app runs.
 - **USB-drive mode**: hold **Select** while powering on to mount `POCKIMUSI` as a removable USB drive; eject or press **Start** to continue into Pockimusi.
 
 See [image/README.md](image/README.md) for flashing instructions and [docs/APPLIANCE_IMAGE.md](docs/APPLIANCE_IMAGE.md) for the OS architecture.
 
 ### 3. PortMaster (muOS, Knulli, etc.)
-Download the PortMaster `.zip` from [**GitHub Releases**](https://github.com/nowitstime/pockimusi/releases) (or drop the latest `Pockimusi.love` from [**Latest build**](https://github.com/nowitstime/pockimusi/releases/tag/latest-build) into your existing port folder).
+Download `Pockimusi-portmaster.zip` from [**GitHub Releases**](https://github.com/nowitstime/pockimusi/releases/latest) (or drop the latest `Pockimusi.love` from [**Latest build**](https://github.com/nowitstime/pockimusi/releases/tag/latest-build) into your existing port folder).
 
 ### 4. Desktop & Android
-Grab prebuilt packages for **Windows (`.exe`)**, **Linux / Steam Deck (`.AppImage`)**, **macOS (`.app`)**, or the universal self-contained **`Pockimusi.love`** (includes native DSP libraries for all 6 platforms + precompiled LuaJIT bytecode) from [**GitHub Releases**](https://github.com/nowitstime/pockimusi/releases).
+Grab prebuilt packages from [**GitHub Releases**](https://github.com/nowitstime/pockimusi/releases/latest) (starting with **`v0.3.0`** for Audio Engine v2): **Windows (`Pockimusi-win64.zip`)**, **Linux / Steam Deck (`Pockimusi-linux-x86_64.AppImage`)**, **macOS (`Pockimusi-macos.zip`)**, or the universal self-contained **`Pockimusi.love`** (includes native DSP libraries for all 6 platforms + precompiled LuaJIT bytecode).
 
 ---
 
@@ -92,7 +92,7 @@ love pockimusi
 # Build & test native C99 DSP core + all 7 cross-compiled targets (requires Zig 0.14.1)
 (cd native && zig build test bench libs)
 
-# Run the headless Lua test suite (712 tests; POCKIDSP_REQUIRED=1 enforces native v2 FFI tests)
+# Run the headless Lua test suite (715 tests; POCKIDSP_REQUIRED=1 enforces native v2 FFI tests)
 POCKIDSP_REQUIRED=1 luajit tests/run.lua
 
 # Run Web WASM AudioWorklet & Bridge tests (requires Node 20+)
