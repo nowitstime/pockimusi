@@ -1,6 +1,11 @@
 -- Pockimusi — LÖVE (Love2D 11.x) Configuration
 -- Target: Anbernic RG35XX Plus (640x480 4:3 IPS) & Desktop PC
 
+-- Log lines reach logs/pockimusi.txt as they're printed, so the updater page
+-- can copy the log while the game runs. C only honours setvbuf before the
+-- first output, and the first print happens below, so this must stay first.
+if io and io.stdout and io.stdout.setvbuf then io.stdout:setvbuf("line") end
+
 -- Boot timeline (src/boottime.lua): the device's uptime when LÖVE first runs
 -- Lua, and again when love.conf is done (the window opens after that)
 local function uptimeNow()
