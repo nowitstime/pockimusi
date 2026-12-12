@@ -101,21 +101,11 @@ pocki-powerd "$DATA" > "$LOGDIR/powerd.txt" 2>&1 &
 POWERD=$!
 
 # ---- USB audio ---------------------------------------------------------------
-# A USB-C headphone adapter plugged in at boot gets the sound: alsa-lib's
-# "default" device follows ALSA_CARD. The port only turns host (an "a_" mode)
-# when something is plugged in, and then the device needs a moment to show up.
-usb_audio_card() {
-  for c in /proc/asound/card[0-9]*; do
-    [ -e "$c/usbid" ] && { cat "$c/id"; return; }
-  done
-}
-case $(cat /sys/devices/platform/soc/5100000.usb/musb-hdrc.*/mode 2>/dev/null) in
-  a_*) for i in $(seq 20); do
-         ALSA_CARD=$(usb_audio_card); [ -n "$ALSA_CARD" ] && break
-         sleep 0.1
-       done ;;
-esac
-[ -n "$ALSA_CARD" ] && export ALSA_CARD || unset ALSA_CARD
+# USB-C headphones or a USB sound card: Pockimusi's audio library plays through
+# one whenever it's plugged in, and moves to it or back while running (the
+# card shows up about a second after power-on, after the launch, so a check
+# here was too early). pocki-powerd's volume keys set its level too.
+export POCKIDSP_PREFER_USB=1
 
 # ---- Boot log (in the background, so it doesn't hold up the launch) -----------
 TL=$(cut -d' ' -f1 /proc/uptime)
@@ -136,7 +126,6 @@ PL=$(pocki-powerd --since-power-on 2>/dev/null)
   echo; echo "### sound";      cat /proc/asound/cards; amixer -c 0 scontents 2>&1
   echo; echo "### usb";        for d in /sys/bus/usb/devices/*; do [ -e "$d/idVendor" ] && echo "$(basename "$d") $(cat "$d/idVendor"):$(cat "$d/idProduct") $(cat "$d/product" 2>/dev/null)"; done
   for m in /sys/devices/platform/soc/5100000.usb/musb-hdrc.*/mode; do echo "musb mode: $(cat "$m" 2>/dev/null)"; done
-  echo "ALSA_CARD=${ALSA_CARD:-(built-in codec)}"
   echo; echo "### battery";    cat /sys/class/power_supply/battery/capacity 2>&1
   echo; echo "### dmesg";      dmesg
 } > "$LOG" 2>&1
@@ -240,12 +229,27 @@ while true; do
     wait "$POWERD" 2>/dev/null
     status=0
   fi
-  # Quitting from the app turns the device off, like the power button. After
-  # a crash, show the end of its log for a while first (logs/pockimusi.txt).
-  if [ "$status" != 0 ]; then
+  # A crash: keep its log (the next start empties pockimusi.txt) in
+  # logs/crash.txt, show the end of it, and start Pockimusi again. Three
+  # crashes within two minutes: leave the message up for 20 s and turn off.
+  if [ "$status" != 0 ] && [ ! -e /run/poweroff ]; then
+    { echo "=== Pockimusi stopped (exit $status) at $(cut -d' ' -f1 /proc/uptime) s uptime ==="
+      cat "$LOGDIR/pockimusi.txt"
+      echo "=== dmesg (end) ==="; dmesg | tail -n 60
+    } > "$LOGDIR/crash.txt" 2>&1
+    sync
     { printf '\033[2J\033[H'; echo "Pockimusi stopped (exit $status):"; tail -n 20 "$LOGDIR/pockimusi.txt"; } > /dev/tty1
+    NOW=$(cut -d' ' -f1 /proc/uptime); NOW=${NOW%.*}
+    CRASHES="$(for t in $CRASHES; do [ $((NOW - t)) -lt 120 ] && echo "$t"; done) $NOW"
+    if [ $(echo $CRASHES | wc -w) -lt 3 ]; then
+      sleep 5
+      echo "Starting again..." > /dev/tty1
+      printf '\033[2J' > /dev/tty1
+      continue
+    fi
     sleep 20
   fi
+  # Quitting from the app turns the device off, like the power button.
   echo "Turning off..." > /dev/tty1
   kill "$POWERD" 2>/dev/null; wait "$POWERD" 2>/dev/null
   sync

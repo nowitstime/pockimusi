@@ -110,9 +110,10 @@ local function wantsNativeMiniaudio()
     return false
 end
 
--- Window MSAA: 4x smooths shape edges on desktops and phones. On a Linux
--- handheld (started by its launcher, which sets POCKIMUSI_UP0) the small GPU
--- pays for every edge sample and the resolve each frame, so it is off there.
+-- Window MSAA: 4x smooths shape edges everywhere, the handheld included: the
+-- frame there is CPU-bound, and a tile-based GPU like the RG35XX Plus's Mali
+-- keeps the extra samples in on-chip tile memory, so 4x costs little. (It was
+-- off on Linux handhelds for a while; the jagged edges weren't worth it.)
 -- display.txt "msaa=0|2|4" picks it anywhere.
 local function windowMSAA()
     local getenv = os and os.getenv
@@ -130,10 +131,6 @@ local function windowMSAA()
                 break
             end
         end
-    end
-    if jit and jit.os == "Linux" and os and os.getenv and os.getenv("POCKIMUSI_UP0")
-        and not (os.getenv("ANDROID_ROOT") or os.getenv("ANDROID_DATA")) then
-        return 0
     end
     return 4
 end
