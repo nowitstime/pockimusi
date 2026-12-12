@@ -4,9 +4,8 @@
 -- Engine: LÖVE (Love2D 11.x) — Modular Pluggable Track/Instrument Architecture
 -- ============================================================================
 
--- Send each log line to log.txt as it's printed (stdout is a pipe on the
--- device, and the runtime may not flush a buffer when it exits)
-if io and io.stdout and io.stdout.setvbuf then io.stdout:setvbuf("line") end
+-- Line-buffered stdout is set at the top of conf.lua: setvbuf only works
+-- before the first output, and conf.lua prints first.
 
 -- Room for LuaJIT's compiled code. At the defaults (512 KB, 1000 traces) the
 -- app's UI fills it, and LuaJIT throws away everything it compiled and starts
