@@ -132,8 +132,13 @@
   .drop b { color: var(--text); }
   .drop:hover, .drop.over { border-color: var(--accent); background: rgba(143, 123, 255, 0.05); }
   .drop.off { opacity: 0.5; cursor: default; }
-  progress { width: 100%; height: 8px; margin-top: 12px; accent-color: var(--accent); }
-  .msg { margin: 10px 0 0; min-height: 1.5em; font-size: 13px; }
+  progress { width: 100%; height: 8px; margin-top: 8px; accent-color: var(--accent); display: block; }
+  .msg { margin: 0; font-size: 13px; }
+  .status-banner { border-top: 1px solid var(--line); background: var(--panel); }
+  .status-banner .in { max-width: 1040px; margin: 0 auto; padding: 8px 20px; display: flex; align-items: center; gap: 10px; }
+  .status-banner .body { flex: 1 1 auto; min-width: 0; }
+  .status-banner.bad { background: var(--bad-bg); border-top-color: #4a2228; }
+  .status-banner.ok { background: var(--ok-bg); border-top-color: #1f4d36; }
   .hist { display: flex; flex-direction: column; gap: 6px; }
   .hist .it { display: flex; gap: 10px; align-items: center; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel2); }
   .hist .it .info { flex: 1; min-width: 0; }
@@ -260,6 +265,15 @@
       <button data-tab="dev" role="tab">Developer</button>
     </nav>
   </div>
+  <div id="statusbanner" class="status-banner hidden" role="status" aria-live="polite">
+    <div class="in">
+      <div class="body">
+        <p id="toastmsg" class="msg dim"></p>
+        <progress id="progress" value="0" max="1" class="hidden"></progress>
+      </div>
+      <button id="toastx" class="ghost sm" title="Dismiss" aria-label="Dismiss status">✕</button>
+    </div>
+  </div>
 </header>
 
 <main>
@@ -295,9 +309,7 @@
         </div>
         <div id="drop" class="drop off" tabindex="0" role="button">Drop <b>Pockimusi.love</b> here, or click to choose it</div>
         <input id="file" type="file" accept=".love" class="hidden">
-        <progress id="progress" value="0" max="1" class="hidden"></progress>
-        <p id="sendmsg" class="msg dim"></p>
-        <label class="check" style="margin-top:6px"><input type="checkbox" id="opt-backup-install"> Back up saves to this browser before installing</label>
+        <label class="check" style="margin-top:12px"><input type="checkbox" id="opt-backup-install"> Back up saves to this browser before installing</label>
       </div>
       <div class="card">
         <div class="card-h"><div class="t"><h2>Recent installs</h2><p>Builds sent from this browser. Reinstall one in a click.</p></div>
@@ -387,7 +399,6 @@
           <button id="clearlogs" class="danger" disabled>Clear logs</button>
         </div>
       </div>
-      <p id="copymsg" class="msg dim" style="margin-top:-4px"></p>
       <div class="logwrap">
         <div id="loglist" class="loglist"></div>
         <div>
@@ -693,10 +704,10 @@ async function send(bytes, onProgress) {
     if (onProgress) onProgress(Math.min(i + CHUNK, bytes.length), bytes.length);
   }
 }
-async function command(line) {
+async function command(line, timeoutMs = 15000) {
   if (verbose) log(`→ ${line}`, "faint");
   await S.writer.write(enc.encode(line + "\n"));
-  const reply = await readLine();
+  const reply = await readLine(timeoutMs);
   if (reply.startsWith("ERR")) throw new Error(reply.slice(4) || "device error");
   return reply;
 }
@@ -744,8 +755,15 @@ async function run(label, fn) {
   return ok;
 }
 function toastMsg(text, cls = "dim") {
-  const m = S.tab === "logs" ? $("copymsg") : $("sendmsg");
+  const b = $("statusbanner"), m = $("toastmsg");
   m.textContent = text; m.className = `msg ${cls}`;
+  b.className = `status-banner ${cls === "ok" || cls === "bad" ? cls : ""}`;
+  b.classList.toggle("hidden", !text && $("progress").classList.contains("hidden"));
+}
+function clearToast() {
+  $("toastmsg").textContent = "";
+  $("progress").classList.add("hidden");
+  $("statusbanner").className = "status-banner hidden";
 }
 
 // ---- refresh: read what the page shows ------------------------------------------
@@ -830,21 +848,28 @@ function renderPending() {
 async function applyPending() {
   if (!S.pending.size) return;
   const touchesSaves = [...S.pending.keys()].some((p) => p.startsWith("conf/"));
-  if (touchesSaves && opt.get("backupBeforeApply", true) && (S.saves.length || S.confFiles.length)) await makeBackup("Before applying changes", true);
+  if (touchesSaves && opt.get("backupBeforeApply", true) && (S.saves.length || S.confFiles.length)) {
+    const b = await makeBackup("Before applying changes", true, true);
+    if (!b) return;
+  }
   const ops = [...S.pending.entries()];
-  const ok = await run("Apply", async () => {
+  await run("Apply", async () => {
     let i = 0;
-    for (const [path, p] of ops) {
-      toastMsg(`Writing ${++i} of ${ops.length}…`);
-      if (p.del) await command(`DEL ${path}`);
-      else await putFile(path, p.bytes);
+    try {
+      for (const [path, p] of ops) {
+        toastMsg(`Writing ${++i} of ${ops.length}…`);
+        if (p.del) await command(`DEL ${path}`);
+        else await putFile(path, p.bytes);
+      }
+      await commit();
+      log(`Applied ${ops.length} change${ops.length === 1 ? "" : "s"}`, "ok");
+      S.pending.clear();
+      toastMsg(`Applied ${ops.length} change${ops.length === 1 ? "" : "s"}. The game restarted.`, "ok");
+    } catch (e) {
+      if (S.port) await command("ABORT", 3000).catch(() => {});
+      throw e;
     }
-    await commit();
-    log(`Applied ${ops.length} change${ops.length === 1 ? "" : "s"}`, "ok");
-    S.pending.clear();
-    toastMsg(`Applied ${ops.length} change${ops.length === 1 ? "" : "s"}. The game restarted.`, "ok");
   });
-  if (!ok) await command("ABORT").catch(() => {});
   setTimeout(refresh, 1500);
 }
 
@@ -852,6 +877,11 @@ async function applyPending() {
 function showProgress(done, total) {
   const p = $("progress");
   p.classList.remove("hidden"); p.max = total; p.value = done;
+  $("statusbanner").classList.remove("hidden");
+}
+function hideProgress() {
+  $("progress").classList.add("hidden");
+  if (!$("toastmsg").textContent) $("statusbanner").classList.add("hidden");
 }
 function isLove(bytes) { return bytes.length > 22 && bytes[0] === 0x50 && bytes[1] === 0x4b; }
 
@@ -866,16 +896,22 @@ async function installLove(bytes, info) {
   toastMsg(`Sending ${(bytes.length / 1048576).toFixed(1)} MB…`);
   const t0 = performance.now();
   const meta = { ...info, size: bytes.length, crc: hex8(crc32(bytes)), installedAt: Date.now() };
-  await putFile("Pockimusi.love", bytes, showProgress);
-  await putFile(BUILD_INFO, enc.encode(JSON.stringify(meta, null, 1)));
-  await commit();
+  try {
+    await putFile("Pockimusi.love", bytes, showProgress);
+    await putFile(BUILD_INFO, enc.encode(JSON.stringify(meta, null, 1)));
+    await commit();
+  } catch (e) {
+    hideProgress();
+    if (S.port) await command("ABORT", 3000).catch(() => {});
+    throw e;
+  }
   const s = ((performance.now() - t0) / 1000).toFixed(1);
   log(`Installed ${info.label} (${fmtSize(bytes.length)}, ${s} s)`, "ok");
   toastMsg(`Installed ${info.label} in ${s} s. The game is restarting.`, "ok");
   const hist = opt.get("history", []).filter((h) => !(h.sha && h.sha === meta.sha && h.source === meta.source));
   hist.unshift(meta);
   opt.set("history", hist.slice(0, 12));
-  setTimeout(() => { $("progress").classList.add("hidden"); refresh(); }, 2500);
+  setTimeout(() => { hideProgress(); refresh(); }, 2500);
 }
 
 async function fetchLove(urls) {
@@ -957,7 +993,8 @@ function summarize(text, data) {
   const sess = data && data.session;
   if (sess && typeof sess === "object") {
     const tracks = (Array.isArray(sess.tracks) ? sess.tracks : (sess.tracks && sess.tracks.__list) || []).filter(Boolean);
-    const notes = tracks.reduce((n, t) => n + ((t.events && t.events.length) || 0), 0);
+    const trackEvents = (t) => (Array.isArray(t.events) ? t.events : (t.events && t.events.__list) || []);
+    const notes = tracks.reduce((n, t) => n + trackEvents(t).length, 0);
     return {
       bpm: sess.bpm, bars: sess.bars || 2,
       key: `${NOTE_NAMES[(sess.rootIndex || 1) - 1] || "?"} ${SCALES[(sess.scaleIndex || 1) - 1] || ""}`.trim(),
@@ -991,7 +1028,8 @@ function patternSvg(sum) {
   }
   (sum.tracks || []).slice(0, 4).forEach((t, row) => {
     const color = INST_COLORS[t.instrumentId] || "#9799ad";
-    for (const ev of t.events || []) {
+    const events = Array.isArray(t.events) ? t.events : (t.events && t.events.__list) || [];
+    for (const ev of events) {
       if (typeof ev.tick !== "number") continue;
       const r = document.createElementNS(NS, "rect");
       const x = (ev.tick % loop) / loop * 100;
@@ -1254,13 +1292,14 @@ async function openRestore(b) {
   // Compare with the device: the same name and size, then the checksum
   const devSizes = new Map([...S.saves.map((f) => [`${SAVE_DIR}/${f.name}`, f.size]), ...S.confFiles.map((f) => [`conf/${f.name}`, f.size])]);
   const status = new Map();
-  await run("Compare", async () => {
+  const ok = await run("Compare", async () => {
     for (const f of b.files) {
       if (!devSizes.has(f.path)) status.set(f.path, "new");
       else if (devSizes.get(f.path) !== f.bytes.length) status.set(f.path, "changed");
       else status.set(f.path, crc32(await getFile(f.path)) === crc32(f.bytes) ? "same" : "changed");
     }
   });
+  if (!ok) return;
   const checks = [];
   const tb = el("tbody");
   for (const f of b.files) {
@@ -1337,15 +1376,18 @@ const delToggle = (path, p, label) => p
 function renderSaves() {
   const box = $("saves"); box.textContent = "";
   $("resetsaves").disabled = !S.port || S.busy;
-  if (!S.port) { box.append(el("div", { className: "empty-note", textContent: "Connect to see save files." })); return; }
-  const others = S.saves.filter((f) => !/^pattern_[a-z]\.txt$/.test(f.name));
-  box.append(fileTable(SAVE_DIR, others, {
-    empty: "No other save files yet.",
-    actions: (f, path, p) => [viewBtn(path), dlBtn(path), delToggle(path, p, friendly(path).name)],
-  }));
+  if (!S.port) {
+    box.append(el("div", { className: "empty-note", textContent: "Connect to see save files." }));
+  } else {
+    const others = S.saves.filter((f) => !/^pattern_[a-z]\.txt$/.test(f.name));
+    box.append(fileTable(SAVE_DIR, others, {
+      empty: "No other save files yet.",
+      actions: (f, path, p) => [viewBtn(path), dlBtn(path), delToggle(path, p, friendly(path).name)],
+    }));
+  }
 
   const ex = $("exports"); ex.textContent = "";
-  if (!S.exports.length) ex.append(el("div", { className: "empty-note", textContent: S.port ? "No recordings yet. Export a loop to .wav in the game." : "Connect to see recordings." }));
+  if (!S.port || !S.exports.length) ex.append(el("div", { className: "empty-note", textContent: S.port ? "No recordings yet. Export a loop to .wav in the game." : "Connect to see recordings." }));
   else ex.append(fileTable(EXPORT_DIR, S.exports, {
     raw: true,
     actions: (f, path, p) => [
@@ -1355,6 +1397,7 @@ function renderSaves() {
         if (a.src) URL.revokeObjectURL(a.src);
         a.src = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
         a.classList.remove("hidden"); a.play().catch(() => {});
+        toastMsg(`Loaded ${f.name}.`, "ok");
       }), { cls: "sm" }),
       dlBtn(path), delToggle(path, p)],
   }));
@@ -1396,7 +1439,9 @@ async function loadLogs() {
   const text = {};
   for (const n of ["boot.txt", "pockimusi.txt"]) if (S.logFiles.some((f) => f.name === n)) text[n] = await getText(`${LOG_DIR}/${n}`).catch(() => "");
   S.logSummary = summarizeLogs(text["boot.txt"] || "", text["pockimusi.txt"] || "");
+  if (S.logSel && !S.logFiles.some((f) => f.name === S.logSel)) { S.logSel = null; S.logText = ""; }
   if (!S.logSel && S.logFiles.some((f) => f.name === "pockimusi.txt")) S.logSel = "pockimusi.txt";
+  if (!S.logSel && S.logFiles.length) S.logSel = S.logFiles[0].name;
   if (S.logSel && S.logFiles.some((f) => f.name === S.logSel)) S.logText = text[S.logSel] ?? await getText(`${LOG_DIR}/${S.logSel}`);
 }
 function summarizeLogs(boot, app) {
@@ -1410,10 +1455,12 @@ function summarizeLogs(boot, app) {
   if (perfs.length) {
     const nums = (re) => perfs.map((p) => { const m = p.match(re); return m ? +m[1] : null; }).filter((v) => v != null);
     const fps = nums(/([\d.]+) fps/), worst = nums(/worst frame (\d+) ms/), xr = nums(/xruns \+?(-?\d+)/), cpu = nums(/cpu (\d+)%/);
-    out.fps = fps.reduce((a, b) => a + b, 0) / fps.length;
-    out.minFps = Math.min(...fps);
-    out.worst = Math.max(...worst);
-    out.xruns = xr.reduce((a, b) => a + b, 0);
+    if (fps.length) {
+      out.fps = fps.reduce((a, b) => a + b, 0) / fps.length;
+      out.minFps = Math.min(...fps);
+    }
+    if (worst.length) out.worst = Math.max(...worst);
+    if (xr.length) out.xruns = xr.reduce((a, b) => a + b, 0);
     if (cpu.length) out.cpu = cpu.reduce((a, b) => a + b, 0) / cpu.length;
   }
   out.errors = (app.match(/\b(error|Error|stack traceback)\b/g) || []).length;
@@ -1458,7 +1505,7 @@ function renderLogs() {
 }
 function renderViewer() {
   const v = $("viewer");
-  if (!S.logSel) return;
+  if (!S.logSel) { v.innerHTML = '<span class="faint">Pick a log on the left.</span>'; return; }
   const atBottom = v.scrollTop + v.clientHeight >= v.scrollHeight - 30;
   const q = $("logfilter").value.trim().toLowerCase();
   let lines = S.logText.split("\n");
@@ -1684,16 +1731,25 @@ async function loadFlagSource() {
   if (S.tab === "dev") renderFlags();
 }
 const DISPLAY = `${SAVE_DIR}/display.txt`;
-function displayText() { const p = pendingOf(DISPLAY); return p && !p.del ? dec.decode(p.bytes) : (S.files[DISPLAY] || ""); }
+const PREFS_VERSION = 3;
+function displayText() { const p = pendingOf(DISPLAY); return p ? (p.del ? "" : dec.decode(p.bytes)) : (S.files[DISPLAY] || ""); }
 function parseKV(text) {
   const kv = new Map();
   for (const line of text.split(/\r?\n/)) { const m = line.match(/^([a-z_0-9]+)=(.*)$/); if (m) kv.set(m[1], m[2]); }
   return kv;
 }
+function formatDisplayKV(kv) {
+  const v = Number(kv.get("prefs") || 0);
+  const out = (!Number.isFinite(v) || v < PREFS_VERSION)
+    ? new Map([["prefs", String(PREFS_VERSION)], ...kv])
+    : kv;
+  if (out !== kv) out.set("prefs", String(PREFS_VERSION));
+  return [...out].map(([k, val]) => `${k}=${val}`).join("\n") + "\n";
+}
 function setDisplayKey(key, value) {
   const kv = parseKV(displayText());
   if (value === "" || value == null) kv.delete(key); else kv.set(key, value);
-  const text = [...kv].map(([k, v]) => `${k}=${v}`).join("\n") + "\n";
+  const text = formatDisplayKV(kv);
   if (text === (S.files[DISPLAY] || "")) unqueue(DISPLAY);
   else queuePut(DISPLAY, text, "Game settings (display.txt)", "flags");
 }
@@ -1794,7 +1850,7 @@ function renderDevSettings() {
     };
     return el("label", { className: "check" }, label, i);
   };
-  line("Volume and brightness", "Used from the next power-on", el("div", { className: "row" }, num("volume", 0, 100, "Vol"), num("brightness", 5, 100, "Light")));
+  line("Volume and brightness", "Used from the next power-on (volume 0–31, brightness 5–100%).", el("div", { className: "row" }, num("volume", 0, 31, "Vol"), num("brightness", 5, 100, "Light")));
   box.append(...rows);
 }
 
@@ -1903,9 +1959,13 @@ function readZip(bytes) {
 // A file from a backup .zip: older backups from this page held bare save
 // names; newer ones hold paths on the drive. Only saves and conf/ come back.
 function backupPath(name) {
+  if (!name || name.includes("..")) return null;
   if (!name.includes("/")) return /^[\w.\-]+$/.test(name) && !name.startsWith(".") ? `${SAVE_DIR}/${name}` : null;
-  if (/^conf\/[\w.\-]+\.txt$/.test(name) && name !== BUILD_INFO) return name;
-  if (name.startsWith(`${SAVE_DIR}/`) && /^[\w.\-]+$/.test(name.slice(SAVE_DIR.length + 1))) return name;
+  if (/^conf\/[\w.\-]+\.txt$/.test(name) && !baseName(name).startsWith(".") && name !== BUILD_INFO) return name;
+  if (name.startsWith(`${SAVE_DIR}/`)) {
+    const rest = name.slice(SAVE_DIR.length + 1);
+    if (/^[\w.\-]+$/.test(rest) && !rest.startsWith(".")) return name;
+  }
   return null;
 }
 
@@ -1982,6 +2042,9 @@ async function disconnect() {
   Object.assign(S, { port: null, reader: null, writer: null, busy: false, hello: null, build: null, saves: [], exports: [], confFiles: [], logFiles: [],
     patterns: {}, files: {}, logSel: null, logText: "", logSummary: null, fsDir: "", fsItems: [] });
   S.pending.clear();
+  const player = $("player");
+  if (player.src) { player.pause(); URL.revokeObjectURL(player.src); player.removeAttribute("src"); player.load(); }
+  player.classList.add("hidden");
   $("viewer").innerHTML = '<span class="faint">Pick a log on the left.</span>';
   renderAllViews();
 }
@@ -1995,6 +2058,7 @@ if (!("serial" in navigator)) {
 }
 $("connect").onclick = connect;
 $("disconnect").onclick = disconnect;
+$("toastx").onclick = clearToast;
 document.querySelectorAll("nav.tabs button").forEach((b) => { b.onclick = () => setTab(b.dataset.tab); });
 document.querySelectorAll("[data-goto]").forEach((b) => { b.onclick = () => setTab(b.dataset.goto); });
 window.addEventListener("hashchange", () => { if (location.hash.slice(1) !== S.tab) setTab(location.hash.slice(1)); });
@@ -2026,7 +2090,12 @@ $("latest").onclick = () => run("Install latest", async () => {
 $("builtin").onclick = () => {
   if (!confirm("Remove Pockimusi.love from the device and use the game built into the image? The game restarts.")) return;
   run("Built-in game", async () => {
-    await command("DEL Pockimusi.love"); await command(`DEL ${BUILD_INFO}`).catch(() => {}); await commit();
+    try {
+      await command("DEL Pockimusi.love"); await command(`DEL ${BUILD_INFO}`).catch(() => {}); await commit();
+    } catch (e) {
+      if (S.port) await command("ABORT", 3000).catch(() => {});
+      throw e;
+    }
     toastMsg("Switched to the built-in game; it's restarting.", "ok");
     setTimeout(refresh, 2500);
   });
@@ -2099,7 +2168,9 @@ $("clearlogs").onclick = () => { for (const f of S.logFiles) S.pending.set(`${LO
 $("logsummaryrefresh").onclick = () => run("Read logs", async () => { S.logFiles = sortLogs(await list(LOG_DIR)); await loadLogs(); });
 $("logfilter").oninput = renderViewer;
 $("logfollow").onchange = (e) => setFollow(e.target.checked);
-$("logcopy").onclick = () => navigator.clipboard.writeText(S.logText).then(() => toastMsg(`Copied ${S.logSel}.`, "ok"));
+$("logcopy").onclick = () => navigator.clipboard.writeText(S.logText)
+  .then(() => toastMsg(`Copied ${S.logSel}.`, "ok"))
+  .catch((e) => toastMsg(`Couldn't copy: ${e.message}. Use Download instead.`, "bad"));
 $("logdl").onclick = () => download(S.logSel, enc.encode(S.logText));
 
 // developer
@@ -2111,14 +2182,19 @@ $("flagsreset").onclick = () => {
   if (!confirm("Put every game flag back to its default? (Looks, font and audio settings are kept.)")) return;
   const kv = parseKV(displayText());
   for (const k of Object.keys(FLAG_OPTS)) kv.delete(k.toLowerCase());
-  const t = [...kv].map(([k, v]) => `${k}=${v}`).join("\n") + "\n";
+  const t = formatDisplayKV(kv);
   if (t === (S.files[DISPLAY] || "")) unqueue(DISPLAY); else queuePut(DISPLAY, t, "Game settings (display.txt)", "flags");
 };
 $("fsupload").onclick = () => $("fsfile").click();
 $("fsfile").onchange = async (e) => {
   for (const f of [...e.target.files]) {
-    if (!/^[\w.\- ()]+$/.test(f.name)) { log(`Skipped ${f.name}: unusual characters in the name`, "bad"); continue; }
-    queuePut((S.fsDir ? `${S.fsDir}/` : "") + f.name, new Uint8Array(await f.arrayBuffer()), `Upload ${f.name}`, "files");
+    const path = (S.fsDir ? `${S.fsDir}/` : "") + f.name;
+    if (!/^[\w.\-()]+$/.test(f.name) || f.name.startsWith(".") || path.includes("..") || /\s/.test(path) || path.length > 200 || path.startsWith(".incoming")) {
+      log(`Skipped ${f.name}: unsupported file name (no spaces, leading dots, or special characters)`, "bad");
+      toastMsg(`Skipped ${f.name}: file names cannot contain spaces or special characters.`, "bad");
+      continue;
+    }
+    queuePut(path, new Uint8Array(await f.arrayBuffer()), `Upload ${f.name}`, "files");
   }
   e.target.value = "";
 };
