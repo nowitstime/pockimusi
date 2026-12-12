@@ -37,6 +37,7 @@ local FILES = {
     "test_autosave",
     "test_migrate",
     "test_perf",
+    "test_battery",
     "test_perflog",
     "test_filewriter",
     "test_bytecode",

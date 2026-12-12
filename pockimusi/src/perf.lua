@@ -10,7 +10,8 @@
 --            report it, the kernel's /sys/class/power_supply files instead
 --
 -- Sampled every half second (battery every 5 s), so leaving it on costs
--- next to nothing. Nothing here runs while the overlay is off.
+-- next to nothing. Only the battery is read while the overlay is off, for
+-- the floor's battery (pollBattery).
 -- ============================================================================
 
 local Perf = {
@@ -25,6 +26,7 @@ local Perf = {
 
     _cpuTimer = 0,
     _batTimer = nil,          -- nil: read on the first update
+    _capTimer = nil,          -- the same for pollBattery
     _lastCpu = nil,           -- process CPU seconds at the last sample
     _lastWall = nil,
     _frames = 0,
@@ -187,6 +189,16 @@ function Perf:lines()
     end
     out[2] = second
     return out
+end
+
+-- The floor's battery (src/ui/chrome/battery.lua): only the battery, every
+-- BATTERY_EVERY seconds, whether or not the STATS overlay is on
+function Perf:pollBattery(dt)
+    self._capTimer = (self._capTimer or self.BATTERY_EVERY) + (dt or 0)
+    if self._capTimer >= self.BATTERY_EVERY then
+        self:readBattery()
+        self._capTimer = 0
+    end
 end
 
 -- Start over (the overlay was just switched on)

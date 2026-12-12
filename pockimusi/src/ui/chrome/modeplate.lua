@@ -28,6 +28,7 @@ Chrome.MOCK_OPTS = {
     MOTION   = { "OFF", "ON" },
     BOOT     = { "OFF", "ON" },
     STATS    = { "OFF", "ON" },
+    BATTERY  = { "AUTO", "LOW-ONLY", "OFF" },
     -- Testing submenu -> STYLE
     ORNAMENT = { "OFF", "CORNERS", "CARTOUCHE", "FULL" },
     PAGES    = { "MOON", "TINT", "COLOUR" },
@@ -53,6 +54,8 @@ Chrome.MOCK_OPTS = {
     STAR     = { "ONE", "BEAT" },
     LINE     = { "ON", "OFF" },
     CLOCKHINT = { "IDLE", "OFF" },
+    -- the floor's battery, its section (2026-12-12)
+    BATCAP   = { "SPLIT", "CELL", "BAR" },
     -- the floor says how to undo a take for a few seconds after it (2026-12-04)
     UNDOHINT = { "TAKE", "OFF" },
     -- track C's page, round 9 (2026-12-06): the lane as a ring or a grid,
@@ -65,16 +68,16 @@ Chrome.MOCK_OPTS = {
 }
 
 Chrome.MOCK_OPT_ORDER = {
-    "MOTION", "BOOT", "STATS",
+    "MOTION", "BOOT", "STATS", "BATTERY",
     "ORNAMENT", "PAGES", "DRUMS",
     "LANES", "ROWS", "INK", "BEND", "LIFE",
     "HINTS", "LAYOUT", "FILL", "DOOR", "TOASTS", "TRACKC", "TOPBAR",
-    "STAR", "LINE", "CLOCKHINT", "UNDOHINT",
+    "STAR", "LINE", "CLOCKHINT", "BATCAP", "UNDOHINT",
     "CHVIEW", "CHX", "CHSTARS", "CHFIT", "CHDPAD",
 }
 
 Chrome.mockOpt = {
-    MOTION = "ON", BOOT = "ON", STATS = "OFF",
+    MOTION = "ON", BOOT = "ON", STATS = "OFF", BATTERY = "AUTO", BATCAP = "SPLIT",
     ORNAMENT = "FULL", PAGES = "MOON", DRUMS = "CORAL",
     LANES = "EVEN", ROWS = "BUTTON", INK = "STAR-RIBBON", BEND = "LINE", LIFE = "ON",
     -- CORNERS since 2026-12-03 (a display.txt from before then keeps no

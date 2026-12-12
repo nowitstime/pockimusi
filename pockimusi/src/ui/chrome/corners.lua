@@ -712,6 +712,39 @@ function Chrome:floorSkipsToast()
     return false
 end
 
+-- Where the floor's hints start: after SELECT and the tracks, or the page's tag
+function Chrome:floorHintsLeft(key, mid)
+    if TRACK_ROWS[key] then
+        return self:drawFloorTracks(12, mid, true) + 21
+    end
+    local tag = self.FOOTER_TAGS[key]
+    if tag then return 12 + self.fontTiny:getWidth(tag) + 14 + 12 end
+    return 12
+end
+
+-- Whether the battery's section fits on this floor with every hint kept (a
+-- toast makes room for it). Measured with the page's own hints as well as
+-- the ones up now: the idle CLOCK hint fits beside it, so it stays put as
+-- they take turns
+function Chrome:floorFitsBattery(key, mode, def, col, mid)
+    if Looper.toastTimer > 0 and not HELD_PAGES[mode] and not self:floorSkipsToast() then return true end
+    return self:atHintLine(mid, function()
+        local x = self:floorHintsLeft(key, mid)
+        local right = self.BAT_EDGE - self.BAT_CAP_W
+        if MENU_ROWS[key] then
+            right = right - self:drawUnifiedHint(0, self.FLOOR_MENU, col, true) - 10
+        end
+        local function fits(hints)
+            local total = 0
+            for _, hint in ipairs(hints) do total = total + self:drawUnifiedHint(0, hint, col, true) end
+            return right - x - total >= self.HINT_GAP_MIN * math_max(0, #hints - 1)
+        end
+        -- a wider hint that's up for a moment (UNDO after a take) hides it
+        -- for that moment
+        return fits(self.FLOOR_HINTS[key] or self:floorHints(key, mode, def)) and fits(self:floorHints(key, mode, def))
+    end)
+end
+
 function Chrome:drawFloor()
     local G = self:geom().floor
     if not G then return end
@@ -728,15 +761,23 @@ function Chrome:drawFloor()
     local mid = y + math_floor(h * 0.5)
     local right = 625
 
-    self:setColor(C.PANEL)
-    love.graphics.rectangle("fill", 8, y, 624, h, 4, 4)
-    self:setColor(rec and Config.shade(C.RED, 0.35) or C.GRID)
-    love.graphics.rectangle("line", 8.5, y + 0.5, 623, h - 1, 4, 4)
-
     -- the hints' colour: plain while playing (recording's own keys go red),
     -- the page's colour on a settings page, the song's on S
     local col = (self:isPlayMode(mode) or mode == "MENU_HOLD") and C.MUTED or (Config.MODE_COLORS[mode] or C.MUTED)
     if songPage and mode == "NORMAL" then col = C.SONG end
+
+    -- the battery's section at the right end, when every hint still fits
+    local timer = love.timer
+    local bat = self:batteryWanted(timer and timer.getDelta and timer.getDelta() or 0)
+        and self:floorFitsBattery(key, mode, def, col, mid)
+    if bat then right = self.BAT_EDGE - self.BAT_CAP_W end
+    local floorW = (bat and self:batteryStyle() == "SPLIT") and (self.BAT_SPLIT_X - self.BAT_SPLIT_GAP - 8) or 624
+
+    self:setColor(C.PANEL)
+    love.graphics.rectangle("fill", 8, y, floorW, h, 4, 4)
+    self:setColor(rec and Config.shade(C.RED, 0.35) or C.GRID)
+    love.graphics.rectangle("line", 8.5, y + 0.5, floorW - 1, h - 1, 4, 4)
+    if bat then self:drawBatteryCap(y, h) end
     self:atHintLine(mid, function()
         local x = 12
         if TRACK_ROWS[key] then
@@ -766,7 +807,7 @@ function Chrome:drawFloor()
         local hintRight = right
         if MENU_ROWS[key] then
             local w = self:drawUnifiedHint(0, self.FLOOR_MENU, col, true)
-            hintRight = right - w - 14
+            hintRight = right - w - (bat and 10 or 14)
             self:drawUnifiedHint(right - w, self.FLOOR_MENU, col)
         end
         local gap, n = self:fitUnifiedRow(x, hintRight, hints, col)
