@@ -52,7 +52,7 @@ jobs:
       - name: Add the USB updater page (web/updater, with the current build)
         run: |
           mkdir -p dist-web/updater
-          cp web/updater/index.html dist-web/updater/
+          cp web/updater/index.html web/updater/mock-device.js dist-web/updater/
           cp pockimusi/Pockimusi.love dist-web/updater/
 
       - name: Upload Pages artifact
