@@ -301,6 +301,7 @@ static void cmd_list(const char *rel)
 	DIR *d;
 	struct dirent *e;
 	struct stat st;
+	int is_logs = (strcmp(rel, "logs") == 0);
 	if (!*rel || strcmp(rel, ".") == 0)
 		snprintf(dir, sizeof(dir), "%s", data_dir);
 	else if (!safe_path(rel)) {
@@ -309,22 +310,47 @@ static void cmd_list(const char *rel)
 	} else
 		full(dir, sizeof(dir), rel);
 	d = opendir(dir);
-	if (!d) {
+	if (!d && !is_logs) {
 		reply("ERR %s", strerror(errno));
 		return;
 	}
 	reply("OK");
-	while ((e = readdir(d))) {
-		if (e->d_name[0] == '.')
-			continue;
-		snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
-		if (stat(path, &st) != 0)
-			continue;
-		reply("%c %lld %lld %s", S_ISDIR(st.st_mode) ? 'D' : 'F',
-		      S_ISDIR(st.st_mode) ? 0LL : (long long)st.st_size, (long long)st.st_mtime,
-		      e->d_name);
+	/* Live logs live in tmpfs (/run/logs) during play to avoid SD card wear;
+	 * list them first and skip duplicates when reading persisted $DATA/logs. */
+	if (is_logs) {
+		DIR *rd = opendir("/run/logs");
+		if (rd) {
+			while ((e = readdir(rd))) {
+				if (e->d_name[0] == '.')
+					continue;
+				snprintf(path, sizeof(path), "/run/logs/%s", e->d_name);
+				if (stat(path, &st) != 0)
+					continue;
+				reply("%c %lld %lld %s", S_ISDIR(st.st_mode) ? 'D' : 'F',
+				      S_ISDIR(st.st_mode) ? 0LL : (long long)st.st_size,
+				      (long long)st.st_mtime, e->d_name);
+			}
+			closedir(rd);
+		}
 	}
-	closedir(d);
+	if (d) {
+		while ((e = readdir(d))) {
+			if (e->d_name[0] == '.')
+				continue;
+			if (is_logs) {
+				snprintf(path, sizeof(path), "/run/logs/%s", e->d_name);
+				if (access(path, F_OK) == 0)
+					continue;
+			}
+			snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+			if (stat(path, &st) != 0)
+				continue;
+			reply("%c %lld %lld %s", S_ISDIR(st.st_mode) ? 'D' : 'F',
+			      S_ISDIR(st.st_mode) ? 0LL : (long long)st.st_size, (long long)st.st_mtime,
+			      e->d_name);
+		}
+		closedir(d);
+	}
 	reply("END");
 }
 
@@ -336,13 +362,20 @@ static void cmd_get(const char *rel)
 	struct stat st;
 	long long size, rem, hashed = 0;
 	ssize_t r;
-	int f;
+	int f = -1;
 	if (!safe_path(rel)) {
 		reply("ERR bad path");
 		return;
 	}
-	full(path, sizeof(path), rel);
-	f = open(path, O_RDONLY | O_CLOEXEC);
+	/* Prefer live tmpfs log when the updater reads logs/<name> */
+	if (strncmp(rel, "logs/", 5) == 0 && strchr(rel + 5, '/') == NULL) {
+		snprintf(path, sizeof(path), "/run/logs/%s", rel + 5);
+		f = open(path, O_RDONLY | O_CLOEXEC);
+	}
+	if (f < 0) {
+		full(path, sizeof(path), rel);
+		f = open(path, O_RDONLY | O_CLOEXEC);
+	}
 	if (f < 0 || fstat(f, &st) != 0 || !S_ISREG(st.st_mode)) {
 		reply("ERR %s", f < 0 ? strerror(errno) : "not a file");
 		if (f >= 0)
