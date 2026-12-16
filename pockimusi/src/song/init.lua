@@ -194,14 +194,45 @@ function Song:mutesToSave(slot)
     return own and own.slot == slot and own or nil
 end
 
+-- Put the pattern's own mutes back onto the tracks once song playback ends so
+-- temporary song-step mutes never leak into pattern_*.txt or session_*.txt
+function Song:restoreOwnMutes()
+    local own = self.ownMutes
+    self.ownMutes = nil
+    if not own or own.slot ~= Session.patternSlot then return end
+    for i = 1, 4 do
+        local t = Looper.tracks[i]
+        if t then
+            local muted = own[i] and true or false
+            t.muted = muted
+            if muted then Looper:silenceTrack(i) end
+        end
+    end
+end
+
 -- The switch itself (also used directly, e.g. by the writing grid later)
 function Song:switchTo(slot, data, writes)
+    if data == false then
+        log("switch to " .. tostring(slot) .. " failed: pattern couldn't be read")
+        Looper:showToast("PATTERN " .. tostring(slot) .. " COULDN'T BE READ", "warn")
+        return false
+    end
     self:takesOff()
     if not self.playing then self:keepOwnMutes() end
     Patterns.flush()
     -- the slot was written since it was read (it was on screen and changed): read it again
     if writes and (Patterns.writes[slot] or 0) ~= writes then
-        data = Patterns.read(slot)
+        local FileWriter = require("src.filewriter")
+        if FileWriter:exists(Patterns.fileName(slot)) then
+            data = Patterns.read(slot)
+            if not data then
+                log("switch to " .. tostring(slot) .. " failed: pattern couldn't be read")
+                Looper:showToast("PATTERN " .. tostring(slot) .. " COULDN'T BE READ", "warn")
+                return false
+            end
+        else
+            data = nil
+        end
     end
     if Session.patternSlot then
         self.history[#self.history + 1] = { slot = Session.patternSlot, bars = Looper.bars }
@@ -337,7 +368,7 @@ function Song:update(dt)
         switchFn = function(at)
             self.cutTo = nil
             self:catchUp(at)
-            self:switchTo(target.slot, target.data, target.writes)
+            if not self:switchTo(target.slot, target.data, target.writes) then return at end
             Looper.pass = 0
             local pos = at % Looper:getLoopTicks()
             self:userSwitched(target.slot, pos)
@@ -354,7 +385,7 @@ function Song:update(dt)
                 if q == target then table.remove(self.queue, i) break end
             end
             self:catchUp(at0)
-            self:switchTo(target.slot, target.data, target.writes)
+            if not self:switchTo(target.slot, target.data, target.writes) then return at0 end
             Looper.pass = 0
             self:userSwitched(target.slot, 0)
             return 0

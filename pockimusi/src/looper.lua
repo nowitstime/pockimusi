@@ -791,6 +791,16 @@ function Looper:update(dt, handler)
             start = hook(b) or 0
         end
         loop = self:getLoopTicks()
+        if not self.playing then
+            -- Boundary hook stopped playback (e.g. Song Mode AT THE END: STOP):
+            -- settle playhead at `start` without firing beat-1 notes or clicks.
+            self.tick = start % loop
+            self.prevTick = self.tick
+            self:syncPhase()
+            self.frameBaseSample = 0
+            self._nextBaseSample = nil
+            return
+        end
         tps = self:getTicksPerSecond()
         advance = remain * tps * rate
         if start >= loop then self.pass = self.pass + math_floor(start / loop) end

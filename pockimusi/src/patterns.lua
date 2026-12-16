@@ -162,8 +162,16 @@ function Patterns.writeText(slot, text)
     local saved = (os and os.time) and os.time() or 0
     local fileText = string.format('{slot="%s",saved=%d,session=%s}', slot, saved, text)
     local name = Patterns.fileName(slot)
-    -- written on the file writer's thread; Patterns.read sees it at once
-    local written, err = FileWriter:write(name, fileText)
+    -- written on the file writer's thread; Patterns.read sees it at once.
+    -- If the async write fails later on disk, drop lastWritten[slot] so the
+    -- next flush retries instead of assuming the pattern is safely saved.
+    local written, err = FileWriter:write(name, fileText, function(ok, werr)
+        if ok then return end
+        log("couldn't write " .. name .. ": " .. tostring(werr))
+        if Patterns.lastWritten and Patterns.lastWritten[slot] == text then
+            Patterns.lastWritten[slot] = nil
+        end
+    end)
     if not written then
         log("couldn't write " .. name .. ": " .. tostring(err))
         return false, "SAVE FAILED - SEE LOG"

@@ -42,6 +42,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -306,7 +307,7 @@ static void save_settings(void)
 	dirty = 0;
 }
 
-static pid_t find_love(void)
+static pid_t find_proc(const char *name)
 {
 	DIR *d = opendir("/proc");
 	struct dirent *e;
@@ -320,7 +321,7 @@ static pid_t find_love(void)
 			continue;
 		snprintf(path, sizeof(path), "/proc/%d/comm", pid);
 		read_str(path, comm, sizeof(comm));
-		if (strcmp(comm, "love") == 0) {
+		if (strcmp(comm, name) == 0) {
 			found = pid;
 			break;
 		}
@@ -329,9 +330,14 @@ static pid_t find_love(void)
 	return found;
 }
 
+static pid_t find_love(void)
+{
+	return find_proc("love");
+}
+
 static void shutdown_now(const char *why)
 {
-	pid_t love;
+	pid_t love, usbd;
 	int i, fd;
 	fprintf(stderr, "pocki-powerd: %s, turning off\n", why);
 	/* tell PID 1 to turn off once LÖVE is gone, not to treat it as a crash */
@@ -339,10 +345,43 @@ static void shutdown_now(const char *why)
 	if (fd >= 0)
 		close(fd);
 	save_settings();
+	/* If the web updater is mid-COMMIT, wait for /run/pocki-hold to clear
+	 * before stopping daemons or cutting power. */
+	for (i = 0; i < 300 && access("/run/pocki-hold", F_OK) == 0; i++)
+		usleep(100000);
 	love = find_love();
 	if (love <= 0) {
-		/* nothing for PID 1 to wait on: turn off here */
+		/* Brief grace pause in case pocki-init is mid-restart or already
+		 * handling /run/poweroff. */
+		usleep(500000);
+		love = find_love();
+	}
+	if (love <= 0) {
+		/* Nothing for PID 1 to wait on: stop pocki-usbd directly, release
+		 * our own log FDs on data_dir, cleanly unmount FAT32, and power off. */
+		usbd = find_proc("pocki-usbd");
+		if (usbd > 0) {
+			kill(usbd, SIGTERM);
+			for (i = 0; i < 10 && kill(usbd, 0) == 0; i++)
+				usleep(50000);
+			if (kill(usbd, 0) == 0) {
+				kill(usbd, SIGKILL);
+				usleep(50000);
+			}
+		}
+		if (chdir("/") != 0) { /* best effort */ }
+		fd = open("/dev/null", O_RDWR);
+		if (fd >= 0) {
+			dup2(fd, STDOUT_FILENO);
+			dup2(fd, STDERR_FILENO);
+			if (fd > STDERR_FILENO)
+				close(fd);
+		}
 		sync();
+		if (data_dir && *data_dir) {
+			if (umount(data_dir) != 0)
+				mount(NULL, data_dir, NULL, MS_REMOUNT | MS_RDONLY, NULL);
+		}
 		reboot(LINUX_REBOOT_CMD_POWER_OFF);
 		_exit(0);
 	}

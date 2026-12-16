@@ -118,24 +118,71 @@ static void reply(const char *fmt, ...)
 static unsigned char rbuf[4096];
 static size_t rpos, rlen;
 
-/* -1 on error/hang-up, 0 on timeout, else bytes */
+static int64_t monotonic_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* Write all bytes to a regular file fd, handling partial writes and EINTR. */
+static int write_file_all(int f, const unsigned char *buf, size_t len)
+{
+	while (len) {
+		ssize_t w = write(f, buf, len);
+		if (w < 0) {
+			if (errno == EINTR)
+				continue;
+			return -1;
+		}
+		if (w == 0)
+			return -1;
+		buf += w;
+		len -= (size_t)w;
+	}
+	return 0;
+}
+
+/* -1 on error/hang-up, 0 on genuine timeout, else bytes read (>0) */
 static ssize_t fill(int timeout_ms)
 {
-	struct pollfd pf = { fd, POLLIN, 0 };
-	ssize_t r;
-	int p = poll(&pf, 1, timeout_ms);
-	if (p == 0)
-		return 0;
-	if (p < 0)
-		return errno == EINTR ? 0 : -1;
-	if (pf.revents & (POLLHUP | POLLERR) && !(pf.revents & POLLIN))
-		return -1;
-	r = read(fd, rbuf, sizeof(rbuf));
-	if (r <= 0)
-		return r < 0 && (errno == EINTR || errno == EAGAIN) ? 0 : -1;
-	rpos = 0;
-	rlen = (size_t)r;
-	return r;
+	int64_t deadline = timeout_ms >= 0 ? monotonic_ms() + timeout_ms : -1;
+	for (;;) {
+		int wait_ms = -1;
+		struct pollfd pf = { fd, POLLIN, 0 };
+		ssize_t r;
+		int p;
+		if (deadline >= 0) {
+			int64_t rem = deadline - monotonic_ms();
+			if (rem <= 0)
+				return 0;
+			wait_ms = rem > 60000 ? 60000 : (int)rem;
+		}
+		p = poll(&pf, 1, wait_ms);
+		if (p == 0) {
+			if (deadline >= 0 && monotonic_ms() < deadline)
+				continue;
+			return 0;
+		}
+		if (p < 0) {
+			if (errno == EINTR)
+				continue;
+			return -1;
+		}
+		if ((pf.revents & (POLLHUP | POLLERR)) && !(pf.revents & POLLIN))
+			return -1;
+		r = read(fd, rbuf, sizeof(rbuf));
+		if (r < 0) {
+			if (errno == EINTR || errno == EAGAIN)
+				continue;
+			return -1;
+		}
+		if (r == 0)
+			return -1;
+		rpos = 0;
+		rlen = (size_t)r;
+		return r;
+	}
 }
 
 /* a line without the newline; -1 when the port went away */
@@ -257,6 +304,7 @@ static void cmd_get(const char *rel)
 	unsigned char buf[16384];
 	uint32_t crc = 0;
 	struct stat st;
+	long long size, rem, hashed = 0;
 	ssize_t r;
 	int f;
 	if (!safe_path(rel)) {
@@ -271,13 +319,56 @@ static void cmd_get(const char *rel)
 			close(f);
 		return;
 	}
-	while ((r = read(f, buf, sizeof(buf))) > 0)
+	/* Cap both passes to a single snapshotted size so live growing files
+	 * (e.g. logs/pockimusi.txt) never emit trailing bytes past <size> and
+	 * desync Web Serial framing. */
+	size = st.st_size > 0 ? (long long)st.st_size : 0;
+	rem = size;
+	while (rem > 0) {
+		size_t want = rem < (long long)sizeof(buf) ? (size_t)rem : sizeof(buf);
+		r = read(f, buf, want);
+		if (r < 0) {
+			if (errno == EINTR)
+				continue;
+			reply("ERR %s", strerror(errno));
+			close(f);
+			return;
+		}
+		if (r == 0)
+			break;
 		crc = crc_update(crc, buf, (size_t)r);
-	lseek(f, 0, SEEK_SET);
-	reply("OK %lld %08x", (long long)st.st_size, crc);
-	while ((r = read(f, buf, sizeof(buf))) > 0)
+		hashed += r;
+		rem -= r;
+	}
+	size = hashed;
+	if (lseek(f, 0, SEEK_SET) < 0) {
+		reply("ERR %s", strerror(errno));
+		close(f);
+		return;
+	}
+	reply("OK %lld %08x", size, crc);
+	rem = size;
+	while (rem > 0) {
+		size_t want = rem < (long long)sizeof(buf) ? (size_t)rem : sizeof(buf);
+		r = read(f, buf, want);
+		if (r < 0) {
+			if (errno == EINTR)
+				continue;
+			r = 0;
+		}
+		if (r == 0) {
+			/* File shrank between pass 1 and pass 2: pad to <size> so
+			 * binary framing stays aligned and client CRC check catches it. */
+			memset(buf, 0, want);
+			if (write_all(buf, want) < 0)
+				break;
+			rem -= (long long)want;
+			continue;
+		}
 		if (write_all(buf, (size_t)r) < 0)
 			break;
+		rem -= r;
+	}
 	close(f);
 }
 
@@ -319,7 +410,7 @@ static void cmd_put(const char *args)
 		}
 		take = rlen - rpos < (size_t)left ? rlen - rpos : (size_t)left;
 		crc = crc_update(crc, rbuf + rpos, take);
-		if (ok && write(f, rbuf + rpos, take) != (ssize_t)take)
+		if (ok == 1 && write_file_all(f, rbuf + rpos, take) != 0)
 			ok = -1;
 		rpos += take;
 		left -= (long long)take;
@@ -499,6 +590,7 @@ int main(int argc, char **argv)
 			continue;
 		}
 		rpos = rlen = 0;
+		clear_incoming();
 		while (read_line(line, sizeof(line)) >= 0) {
 			char *arg = strchr(line, ' ');
 			if (arg)
@@ -527,6 +619,7 @@ int main(int argc, char **argv)
 		}
 		close(fd);
 		fd = -1;
+		clear_incoming();
 		sleep(1);
 	}
 	return 0;

@@ -94,10 +94,11 @@ def compile_bytecode(source_dir, lua_files, luajit):
     return out
 
 
-def build(native_libs_dir=None, luajit=None):
+def build(native_libs_dir=None, luajit=None, output_path=None):
     script_dir = os.path.dirname(os.path.abspath(__file__))
     source_dir = os.path.join(script_dir, "pockimusi")
-    output_love = os.path.join(source_dir, "Pockimusi.love")
+    output_love = os.path.abspath(output_path) if output_path else os.path.join(source_dir, "Pockimusi.love")
+    os.makedirs(os.path.dirname(output_love), exist_ok=True)
 
     files_to_pack = collect_files(source_dir)
     native_libs = collect_native_libs(native_libs_dir)
@@ -149,8 +150,13 @@ def main():
         metavar="LUAJIT",
         help="Also pack LuaJIT bytecode under bc/ (compiled with LUAJIT, default: luajit in PATH)",
     )
+    parser.add_argument(
+        "--output",
+        default=None,
+        help="Destination path for the .love archive (default: pockimusi/Pockimusi.love)",
+    )
     args = parser.parse_args()
-    build(native_libs_dir=args.native_libs, luajit=args.bytecode)
+    build(native_libs_dir=args.native_libs, luajit=args.bytecode, output_path=args.output)
 
 
 if __name__ == "__main__":

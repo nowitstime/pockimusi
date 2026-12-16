@@ -34,6 +34,7 @@ if not okLib then
     stat:push({ ok = false, err = "ffi.load failed: " .. tostring(lib) })
     return
 end
+if ctrl:pop() == "stop" then return end
 
 -- Reconstruct exact 64-bit/32-bit pointer losslessly from two uint32 halves
 local ptrBox = ffi.new("union { void *p; uint32_t u[2]; }")
@@ -50,6 +51,10 @@ if not okSrc or not qsrc then
     stat:push({ ok = false, err = "newQueueableSource failed: " .. tostring(qsrc) })
     return
 end
+if ctrl:pop() == "stop" then
+    qsrc:stop()
+    return
+end
 
 local sd  = love.sound.newSoundData(blockFrames, sampleRate, 16, 2)
 local dst = ffi.cast("int16_t*", sd:getFFIPointer())
@@ -61,6 +66,10 @@ end
 
 -- Pre-fill ring and start playback before reporting ready
 for _ = 1, bufferCount do
+    if ctrl:pop() == "stop" then
+        qsrc:stop()
+        return
+    end
     renderAndQueue()
 end
 qsrc:play()
