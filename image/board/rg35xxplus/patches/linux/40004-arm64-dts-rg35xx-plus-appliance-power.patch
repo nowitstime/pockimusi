@@ -1,0 +1,72 @@
+From: Pockimusi appliance image
+Subject: [PATCH] arm64: dts: allwinner: rg35xx-plus: appliance power optimizations
+
+Trim unused handheld peripherals and add lower Mali-G31 GPU OPPs for the
+dedicated Pockimusi appliance image:
+
+- Disable RTL8821CS Wi-Fi SDIO (&mmc1, removing keep-power-in-suspend) and
+  &wifi_pwrseq so the wireless radio rails stay powered off (including during
+  s2idle sleep).
+- Disable HDMI (&hdmi) and the second SD card slot controller (&mmc2) to
+  eliminate unused clocks, probing, and card-detect polling (reg_vcc3v3_mmc2
+  stays always-on per patch 20159 to avoid back-powering an inserted card).
+- Add 216 MHz and 312 MHz @ 0.90 V OPPs to gpu_opp_table so Panfrost devfreq
+  can clock down below 420 MHz when idle or throttled.
+---
+--- a/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-2024.dts
++++ b/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-2024.dts
+@@ -224,6 +224,14 @@
+ 	gpu_opp_table: opp-table-1 {
+ 		compatible = "operating-points-v2";
+ 
++		opp-216000000 {
++			opp-hz = /bits/ 64 <216000000>;
++			opp-microvolt = <900000>;
++		};
++		opp-312000000 {
++			opp-hz = /bits/ 64 <312000000>;
++			opp-microvolt = <900000>;
++		};
+ 		opp-420000000 {
+ 			opp-hz = /bits/ 64 <420000000>;
+ 			opp-microvolt = <900000>;
+@@ -270,7 +278,7 @@
+ 
+ &hdmi {
+ 	// hvcc-supply = <&reg_aldo1>;
+-	status = "okay";
++	status = "disabled";
+ };
+ 
+ &hdmi_out {
+@@ -335,10 +343,9 @@
+ &mmc1 {
+ 	vmmc-supply = <&reg_cldo4>;
+ 	vqmmc-supply = <&reg_aldo4>;
+-	keep-power-in-suspend;
+ 	bus-width = <4>;
+ 	non-removable;
+-	status = "okay";
++	status = "disabled";
+ };
+ 
+ &mmc2 {
+--- a/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-plus.dts
++++ b/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-plus.dts
+@@ -33,8 +33,16 @@
+ 		reg = <0x51>;
+ 		#clock-cells = <0>;
+ 	};
+ };
+ 
++&wifi_pwrseq {
++	status = "disabled";
++};
++
++&mmc2 {
++	status = "disabled";
++};
++
+ /* Bluetooth RTL8821CS */
+ &uart1 {
+ 	pinctrl-names = "default";
