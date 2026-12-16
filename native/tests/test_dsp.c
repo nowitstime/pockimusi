@@ -1584,6 +1584,81 @@ static int test_organ_leslie_continuous(void) {
     return 1;
 }
 
+/* H8: PCM drum bank does not overflow at 48 kHz or 96 kHz (fx_revcym stays rising, not fx_zap) */
+static int test_pcm_drums_high_sample_rates(void) {
+    static const float rates[2] = { 48000.0f, 96000.0f };
+    size_t sz = pocki_mem_size();
+    float buf[256 * 2];
+
+    for (int ri = 0; ri < 2; ri++) {
+        float sr = rates[ri];
+        PockiEngine *eng = (PockiEngine *)calloc(1, sz);
+        CHECK(eng != NULL, "alloc high-sr engine");
+        CHECK(pocki_init(eng, sr, 4242u) == 1, "init high-sr engine");
+
+        /* Trigger fx_revcym (index 40 — the last allocated PCM drum, ~0.85 s rising tail).
+         * If PCM pool overflowed, index 40 falls through to fx_zap which peaks in the first
+         * 50 ms and decays to silence before 0.5 s. */
+        pocki_cmd_drum(eng, 0, 1, 40, 0.0f, 0.9f, 1.0f, 1.0f);
+        uint32_t early_blocks = (uint32_t)((0.15f * sr) / 256.0f);
+        uint32_t late_blocks  = (uint32_t)((0.65f * sr) / 256.0f);
+        float early_pk = 0.0f, late_pk = 0.0f;
+        for (uint32_t b = 0; b < early_blocks + late_blocks; b++) {
+            pocki_render(eng, buf, 256u);
+            CHECK(is_finite_buf(buf, 256u), "high-sr fx_revcym finite");
+            float p = peak_buf(buf, 256u);
+            if (b < early_blocks) {
+                if (p > early_pk) early_pk = p;
+            } else {
+                if (p > late_pk) late_pk = p;
+            }
+        }
+        CHECK(late_pk > 0.05f && late_pk > early_pk, "high-sr fx_revcym swells (not truncated to fx_zap)");
+        free(eng);
+    }
+    return 1;
+}
+
+/* H12: CMD_NOTE_OFF and CMD_CHOKE_TRACK shorten voices already in ENV_RELEASE */
+static int test_choke_and_kill_releasing_voice(void) {
+    float buf[256 * 2];
+
+    /* 1. Shorten already-releasing pad_warm via CMD_NOTE_OFF(fade=0.01s) */
+    {
+        PockiEngine *eng = alloc_engine(1337u);
+        CHECK(eng != NULL, "alloc engine 1");
+        PockiNoteOpts opts = default_opts(4);
+        opts.release_sec = 0.90f;
+        pocki_cmd_note_on(eng, 0, 10u, 4, 14, 0.0f, 0.85f, &opts);
+        for (int b = 0; b < 30; b++) pocki_render(eng, buf, 256u);
+        CHECK(peak_buf(buf, 256u) > 0.02f, "pad_warm sounding");
+
+        pocki_cmd_note_off(eng, 0, 10u, -1.0f);  /* enters 0.90s release */
+        for (int b = 0; b < 4; b++) pocki_render(eng, buf, 256u);
+        pocki_cmd_note_off(eng, 0, 10u, 0.01f);  /* damp/kill must tighten release to 10 ms */
+        for (int b = 0; b < 16; b++) pocki_render(eng, buf, 256u); /* ~93 ms */
+        CHECK(peak_buf(buf, 256u) < 1e-4f, "CMD_NOTE_OFF shortened already-releasing voice");
+        free(eng);
+    }
+
+    /* 2. Shorten already-releasing pad_warm via CMD_CHOKE_TRACK(fade=0.01s) */
+    {
+        PockiEngine *eng = alloc_engine(1337u);
+        CHECK(eng != NULL, "alloc engine 2");
+        PockiNoteOpts opts = default_opts(4);
+        opts.release_sec = 0.90f;
+        pocki_cmd_note_on(eng, 0, 11u, 4, 14, 0.0f, 0.85f, &opts);
+        for (int b = 0; b < 30; b++) pocki_render(eng, buf, 256u);
+        pocki_cmd_note_off(eng, 0, 11u, -1.0f);  /* enters 0.90s release */
+        for (int b = 0; b < 4; b++) pocki_render(eng, buf, 256u);
+        pocki_cmd_choke_track(eng, 0, 4, 0.01f); /* choke must tighten release to 10 ms */
+        for (int b = 0; b < 16; b++) pocki_render(eng, buf, 256u);
+        CHECK(peak_buf(buf, 256u) < 1e-4f, "CMD_CHOKE_TRACK shortened already-releasing voice");
+        free(eng);
+    }
+    return 1;
+}
+
 static void run_test(const char *name, int (*fn)(void)) {
     if (fn()) {
         printf("  PASS  %s\n", name);
@@ -1633,6 +1708,8 @@ int main(void) {
     run_test("pcm_bank_copy",               test_pcm_bank_copy);
     run_test("shimmer_short_hit_and_idle",  test_shimmer_short_hit_and_idle);
     run_test("organ_leslie_continuous",     test_organ_leslie_continuous);
+    run_test("pcm_drums_high_sample_rates", test_pcm_drums_high_sample_rates);
+    run_test("choke_and_kill_releasing",    test_choke_and_kill_releasing_voice);
     printf("Result: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

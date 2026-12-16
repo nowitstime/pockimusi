@@ -205,16 +205,24 @@ static inline float end_fade(float t, float dur, float fade_s) {
     return (rem < fade_s) ? pocki_clampf(rem / fade_s, 0.0f, 1.0f) : 1.0f;
 }
 
+/* Cap PCM synthesis rate at 44.1 kHz so all 16 acoustic drums (~11.40 s,
+ * ~502,740 samples) always fit inside POCKI_PCM_POOL_SAMPLES (524,288) at
+ * 48/96/192 kHz. voice_drum.c resamples via pcm_step *= pcm_sr / sr. */
+static inline float pcm_synth_sr(float sample_rate) {
+    return (sample_rate > 44100.0f) ? 44100.0f : sample_rate;
+}
+
 /* --------------------------------------------------------------------------
  * Render each of the 16 acoustic break drums into bank->pool
  * -------------------------------------------------------------------------- */
-void pocki_pcm_bank_init(PockiPcmBank *bank, float sr, float *scratch8k) {
+void pocki_pcm_bank_init(PockiPcmBank *bank, float req_sr, float *scratch8k) {
     if (!bank || !scratch8k) return;
-    if (bank->magic == POCKI_PCM_MAGIC && bank->sr == sr) return;
+    if (bank->magic == POCKI_PCM_MAGIC && bank->sr == req_sr) return;
 
     pocki_memzero(bank->slots, sizeof(bank->slots));
     bank->used_samples = 0u;
-    bank->sr = sr;
+    bank->sr = req_sr;
+    const float sr = pcm_synth_sr(req_sr);
     const float dt = 1.0f / sr;
     uint32_t rng = 0x51A7BEEFu;
     VintageState vs;

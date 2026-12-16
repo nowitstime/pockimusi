@@ -90,8 +90,10 @@ void pocki_drum_init_voice(PockiEngine *eng, PockiVoice *v, const PockiCmd *c, f
         v->pcm_offset = off;
         v->pcm_length = len;
         v->pcm_pos    = 0.0f;
-        v->pcm_step   = pocki_sanitize(pitch_scale, 1.0f, 0.25f, 4.0f);
-        float nat_dur = (float)v->pcm_length / (sr * v->pcm_step);
+        float pcm_sr = (sr > 44100.0f) ? 44100.0f : sr;
+        float ps_clamped = pocki_sanitize(pitch_scale, 1.0f, 0.25f, 4.0f);
+        v->pcm_step   = ps_clamped * (pcm_sr / sr);
+        float nat_dur = (float)v->pcm_length / (pcm_sr * ps_clamped);
         v->fparam[0]  = nat_dur;
         v->drum_dur   = nat_dur * decay_mod;
         float lp_fc   = pocki_clampf(6500.0f + (0.45f + 0.55f * v->vel) * v->drum_tone * 12500.0f, 1200.0f, 19500.0f);

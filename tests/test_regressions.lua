@@ -722,4 +722,282 @@ return {
         Pad:updateVoices(0.016, state, M.Looper.tracks[4])
         H.eq(calls, 2, "setTone called again once bright changes")
     end },
+
+    -- ------------------------------------------------------------------
+    -- Comprehensive bug review (C4, C5, H1-H6, H10-H14)
+    -- ------------------------------------------------------------------
+    { "C4: Song END (AT THE END: STOP) does not fire beat-1 notes after stopping the clock", function()
+        local M = H.loadMain()
+        local L, S, Song, Patterns = M.Looper, M.Synth, require("src.song"), require("src.patterns")
+        H.play(0.05)
+        L.tracks[3].events = {
+            { action = "B", tick = 0, len = 1440, vel = 0.9, semis = 0, degree = 1, octave = 0 },
+        }
+        Patterns.save("A")
+        Song:setOn(true)
+        Song.data = {
+            atEnd = "STOP",
+            steps = {
+                { slot = "A", start = 0, len = L:getLoopTicks(), mutes = { false, false, false, false }, moves = {}, takes = {} },
+            },
+        }
+        local postStopOns = 0
+        local origHandler = L.noteHandler
+        L:setNoteHandler(function(kind, ev, track)
+            if kind == "on" and not L.playing then postStopOns = postStopOns + 1 end
+            return origHandler(kind, ev, track)
+        end)
+        H.truthy(Song:playFromTop(), "song started")
+        H.play(L:getLoopDuration() + 0.25)
+        H.falsy(Song.playing, "song stopped at end")
+        H.falsy(L.playing, "looper stopped at song end")
+        H.eq(postStopOns, 0, "no beat-1 note fired after clock stopped")
+        H.eq(unreleased(S), 0, "no sustained beat-1 voice left droning")
+    end },
+
+    { "C5: Strum plucked recordings (len==0) self-release when switched to a sustaining patch", function()
+        local M = H.loadMain()
+        local L, S = M.Looper, M.Synth
+        H.play(0.05)
+        M.Instruments:swapTrackInstrument(4, "strum")
+        local trk = L.tracks[4]
+        trk.state.patch = "pad_strings"
+        trk.events = {
+            { action = "R1", tick = 480, len = 0, vel = 0.85, strum = 0.03, semis = 0, degree = 1, octave = 0 },
+        }
+        startAt(L, 0)
+        H.play(L:getLoopDuration() * 2.5)
+        L:setPlaying(false)
+        H.play(3.0)
+        H.eq(unreleased(S), 0, "plucked Strum on sustaining patch released every voice")
+    end },
+
+    { "H1: Song stop/end restores pattern own mutes and autosave never bakes song mutes into session", function()
+        local M = H.loadMain()
+        local L, Song, Patterns = M.Looper, require("src.song"), require("src.patterns")
+        local Autosave, Save = require("src.autosave"), M.Save
+        L.tracks[1].muted, L.tracks[2].muted = false, true
+        Patterns.save("A")
+        Song:setOn(true)
+        Song.data = {
+            atEnd = "STOP",
+            steps = {
+                { slot = "A", start = 0, len = L:getLoopTicks(), mutes = { true, false, false, false }, moves = {}, takes = {} },
+            },
+        }
+        H.truthy(Song:playFromTop(), "song playing")
+        H.truthy(L.tracks[1].muted and not L.tracks[2].muted, "song mutes applied live")
+        Autosave:saveNow()
+        -- Inspect the written session file: must carry pattern's own mutes, not song mutes
+        local raw = H.files["session_b.txt"] or H.files["session_a.txt"]
+        local dec = Save.decode(raw)
+        H.falsy(dec.session.tracks[1].muted, "session file keeps track 1 unmuted")
+        H.truthy(dec.session.tracks[2].muted, "session file keeps track 2 muted")
+        -- Song:stop() restores own mutes back onto tracks
+        Song:stop()
+        H.falsy(L.tracks[1].muted, "track 1 mute restored on Song:stop")
+        H.truthy(L.tracks[2].muted, "track 2 mute restored on Song:stop")
+        Patterns.flush()
+        local pat = Patterns.read("A")
+        H.falsy(pat.session.tracks[1].muted, "pattern_a.txt still unmuted after stop + flush")
+        H.truthy(pat.session.tracks[2].muted, "pattern_a.txt still muted on track 2 after stop + flush")
+    end },
+
+    { "H2: Song take preserves loop tick and does not fire immediate off on len==0", function()
+        local M = H.loadMain()
+        local L, Song, Patterns = M.Looper, require("src.song"), require("src.patterns")
+        Patterns.save("A")
+        Song:setOn(true)
+        Song.data = {
+            atEnd = "STOP",
+            steps = {
+                { slot = "A", start = 0, len = L:getLoopTicks(), mutes = { false, false, false, false }, moves = {}, takes = {} },
+            },
+        }
+        H.truthy(Song:playFromTop(), "playing")
+        Song:rolling(true)
+        L.tick = 480
+        Song.stepPos = 480
+        local captured = Song:captureNote(1, { action = "B", vel = 0.8 })
+        H.eq(captured.tick, 480, "captureNote preserves snapped loop tick instead of 0")
+        Song:rolling(false)
+
+        local events = {}
+        local orig = L.noteHandler
+        L:setNoteHandler(function(kind, ev, track)
+            if track.slot == 4 then events[#events + 1] = { kind = kind, tick = ev.tick } end
+            return orig(kind, ev, track)
+        end)
+        Song.data.steps[1].takes = {
+            [4] = { { action = "B", at = 480, tick = 0, len = 0, vel = 0.8, degree = 1, octave = 0 } },
+        }
+        Song:playFromTop()
+        H.play(0.05)
+        Song:advance(600)
+        H.eq(#events, 1, "one-shot take fired 'on' without immediate 'off'")
+        H.eq(events[1].kind, "on", "kind is on")
+        H.eq(events[1].tick, 480, "playback sets ev.tick from step.start + ev.at")
+        Song:stop()
+    end },
+
+    { "H3: Corrupt pattern in Song does not blank the loop or overwrite the slot", function()
+        local M = H.loadMain()
+        local L, Song, Patterns = M.Looper, require("src.song"), require("src.patterns")
+        L.tracks[1].events = { { action = "B", tick = 0, len = 0, vel = 0.9 } }
+        Patterns.save("A")
+        H.files["pattern_b.txt"] = "corrupt{("
+        Song:setOn(true)
+        Song.data = {
+            atEnd = "STOP",
+            steps = {
+                { slot = "B", start = 0, len = L:getLoopTicks(), mutes = { false, false, false, false }, moves = {}, takes = {} },
+            },
+        }
+        H.falsy(Song:playFromTop(), "playFromTop rejects corrupt step 1")
+        H.eq(M.Session.patternSlot, "A", "stayed on A")
+        H.eq(#L.tracks[1].events, 1, "loop notes preserved")
+        H.eq(H.files["pattern_b.txt"], "corrupt{(", "corrupt file not overwritten with blank")
+
+        Song.data.steps = {
+            { slot = "A", start = 0, len = L:getLoopTicks(), mutes = { false, false, false, false }, moves = {}, takes = {} },
+            { slot = "B", start = 0, len = L:getLoopTicks(), mutes = { false, false, false, false }, moves = {}, takes = {} },
+        }
+        H.truthy(Song:playFromTop(), "started on valid A")
+        Song:nextStep(L:getLoopTicks())
+        H.falsy(Song.playing, "nextStep stops safely on corrupt B")
+        H.eq(M.Session.patternSlot, "A", "did not switch onto corrupt B")
+        H.eq(H.files["pattern_b.txt"], "corrupt{(", "corrupt B file left untouched")
+    end },
+
+    { "H5: Offline WAV export tail mode never triggers live Looper.silenceHook or leaks _syncCache", function()
+        local M = H.loadMain()
+        local WavExport = require("src.export.wav")
+        if not WavExport.isAvailable() then return end
+        local L, S = M.Looper, M.Synth
+        local hookCalls = 0
+        local origHook = L.silenceHook
+        L:setSilenceHook(function() hookCalls = hookCalls + 1 end)
+        S._syncCache = nil
+        local snap = M.Session.snapshot()
+        local job, err = WavExport.startLoopExport(snap, { mode = "tail", tailMaxSec = 0.25, filePath = "exports/h5_test.wav" })
+        H.truthy(job, "export started: " .. tostring(err))
+        while job:isRunning() do job:step(1.0) end
+        H.eq(job.state, "done", "export finished")
+        H.eq(hookCalls, 0, "live Looper.silenceHook never invoked during offline WAV tail export")
+        H.eq(S._syncCache, nil, "nil-valued live Synth._syncCache stayed nil")
+        L:setSilenceHook(origHook)
+    end },
+
+    { "H6: FileWriter fallback reports write errors, Patterns clears lastWritten, Autosave retries", function()
+        local M = H.loadMain()
+        local FW = require("src.filewriter")
+        local Patterns = require("src.patterns")
+        local Autosave = require("src.autosave")
+
+        -- 1. FileWriter:_fallBack reports real fs.write failure instead of cb(true)
+        local origWrite = love.filesystem.write
+        love.filesystem.write = function() return false, "disk full" end
+        FW.async = true
+        FW.pending = { ["fail.txt"] = { id = 1, text = "abc" } }
+        local gotOk, gotErr
+        FW.callbacks = { [1] = { fn = function(ok, err) gotOk, gotErr = ok, err end, name = "fail.txt" } }
+        FW.outstanding = 1
+        FW:_fallBack()
+        love.filesystem.write = origWrite
+        H.falsy(gotOk, "_fallBack passed ok=false on fs.write failure")
+        H.eq(gotErr, "disk full", "_fallBack passed real error message")
+
+        -- 2. Patterns.flush clears lastWritten[slot] when async callback reports failure
+        local origFwWrite = FW.write
+        local capturedCbs = {}
+        FW.write = function(_, name, _, cb) capturedCbs[name] = cb; return true end
+        Patterns.lastWritten["A"] = nil
+        H.truthy(Patterns.flush(), "flush queued")
+        H.truthy(Patterns.lastWritten["A"] ~= nil, "lastWritten cached while queued")
+        H.truthy(capturedCbs["pattern_a.txt"], "Patterns passed completion callback")
+        capturedCbs["pattern_a.txt"](false, "io error")
+        H.eq(Patterns.lastWritten["A"], nil, "lastWritten cleared on async write failure")
+
+        -- 3. Autosave sets touched=true on async failure so idle autosave retries
+        Autosave.lastText = nil
+        Autosave.touched = false
+        capturedCbs = {}
+        Autosave:saveNow()
+        local sessCb = capturedCbs["session_a.txt"] or capturedCbs["session_b.txt"]
+        H.truthy(sessCb, "Autosave passed completion callback")
+        sessCb(false, "io error")
+        H.truthy(Autosave.touched, "Autosave re-armed touched=true for idle retry")
+        FW.write = origFwWrite
+    end },
+
+    { "H10/H11/H12: Offline backend isolates _customSent, noteOn preserves preset release, V2Voice:damp tightens releasing voice", function()
+        local M = H.fresh()
+        local S, L = M.Synth, M.Looper
+        local BN = require("src.synth.backend_native")
+        local BW = require("src.synth.backend_web")
+
+        -- H10: newOfflineBackend does not share live _customSent
+        if BN.isAvailable() then
+            BN._customSent = { [1] = { 1, 2, 3 } }
+            local off = BN.newOfflineBackend(42)
+            H.truthy(off, "created offline backend")
+            H.truthy(off._customSent ~= BN._customSent, "offline backend has isolated _customSent table")
+            BN._customSent = nil
+        end
+
+        -- H11 & H12: BackendWeb noteOn sends -1 for release when opts.release omitted,
+        -- and V2Voice:damp() tightens an already-releasing long voice
+        local emitted = {}
+        S:setBackend(BW, BW.name)
+        BW:init(S, { emit = function(line) emitted[#emitted + 1] = line end })
+        local vCustom = S:noteOn("custom_1", 0, 0.8, { track = L.tracks[1] })
+        BW:_flush()
+        -- N,<at>,<vid>,<trk>,<patch>,<semis>,<vel>,<atk>,<rel>,... -> atk=-1, rel=-1
+        H.truthy(emitted[#emitted]:find(",-1,-1,", 1, true), "custom_1 omits patch.release so C SHAPE release applies")
+        vCustom:kill()
+
+        emitted = {}
+        local vPad = S:noteOn("pad_warm", 0, 0.8, { track = L.tracks[4] })
+        BW:_flush()
+        vPad:noteOff()
+        BW:_flush()
+        H.truthy(vPad.released, "pad_warm released")
+        emitted = {}
+        vPad:damp(0.04)
+        BW:_flush()
+        H.eq(#emitted, 1, "damp on already-releasing voice emits shortened noteOff")
+        H.near(vPad.releaseTime, 0.04, "visual releaseTime tightened to 0.04s")
+    end },
+
+    { "H13/H14: Breaks mid-segment mute fires zero future hits and roll lead==0 does not double-trigger", function()
+        local M = H.fresh()
+        local L, S = M.Looper, M.Synth
+        local Breaks = require("src.instruments.breaks")
+        local state = Breaks:newState()
+        local trk = L.tracks[1]
+        local fired = {}
+        local origTrigger = S.trigger
+        S.trigger = function(_, sound, ...) fired[#fired + 1] = sound; return true end
+
+        -- H13: mid-segment mute must NOT dump future drum hits up to offT
+        L.playing = true
+        L.tick = 100
+        L.frameTicks = 16
+        local ev = { action = "B", tick = 0, len = 1920, mode = "play", slice = 1, speed = 1 }
+        Breaks:noteOn(ev, state, trk, true)
+        fired = {}
+        Breaks:noteOff(ev, state, trk, true) -- silenced at tick 100 while offT is 1920
+        H.eq(#fired, 0, "mid-segment Breaks:noteOff fires zero future drum hits")
+
+        -- H14: roll mode with lead == 0 fires initial snare hit once, not twice
+        L.tick = 0
+        fired = {}
+        local rollEv = { action = "Y", tick = 0, len = 480, mode = "roll" }
+        Breaks:noteOn(rollEv, state, trk, true)
+        H.eq(#fired, 1, "initial snare hit fired once at noteOn")
+        L.tick = 16
+        Breaks:updateVoices(1 / 60, state, trk)
+        H.eq(#fired, 1, "first updateVoices does not double-trigger initial snare hit")
+        S.trigger = origTrigger
+    end },
 }

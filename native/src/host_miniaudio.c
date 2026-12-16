@@ -134,9 +134,11 @@ static void pocki_ma_notification(const ma_device_notification *pNotification) {
 /* POCKIDSP_PREFER_USB=1 (the handheld image sets it): play through a USB
  * sound card (USB-C headphones or adapter) whenever one is plugged in, and
  * move to it or back while running. Desktops leave the choice to the OS. */
+#include <dirent.h>
 #include <unistd.h>
 static int g_prefer_usb = -1;      /* -1 not read yet */
 static char g_card[32];            /* ALSA id of the USB card in use, "" default */
+static char g_failed_card[32];     /* USB card that failed open (don't retry every 1 s) */
 static uint32_t g_usb_check = 0u;
 
 static int pocki_prefer_usb(void) {
@@ -147,13 +149,32 @@ static int pocki_prefer_usb(void) {
     return g_prefer_usb;
 }
 
-/* ALSA id of the first USB sound card, or "" */
+static int pocki_card_has_playback(int c) {
+    char dirpath[64];
+    snprintf(dirpath, sizeof dirpath, "/proc/asound/card%d", c);
+    DIR *d = opendir(dirpath);
+    if (!d) return 0;
+    int has_p = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        size_t n = strlen(e->d_name);
+        if (n >= 5 && strncmp(e->d_name, "pcm", 3) == 0 && e->d_name[n - 1] == 'p') {
+            has_p = 1;
+            break;
+        }
+    }
+    closedir(d);
+    return has_p;
+}
+
+/* ALSA id of the first USB playback sound card, or "" */
 static void pocki_usb_card(char *out, size_t len) {
     out[0] = '\0';
     for (int c = 0; c < 8; c++) {
         char path[64];
         snprintf(path, sizeof path, "/proc/asound/card%d/usbid", c);
         if (access(path, F_OK) != 0) continue;
+        if (!pocki_card_has_playback(c)) continue;
         snprintf(path, sizeof path, "/proc/asound/card%d/id", c);
         FILE *f = fopen(path, "r");
         if (!f) continue;
@@ -183,7 +204,9 @@ static int pocki_host_open(PockiEngine *eng, float sample_rate, uint32_t period_
     int ok = 0;
 #ifdef POCKI_RT_AUDIO
     g_card[0] = '\0';
-    if (pocki_prefer_usb()) {
+    g_failed_card[0] = '\0';
+    ma_context *ctx = pocki_context();
+    if (pocki_prefer_usb() && ctx && ctx->backend == ma_backend_alsa) {
         char card[32];
         pocki_usb_card(card, sizeof card);
         if (card[0]) {
@@ -191,9 +214,13 @@ static int pocki_host_open(PockiEngine *eng, float sample_rate, uint32_t period_
             memset(&id, 0, sizeof id);
             snprintf(id.alsa, sizeof id.alsa, "default:CARD=%s", card);
             cfg.playback.pDeviceID = &id;
-            ok = ma_device_init(pocki_context(), &cfg, &g_device) == MA_SUCCESS;
+            ok = ma_device_init(ctx, &cfg, &g_device) == MA_SUCCESS;
             cfg.playback.pDeviceID = NULL;
-            if (ok) snprintf(g_card, sizeof g_card, "%s", card);
+            if (ok) {
+                snprintf(g_card, sizeof g_card, "%s", card);
+            } else {
+                snprintf(g_failed_card, sizeof g_failed_card, "%s", card);
+            }
         }
     }
 #endif
@@ -328,13 +355,18 @@ int pocki_host_poll(void) {
 
     if (atomic_load_explicit(&g_running, memory_order_acquire)) {
 #ifdef POCKI_RT_AUDIO
-        /* about once a second (the app polls every frame): a USB sound card
-         * plugged in or pulled out moves the sound */
-        if (pocki_prefer_usb() && ++g_usb_check >= 60u) {
+        /* about once a second (the app polls every frame): a USB playback card
+         * plugged in or pulled out moves the sound (ALSA backend only; skip a
+         * card that already failed open until it is unplugged/changed). */
+        ma_context *ctx = pocki_context();
+        if (pocki_prefer_usb() && ctx && ctx->backend == ma_backend_alsa && ++g_usb_check >= 60u) {
             char card[32];
             g_usb_check = 0u;
             pocki_usb_card(card, sizeof card);
-            if (strcmp(card, g_card) != 0) {
+            if (!card[0]) {
+                g_failed_card[0] = '\0';
+            }
+            if (!(card[0] && strcmp(card, g_failed_card) == 0) && strcmp(card, g_card) != 0) {
                 atomic_store_explicit(&g_stopping, 1, memory_order_release);
                 ma_device_uninit(&g_device);
                 atomic_store_explicit(&g_running, 0, memory_order_release);

@@ -187,7 +187,7 @@ function BackendWeb:noteOn(facade, patchId, semis, vel, opts)
 
     local trackSlot = (opts.track and opts.track.slot) or 0
     local atk   = opts.attack or -1.0
-    local rel   = opts.release or patch.release or -1.0
+    local rel   = opts.release or -1.0
     local gf    = opts.glideFrom
     local gr    = opts.glideRate or 18.0
     local br    = clamp(opts.bright or 0.5, 0.0, 1.0)

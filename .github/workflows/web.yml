@@ -27,33 +27,52 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Install LuaJIT
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y luajit
+
       - name: Install Zig 0.14.1
         uses: mlugg/setup-zig@v2
         with:
           version: 0.14.1
 
-      - name: Build pockidsp.wasm (Audio Engine v2)
+      - name: Build native DSP libs & pockidsp.wasm (Audio Engine v2)
         working-directory: native
-        run: zig build wasm
+        run: zig build libs
 
       - name: Verify WASM AudioWorklet & Bridge
         run: node tests/test_wasm_bridge.js native/zig-out/libs/wasm/pockidsp.wasm
 
-      - name: Build Pockimusi.love
-        run: python3 build.py
+      - name: Build lightweight Pockimusi.love for love.js web bundle
+        run: python3 build.py --output /tmp/Pockimusi-web.love
 
       - name: Build love.js compatibility web bundle
         run: |
-          npx --yes love.js -c -t "Pockimusi" pockimusi/Pockimusi.love dist-web
+          npx --yes love.js -c -t "Pockimusi" /tmp/Pockimusi-web.love dist-web
 
       - name: Apply Pockimusi dark theme & WASM AudioWorklet bridge
         run: python3 tools/web_theme.py dist-web --wasm native/zig-out/libs/wasm/pockidsp.wasm
 
-      - name: Add the USB updater page (web/updater, with the current build)
+      - name: Build self-contained Pockimusi.love and stage USB updater
         run: |
+          python3 build.py --native-libs native/zig-out/libs --bytecode
           mkdir -p dist-web/updater
           cp web/updater/index.html web/updater/mock-device.js dist-web/updater/
           cp pockimusi/Pockimusi.love dist-web/updater/
+          python3 - <<'PY'
+          import json, os, subprocess
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+          meta = {
+              "ref": os.environ.get("GITHUB_REF_NAME", "main"),
+              "sha": git("rev-parse", "HEAD"),
+              "message": git("log", "-1", "--pretty=%s"),
+              "date": git("log", "-1", "--pretty=%cI"),
+          }
+          with open("dist-web/updater/latest-build.json", "w") as f:
+              json.dump(meta, f, indent=2)
+          PY
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

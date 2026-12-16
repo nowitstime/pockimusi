@@ -567,6 +567,17 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
                 if (c->f0 > 0.0f && c->f0 < v->release_sec) {
                     v->release_sec = pocki_maxf(c->f0, 0.005f);
                 }
+            } else if (c->f0 > 0.0f) {
+                /* Already releasing: allow kill()/damp() to shorten remaining
+                 * release tail without lengthening or jumping amplitude. */
+                float want = pocki_maxf(c->f0, 0.005f);
+                float rem = (v->release_from > 1e-6f)
+                    ? (v->release_sec * (v->env / v->release_from))
+                    : 0.0f;
+                if (want < rem) {
+                    v->release_from = v->env;
+                    v->release_sec = want;
+                }
             }
         } else if (c->voice_id != 0u) {
             /* Voice hasn't started yet (pending future NOTE_ON): cancel it and
@@ -623,12 +634,23 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
     }
     case CMD_CHOKE_TRACK: {
         uint8_t bus = track_to_bus(c->track);
+        float want = pocki_maxf(c->f0, 0.005f);
         for (int i = 0; i < POCKI_MAX_VOICES; i++) {
             PockiVoice *v = &eng->voices[i];
-            if (v->kind == VOICE_PITCHED && v->track_bus == bus && v->env_stage != ENV_RELEASE) {
-                v->env_stage = ENV_RELEASE;
-                v->release_from = v->env;
-                v->release_sec = pocki_minf(v->release_sec, c->f0);
+            if (v->kind == VOICE_PITCHED && v->track_bus == bus) {
+                if (v->env_stage != ENV_RELEASE) {
+                    v->env_stage = ENV_RELEASE;
+                    v->release_from = v->env;
+                    v->release_sec = pocki_minf(v->release_sec, want);
+                } else {
+                    float rem = (v->release_from > 1e-6f)
+                        ? (v->release_sec * (v->env / v->release_from))
+                        : 0.0f;
+                    if (want < rem) {
+                        v->release_from = v->env;
+                        v->release_sec = want;
+                    }
+                }
             } else if (v->kind == VOICE_DRUM && v->track_bus == bus) {
                 v->drum_dur = pocki_minf(v->drum_dur, v->drum_age + c->f0);
             }

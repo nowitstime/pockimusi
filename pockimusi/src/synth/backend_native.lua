@@ -140,8 +140,23 @@ function BackendNative:_startQueueableShim(blockFrames)
         return true
     end
     -- Prevent a slow-starting audio thread from later racing with a fallback shim
+    -- or touching self._eng after shutdown/GC. Wait briefly for it to exit; if it
+    -- is still blocked in the driver, keep its reference and refuse to fall back
+    -- onto the same PockiEngine* until shutdown joins it.
     ctrl:push("stop")
     self._lastError = (type(res) == "table" and res.err) or thr:getError() or "audio thread start timeout"
+    if thr.isRunning and love and love.timer and love.timer.getTime and love.timer.sleep then
+        local deadline = love.timer.getTime() + 1.0
+        while thr:isRunning() and love.timer.getTime() < deadline do
+            love.timer.sleep(0.01)
+        end
+    end
+    if thr.isRunning and thr:isRunning() then
+        self._thread = thr
+        self._threadStuck = true
+    else
+        pcall(function() thr:wait() end)
+    end
     return false
 end
 
@@ -206,6 +221,7 @@ function BackendNative:shutdown()
         pcall(function() self._thread:wait() end)
         self._thread = nil
     end
+    self._threadStuck = nil
     if self._lib and self._shimActive == "miniaudio" then
         pcall(function() self._lib.pocki_host_stop() end)
     end
@@ -274,8 +290,10 @@ function BackendNative:init(facade, opts)
         end
     else
         if not self:_startQueueableShim(blockFrames) then
-            -- Fallback to Shim B if QueueableSource unavailable
-            self:_startMiniaudioShim(blockFrames)
+            -- Fallback to Shim B only if the queueable thread has cleanly exited
+            if not self._threadStuck then
+                self:_startMiniaudioShim(blockFrames)
+            end
         end
     end
 
@@ -316,7 +334,7 @@ function BackendNative:noteOn(facade, patchId, semis, vel, opts)
     local trackSlot = (opts.track and opts.track.slot) or 0
     local o = self._optsBuf
     o.attack_sec   = opts.attack or -1.0
-    o.release_sec  = opts.release or patch.release or -1.0
+    o.release_sec  = opts.release or -1.0
     o.glide_from   = opts.glideFrom or NAN
     o.glide_rate   = opts.glideRate or 18.0
     o.bright       = clamp(opts.bright or 0.5, 0.0, 1.0)
@@ -678,6 +696,8 @@ function BackendNative.newOfflineBackend(seed)
         _lastActiveVoices = 0,
         _lastXruns        = 0,
         _lastCmdDrops     = 0,
+        _customSent       = {},
+        _hasCustomCmd     = nil,
     }, { __index = BackendNative })
     return b, pathOrErr
 end

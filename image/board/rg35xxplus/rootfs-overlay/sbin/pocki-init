@@ -130,6 +130,7 @@ PL=$(pocki-powerd --since-power-on 2>/dev/null)
   echo; echo "### dmesg";      dmesg
 } > "$LOG" 2>&1
 sync ) &
+BOOTLOG_PID=$!
 
 # ---- Pockimusi ---------------------------------------------------------------
 # The built-in app is unpacked in /usr/share/pockimusi; conf.lua looks for
@@ -177,6 +178,7 @@ perf_snapshot() {
 }
 ( sleep 10; perf_snapshot > "$LOGDIR/perf.txt" 2>&1
   sleep 20; perf_snapshot >> "$LOGDIR/perf.txt" 2>&1 ) &
+PERF_PID=$!
 
 # ---- CPU governor: performance while starting, then schedutil ----------------
 # Override with one word in POCKIMUSI/conf/governor.txt (e.g. performance).
@@ -191,6 +193,7 @@ GOV=schedutil
       [ "$f" -ge 1000000 ] && { echo "$f" > "$p/scaling_min_freq"; break; }
     done
   done ) &
+GOV_PID=$!
 
 # ---- USB serial port for the web updater (after launch, so it costs boot
 # nothing; the port then waits for a cable without using any CPU) -------------
@@ -198,6 +201,7 @@ GOV=schedutil
 ( sleep 3; pocki-usb serial > "$LOGDIR/usb.txt" 2>&1
   pocki-usb state >> "$LOGDIR/usb.txt" 2>&1
   exec pocki-usbd "$DATA" >> "$LOGDIR/usb.txt" 2>&1 ) &
+USBD=$!
 
 printf '\033[?25l\033[2J' > /dev/tty1
 while true; do
@@ -251,7 +255,14 @@ while true; do
   fi
   # Quitting from the app turns the device off, like the power button.
   echo "Turning off..." > /dev/tty1
-  kill "$POWERD" 2>/dev/null; wait "$POWERD" 2>/dev/null
+  # If a web-updater COMMIT is actively replacing files on $DATA, wait for it
+  # before stopping daemons and unmounting so we never cut power mid-rename.
+  i=0
+  while [ -e /run/pocki-hold ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  kill "$POWERD" "$USBD" "$BOOTLOG_PID" "$PERF_PID" "$GOV_PID" 2>/dev/null
+  killall pocki-usbd 2>/dev/null
+  wait "$POWERD" "$USBD" "$BOOTLOG_PID" "$PERF_PID" "$GOV_PID" 2>/dev/null
+  pocki-usb stop 2>/dev/null
   sync
   umount "$DATA" 2>/dev/null || mount -o remount,ro "$DATA" 2>/dev/null
   poweroff -f

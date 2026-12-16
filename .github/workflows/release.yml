@@ -133,19 +133,64 @@ jobs:
       - name: Package Linux x86_64 AppImage (Desktop & Steam Deck)
         run: |
           curl -fSL "https://github.com/love2d/love/releases/download/${LOVE_VERSION}/love-${LOVE_VERSION}-x86_64.AppImage" -o /tmp/love.AppImage
-          cat /tmp/love.AppImage pockimusi/Pockimusi.love > dist/Pockimusi-linux-x86_64.AppImage
+          chmod +x /tmp/love.AppImage
+          mkdir -p /tmp/appimage /tmp/appimagetool
+          (cd /tmp/appimage && /tmp/love.AppImage --appimage-extract >/dev/null)
+          cat /tmp/appimage/squashfs-root/bin/love pockimusi/Pockimusi.love > /tmp/appimage/squashfs-root/bin/pockimusi
+          chmod +x /tmp/appimage/squashfs-root/bin/pockimusi
+          mv /tmp/appimage/squashfs-root/bin/pockimusi /tmp/appimage/squashfs-root/bin/love
+          if [ -f /tmp/appimage/squashfs-root/love.desktop ]; then
+            sed -i 's/^Name=.*/Name=Pockimusi/' /tmp/appimage/squashfs-root/love.desktop
+          fi
+          curl -fSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o /tmp/appimagetool.AppImage
+          chmod +x /tmp/appimagetool.AppImage
+          (cd /tmp/appimagetool && /tmp/appimagetool.AppImage --appimage-extract >/dev/null)
+          ARCH=x86_64 /tmp/appimagetool/squashfs-root/AppRun /tmp/appimage/squashfs-root dist/Pockimusi-linux-x86_64.AppImage
           chmod +x dist/Pockimusi-linux-x86_64.AppImage
+          test -s dist/Pockimusi-linux-x86_64.AppImage
 
-      - name: Package macOS (.app zip + x86_64/arm64 libpockidsp.dylib)
+      - name: Upload Linux/Windows/PortMaster release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-builds-linux
+          path: |
+            dist/Pockimusi.love
+            dist/Pockimusi-portmaster.zip
+            dist/Pockimusi-win64.zip
+            dist/Pockimusi-linux-x86_64.AppImage
+
+      - name: Upload macOS packaging inputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-inputs
+          path: |
+            pockimusi/Pockimusi.love
+            native/zig-out/libs/macos-x86_64/libpockidsp.dylib
+            native/zig-out/libs/macos-aarch64/libpockidsp.dylib
+
+  package-macos:
+    if: github.ref != 'refs/heads/main'
+    needs: build-and-release
+    runs-on: macos-latest
+    env:
+      LOVE_VERSION: "11.5"
+    steps:
+      - name: Download macOS packaging inputs
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-inputs
+          path: /tmp/macos-in
+
+      - name: Package and ad-hoc sign macOS Pockimusi.app
         run: |
+          mkdir -p /tmp/macos dist
           curl -fSL "https://github.com/love2d/love/releases/download/${LOVE_VERSION}/love-${LOVE_VERSION}-macos.zip" -o /tmp/love-macos.zip
-          mkdir -p /tmp/macos
           unzip -q /tmp/love-macos.zip -d /tmp/macos
           mv /tmp/macos/love.app /tmp/macos/Pockimusi.app
-          cp pockimusi/Pockimusi.love /tmp/macos/Pockimusi.app/Contents/Resources/Pockimusi.love
+          cp /tmp/macos-in/pockimusi/Pockimusi.love /tmp/macos/Pockimusi.app/Contents/Resources/Pockimusi.love
           mkdir -p /tmp/macos/Pockimusi.app/Contents/Resources/libs/macos-x86_64 /tmp/macos/Pockimusi.app/Contents/Resources/libs/macos-aarch64
-          cp native/zig-out/libs/macos-x86_64/libpockidsp.dylib /tmp/macos/Pockimusi.app/Contents/Resources/libs/macos-x86_64/libpockidsp.dylib
-          cp native/zig-out/libs/macos-aarch64/libpockidsp.dylib /tmp/macos/Pockimusi.app/Contents/Resources/libs/macos-aarch64/libpockidsp.dylib
+          cp /tmp/macos-in/native/zig-out/libs/macos-x86_64/libpockidsp.dylib /tmp/macos/Pockimusi.app/Contents/Resources/libs/macos-x86_64/libpockidsp.dylib
+          cp /tmp/macos-in/native/zig-out/libs/macos-aarch64/libpockidsp.dylib /tmp/macos/Pockimusi.app/Contents/Resources/libs/macos-aarch64/libpockidsp.dylib
           python3 -c '
           import plistlib, pathlib
           p = pathlib.Path("/tmp/macos/Pockimusi.app/Contents/Info.plist")
@@ -155,21 +200,30 @@ jobs:
           data.pop("UTExportedTypeDeclarations", None)
           p.write_bytes(plistlib.dumps(data))
           '
-          (cd /tmp/macos && zip -ry "$GITHUB_WORKSPACE/dist/Pockimusi-macos.zip" Pockimusi.app)
+          rm -rf /tmp/macos/Pockimusi.app/Contents/_CodeSignature
+          codesign --force --deep --sign - /tmp/macos/Pockimusi.app
+          codesign --verify --deep --strict /tmp/macos/Pockimusi.app
+          ditto -c -k --sequesterRsrc --keepParent /tmp/macos/Pockimusi.app dist/Pockimusi-macos.zip
 
-      - name: Upload release artifacts
+      - name: Upload macOS release artifact
         uses: actions/upload-artifact@v4
         with:
-          name: release-builds
-          path: |
-            dist/Pockimusi.love
-            dist/Pockimusi-portmaster.zip
-            dist/Pockimusi-win64.zip
-            dist/Pockimusi-linux-x86_64.AppImage
-            dist/Pockimusi-macos.zip
+          name: release-builds-macos
+          path: dist/Pockimusi-macos.zip
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-and-release, package-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-builds-*
+          merge-multiple: true
+          path: dist
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true

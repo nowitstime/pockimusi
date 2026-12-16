@@ -652,7 +652,7 @@ function parseLua(s) {
 
 // ---- serial link ------------------------------------------------------------
 const S = {
-  port: null, reader: null, writer: null, rx: new Uint8Array(0), busy: false, busyLabel: "",
+  port: null, reader: null, writer: null, rx: new Uint8Array(0), pendingRead: null, busy: false, busyLabel: "",
   tab: "game",
   hello: null,          // { love: {size, mtime} | null, battery }
   build: null,          // conf/updater-build.json from the device, if it matches the .love
@@ -669,7 +669,11 @@ async function pull(timeoutMs) {
   let timer;
   const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("device didn't answer")), timeoutMs); });
   try {
-    const { value, done } = await Promise.race([S.reader.read(), timeout]);
+    // Reuse any in-flight reader.read() across timeouts so we never queue a
+    // second read behind an orphaned one and lose/steal subsequent replies.
+    if (!S.pendingRead) S.pendingRead = S.reader.read();
+    const { value, done } = await Promise.race([S.pendingRead, timeout]);
+    S.pendingRead = null;
     if (done) throw new Error("connection closed");
     const merged = new Uint8Array(S.rx.length + value.length);
     merged.set(S.rx); merged.set(value, S.rx.length);
@@ -795,7 +799,7 @@ async function refresh() {
       if (m) {
         const text = await getText(`${SAVE_DIR}/${f.name}`);
         S.patterns[m[1].toUpperCase()] = { text, mtime: f.mtime, data: safeParse(text) };
-      } else if (f.name === "display.txt" || f.name === "stats.txt") {
+      } else if (f.name === "display.txt" || f.name === "stats.txt" || f.name === "session_a.txt" || f.name === "session_b.txt") {
         S.files[`${SAVE_DIR}/${f.name}`] = await getText(`${SAVE_DIR}/${f.name}`);
       }
     }
@@ -1042,9 +1046,54 @@ function patternSvg(sum) {
   return svg;
 }
 function withSlot(text, letter) {
-  return /^\s*\{\s*slot="[A-Z]"/.test(text) ? text.replace(/slot="[A-Z]"/, `slot="${letter}"`) : text;
+  let out = /^\s*\{\s*slot="[A-Z]"/.test(text) ? text.replace(/slot="[A-Z]"/, `slot="${letter}"`) : text;
+  if (/patternSlot="[A-Z]"/.test(out)) out = out.replace(/patternSlot="[A-Z]"/, `patternSlot="${letter}"`);
+  return out;
 }
 const isPattern = (text) => /session\s*=\s*\{/.test(text);
+
+const SESSION_A_PATH = `${SAVE_DIR}/session_a.txt`;
+const SESSION_B_PATH = `${SAVE_DIR}/session_b.txt`;
+
+function deviceSessionInfo() {
+  let best = null, maxSeq = 0;
+  for (const name of ["session_a.txt", "session_b.txt"]) {
+    const text = S.files[`${SAVE_DIR}/${name}`];
+    if (!text) continue;
+    const data = safeParse(text);
+    const seq = data && typeof data.seq === "number" ? data.seq : 0;
+    if (seq > maxSeq) maxSeq = seq;
+    if (data && data.session && (!best || seq >= best.seq)) {
+      best = { name, seq, slot: data.session.patternSlot || null };
+    }
+  }
+  return { activeSlot: best && best.slot ? best.slot.toUpperCase() : null, maxSeq };
+}
+function hasDeviceSave(name) { return S.saves.some((f) => f.name === name); }
+function patternToSessionText(patText, seq) {
+  const m = patText.match(/session\s*=\s*(\{[\s\S]*\})\s*\}\s*$/);
+  return m ? `{seq=${seq},session=${m[1]}}` : null;
+}
+// Keep session_a/b.txt in sync when modifying/deleting the active pattern slot
+// so the restarted game does not reload the old autosave and overwrite the slot.
+function syncActiveSessionForSlot(slot, newPatText, group, label) {
+  const { activeSlot, maxSeq } = deviceSessionInfo();
+  if (!activeSlot || activeSlot !== slot) return;
+  const sessText = newPatText ? patternToSessionText(newPatText, maxSeq + 1) : null;
+  if (sessText) {
+    S.pending.set(SESSION_A_PATH, { bytes: enc.encode(sessText), label: `${label || `Pattern ${slot}`} (sync autosave)`, why: "pattern", group });
+    if (hasDeviceSave("session_b.txt")) {
+      S.pending.set(SESSION_B_PATH, { del: true, label: "Autosave B (clear stale sibling)", why: "pattern", group });
+    }
+  } else {
+    if (hasDeviceSave("session_a.txt")) {
+      S.pending.set(SESSION_A_PATH, { del: true, label: `Autosave A (active slot ${slot} removed)`, why: "pattern", group });
+    }
+    if (hasDeviceSave("session_b.txt")) {
+      S.pending.set(SESSION_B_PATH, { del: true, label: `Autosave B (active slot ${slot} removed)`, why: "pattern", group });
+    }
+  }
+}
 
 // The slot as it will be after Apply
 function slotState(L) {
@@ -1078,7 +1127,11 @@ const inLib = (text) => loadLib().some((p) => p.text === text);
 function putPattern(L, text, label) {
   const dev = S.patterns[L];
   if (dev && !inLib(dev.text) && !confirm(`Slot ${L} has a pattern that isn't in your library. Replace it anyway?`)) return;
-  queuePut(patternPath(L), withSlot(text, L), label || `Pattern ${L}`, "pattern");
+  const updated = withSlot(text, L);
+  const group = `put-${L}`;
+  S.pending.set(patternPath(L), { bytes: enc.encode(updated), label: label || `Pattern ${L}`, why: "pattern", group });
+  syncActiveSessionForSlot(L, updated, group, label || `Pattern ${L}`);
+  renderAllViews();
 }
 
 function slotPicker(placeholder, onPick, exclude) {
@@ -1131,13 +1184,19 @@ function renderSlots() {
         slotPicker("Move…", (to) => {
           if (slotState(to).text && !confirm(`Replace the pattern in ${to}?`)) return;
           const group = `move-${L}-${to}`;
-          S.pending.set(patternPath(to), { bytes: enc.encode(withSlot(dev.text, to)), label: `Pattern ${L} → ${to}`, why: "pattern", group });
+          const moved = withSlot(dev.text, to);
+          S.pending.set(patternPath(to), { bytes: enc.encode(moved), label: `Pattern ${L} → ${to}`, why: "pattern", group });
           S.pending.set(patternPath(L), { del: true, label: `Pattern ${L} (moved to ${to})`, why: "pattern", group });
+          syncActiveSessionForSlot(L, moved, group, `Pattern ${L} → ${to}`);
+          syncActiveSessionForSlot(to, moved, group, `Pattern ${L} → ${to}`);
           renderAllViews();
         }, L),
         btn("✕", () => {
           if (!inLib(dev.text) && confirm(`Pattern ${L} isn't in your browser library yet. Save a copy there before removing it from the device?`)) addToLib(dev.text, L);
-          queueDel(patternPath(L), `Pattern ${L}`, "pattern");
+          const group = `del-${L}`;
+          S.pending.set(patternPath(L), { del: true, label: `Pattern ${L}`, why: "pattern", group });
+          syncActiveSessionForSlot(L, null, group, `Pattern ${L}`);
+          renderAllViews();
         }, { cls: "sm danger", title: "Remove from the device" }));
       acts.firstChild.disabled = saved;
       acts.lastChild.previousSibling.title = "Move to another letter";
@@ -1319,7 +1378,26 @@ async function openRestore(b) {
     [btn("Cancel", closeDialog, { always: true }),
       btn("Add to changes", () => {
         let n = 0;
-        for (const [cb, f] of checks) if (cb.checked) { S.pending.set(f.path, { bytes: f.bytes, label: `${friendly(f.path).name} (from backup)`, why: "restore" }); n++; }
+        const queued = new Map();
+        for (const [cb, f] of checks) if (cb.checked) {
+          S.pending.set(f.path, { bytes: f.bytes, label: `${friendly(f.path).name} (from backup)`, why: "restore" });
+          queued.set(f.path, f.bytes);
+          n++;
+        }
+        // Restoring only one autosave slot leaves a potentially higher-seq sibling
+        // on the device that would win on boot: queue deletion of the stale sibling.
+        const hasA = queued.has(SESSION_A_PATH), hasB = queued.has(SESSION_B_PATH);
+        if (hasA && !hasB && hasDeviceSave("session_b.txt")) {
+          S.pending.set(SESSION_B_PATH, { del: true, label: "Autosave B (clear stale sibling)", why: "restore" });
+        } else if (hasB && !hasA && hasDeviceSave("session_a.txt")) {
+          S.pending.set(SESSION_A_PATH, { del: true, label: "Autosave A (clear stale sibling)", why: "restore" });
+        } else if (!hasA && !hasB) {
+          // Restoring the active pattern slot without an autosave: sync autosave so it loads
+          const { activeSlot } = deviceSessionInfo();
+          if (activeSlot && queued.has(patternPath(activeSlot))) {
+            syncActiveSessionForSlot(activeSlot, dec.decode(queued.get(patternPath(activeSlot))), undefined, `Pattern ${activeSlot} (from backup)`);
+          }
+        }
         closeDialog(); renderAllViews();
         log(`Queued ${n} files from backup "${b.label}"`);
       }, { cls: "primary", always: true })]);
@@ -2024,8 +2102,11 @@ async function connect() {
     S.reader = port.readable.getReader();
     S.writer = port.writable.getWriter();
     S.rx = new Uint8Array(0);
+    S.pendingRead = null;
     log("Connected", "ok");
     renderAllViews();
+    // Discard any leftover staged ops on the device from a previous interrupted session
+    await command("ABORT", 3000).catch(() => {});
     await refresh();
     loadFlagSource();
     if (S.tab === "logs") await run("Read logs", loadLogs);
@@ -2039,7 +2120,7 @@ async function disconnect() {
   try { if (S.reader) { await S.reader.cancel(); S.reader.releaseLock(); } } catch {}
   try { if (S.writer) S.writer.releaseLock(); } catch {}
   try { if (S.port) await S.port.close(); } catch {}
-  Object.assign(S, { port: null, reader: null, writer: null, busy: false, hello: null, build: null, saves: [], exports: [], confFiles: [], logFiles: [],
+  Object.assign(S, { port: null, reader: null, writer: null, pendingRead: null, busy: false, hello: null, build: null, saves: [], exports: [], confFiles: [], logFiles: [],
     patterns: {}, files: {}, logSel: null, logText: "", logSummary: null, fsDir: "", fsItems: [] });
   S.pending.clear();
   const player = $("player");
@@ -2081,8 +2162,17 @@ $("latest").onclick = () => run("Install latest", async () => {
   const { bytes, url } = await fetchLove(LATEST_URLS);
   let info = { source: "latest", label: "Latest from GitHub (main)", ref: "main" };
   try {
-    const [c] = await gh(`commits?sha=main&path=${LOVE_PATH}&per_page=1`);
-    if (c) info = { ...info, sha: c.sha, message: c.commit.message, date: c.commit.committer.date };
+    if (url === "Pockimusi.love") {
+      const r = await fetch("latest-build.json", { cache: "no-store" });
+      if (r.ok) {
+        const m = await r.json();
+        if (m && m.sha) info = { ...info, ref: m.ref || "main", sha: m.sha, message: m.message, date: m.date };
+      }
+    }
+    if (!info.sha) {
+      const [c] = await gh(`commits?sha=main&path=${LOVE_PATH}&per_page=1`);
+      if (c) info = { ...info, sha: c.sha, message: c.commit.message, date: c.commit.committer.date };
+    }
   } catch {}
   log(`Downloaded ${url}`);
   await installLove(bytes, info);

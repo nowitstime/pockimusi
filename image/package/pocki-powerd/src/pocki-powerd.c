@@ -42,6 +42,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -339,10 +340,35 @@ static void shutdown_now(const char *why)
 	if (fd >= 0)
 		close(fd);
 	save_settings();
+	/* If the web updater is mid-COMMIT, wait for /run/pocki-hold to clear
+	 * before stopping daemons or cutting power. */
+	for (i = 0; i < 300 && access("/run/pocki-hold", F_OK) == 0; i++)
+		usleep(100000);
 	love = find_love();
 	if (love <= 0) {
-		/* nothing for PID 1 to wait on: turn off here */
+		/* Brief grace pause in case pocki-init is mid-restart or already
+		 * handling /run/poweroff. */
+		usleep(500000);
+		love = find_love();
+	}
+	if (love <= 0) {
+		/* Nothing for PID 1 to wait on: stop pocki-usbd, release our own
+		 * log FDs on data_dir, cleanly unmount FAT32, and power off. */
+		if (system("killall pocki-usbd 2>/dev/null") != 0) { /* best effort */ }
+		usleep(100000);
+		if (chdir("/") != 0) { /* best effort */ }
+		fd = open("/dev/null", O_RDWR);
+		if (fd >= 0) {
+			dup2(fd, STDOUT_FILENO);
+			dup2(fd, STDERR_FILENO);
+			if (fd > STDERR_FILENO)
+				close(fd);
+		}
 		sync();
+		if (data_dir && *data_dir) {
+			if (umount(data_dir) != 0)
+				mount(NULL, data_dir, NULL, MS_REMOUNT | MS_RDONLY, NULL);
+		}
 		reboot(LINUX_REBOOT_CMD_POWER_OFF);
 		_exit(0);
 	}
