@@ -421,6 +421,41 @@ static pid_t find_love(void)
 	return find_proc("love");
 }
 
+/* Live logs sit in tmpfs (/run/logs, see pocki-init); when we power off
+ * without PID 1 (no LÖVE to wait on), copy them to the data partition first
+ * so they survive like on a normal shutdown. Best effort. */
+static void copy_live_logs(void)
+{
+	char src[320], dst[320], buf[4096];
+	DIR *d = opendir("/run/logs");
+	struct dirent *e;
+	if (!d || !data_dir || !*data_dir) {
+		if (d)
+			closedir(d);
+		return;
+	}
+	while ((e = readdir(d))) {
+		int in, out;
+		ssize_t r;
+		if (e->d_name[0] == '.')
+			continue;
+		snprintf(src, sizeof(src), "/run/logs/%s", e->d_name);
+		snprintf(dst, sizeof(dst), "%s/logs/%s", data_dir, e->d_name);
+		in = open(src, O_RDONLY | O_CLOEXEC);
+		if (in < 0)
+			continue;
+		out = open(dst, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+		if (out >= 0) {
+			while ((r = read(in, buf, sizeof(buf))) > 0)
+				if (write(out, buf, (size_t)r) != r)
+					break;
+			close(out);
+		}
+		close(in);
+	}
+	closedir(d);
+}
+
 static void shutdown_now(const char *why)
 {
 	pid_t love, usbd;
@@ -463,6 +498,7 @@ static void shutdown_now(const char *why)
 			if (fd > STDERR_FILENO)
 				close(fd);
 		}
+		copy_live_logs();
 		sync();
 		if (data_dir && *data_dir) {
 			if (umount(data_dir) != 0)
@@ -566,27 +602,36 @@ static void enter_sleep(void)
 	apply_speaker(1); /* mute speaker amp cleanly before suspend */
 	write_str("/sys/power/pm_async", "0\n");
 
-	if (find_wake_rtc(rtc_dir, sizeof(rtc_dir))) {
-		snprintf(epoch_path, sizeof(epoch_path), "%s/since_epoch", rtc_dir);
-		snprintf(alarm_path, sizeof(alarm_path), "%s/wakealarm", rtc_dir);
-		long long now_rtc = read_ll(epoch_path, -1);
-		if (now_rtc >= 0) {
-			write_ll(alarm_path, 0);
-			if (write_ll(alarm_path, now_rtc + SLEEP_AUTO_OFF_SEC) == 0)
-				alarm_set = 1;
+	for (;;) {
+		alarm_set = 0;
+		if (find_wake_rtc(rtc_dir, sizeof(rtc_dir))) {
+			snprintf(epoch_path, sizeof(epoch_path), "%s/since_epoch", rtc_dir);
+			snprintf(alarm_path, sizeof(alarm_path), "%s/wakealarm", rtc_dir);
+			long long now_rtc = read_ll(epoch_path, -1);
+			if (now_rtc >= 0) {
+				write_ll(alarm_path, 0);
+				if (write_ll(alarm_path, now_rtc + SLEEP_AUTO_OFF_SEC) == 0)
+					alarm_set = 1;
+			}
 		}
-	}
 
-	t_before = boottime_sec();
-	if (write_str("/sys/power/state", "freeze\n") < 0)
-		fprintf(stderr, "pocki-powerd: freeze failed: %s\n", strerror(errno));
-	t_after = boottime_sec();
+		t_before = boottime_sec();
+		if (write_str("/sys/power/state", "freeze\n") < 0)
+			fprintf(stderr, "pocki-powerd: freeze failed: %s\n", strerror(errno));
+		t_after = boottime_sec();
 
-	if (alarm_set)
-		write_ll(alarm_path, 0);
+		if (alarm_set)
+			write_ll(alarm_path, 0);
 
-	if (alarm_set && (t_after - t_before) >= (SLEEP_AUTO_OFF_SEC - 10) && !external_power()) {
-		shutdown_now("sleep timeout");
+		/* Woken by the user (or the freeze failed): resume normally */
+		if (!alarm_set || (t_after - t_before) < (SLEEP_AUTO_OFF_SEC - 10))
+			break;
+		/* Woken by the 30 min alarm: power off on battery; on a charger the
+		 * user never woke it, so go straight back to sleep instead of leaving
+		 * the screen on until it is unplugged */
+		if (!external_power())
+			shutdown_now("sleep timeout");
+		fprintf(stderr, "pocki-powerd: sleep alarm on external power, sleeping again\n");
 	}
 
 	fprintf(stderr, "pocki-powerd: woke after %lld s\n", t_after - t_before);
