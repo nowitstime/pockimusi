@@ -158,9 +158,13 @@ function Chrome:drawScreen()
     if rise ~= 0 then
         love.graphics.push()
         love.graphics.translate(0, rise)
+        Display.translateY = rise
     end
     self:drawCenterStage()
-    if rise ~= 0 then love.graphics.pop() end
+    if rise ~= 0 then
+        Display.translateY = 0
+        love.graphics.pop()
+    end
     if dark > 0 then
         self:setColor(Config.COLORS.BG, dark)
         love.graphics.rectangle("fill", 8, 50, 624, self:geom().stageH)

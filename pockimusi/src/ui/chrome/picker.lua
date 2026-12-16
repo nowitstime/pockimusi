@@ -374,7 +374,8 @@ function Chrome:drawPickerShelf()
         love.graphics.setFont(self.fontTiny)
         for g, name in ipairs(groups) do
             local gx = X + 12 + (g - 1) * gw
-            local tw = self.fontTiny:getWidth(name)
+            local gLbl = self:fitText(name, self.fontTiny, math_max(12, gw - 6))
+            local tw = self.fontTiny:getWidth(gLbl)
             if name == cur.group then
                 self:setColor(col, a)
                 love.graphics.rectangle("fill", gx + 2, Y + 7, gw - 4, 15, 7, 7)
@@ -382,7 +383,7 @@ function Chrome:drawPickerShelf()
             else
                 self:setColor(C.MUTED, a)
             end
-            love.graphics.print(name, math_floor(gx + (gw - tw) * 0.5), Y + 9)
+            love.graphics.print(gLbl, math_floor(gx + (gw - tw) * 0.5), Y + 9)
         end
         cy = Y + 28
     end
@@ -430,9 +431,20 @@ function Chrome:drawPickerShelf()
         self:setColor(isCur and col or C.DIM, dis and (0.35 * a) or a)
         love.graphics.rectangle("line", x, cy, cw, ch, 8, 8)
         local font = isCur and self.fontMed or self.fontSmall
+        local maxW = math_max(12, cw - 6)
+        local lbl = self:fitText(it.label, font, maxW)
+        if font == self.fontMed and lbl ~= it.label then
+            font = self.fontSmall
+            lbl = self:fitText(it.label, font, maxW)
+        end
+        if font == self.fontSmall and lbl ~= it.label then
+            font = self.fontTiny
+            lbl = self:fitText(it.label, font, maxW)
+        end
         love.graphics.setFont(font)
         self:setColor(isCur and C.TEXT or (dis and C.DIM or C.MUTED), dis and (0.45 * a) or a)
-        love.graphics.print(it.label, math_floor(x + (cw - font:getWidth(it.label)) * 0.5), cy + ch * 0.5 - 13)
+        local ty = math_floor(cy + ch * 0.5 - self:lineHeight(font) * 0.5 - 5)
+        love.graphics.print(lbl, math_floor(x + (cw - font:getWidth(lbl)) * 0.5), ty)
         local num = string.format("%02d", i)
         love.graphics.setFont(self.fontTiny)
         self:setColor(dis and C.DIM or C.MUTED, dis and (0.45 * a) or a)

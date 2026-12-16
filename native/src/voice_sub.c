@@ -214,6 +214,8 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
         } else if (stage == ENV_SUSTAIN) {
             if (dec_coef > 0.0f && env > sus) {
                 env += (sus - env) * dec_coef;
+            } else if (env < sus) {
+                env = pocki_minf(sus, env + dt * 125.0f);
             }
         } else {
             env -= rel_from * rel_step;

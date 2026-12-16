@@ -118,10 +118,19 @@ end
 local function windowMSAA()
     local getenv = os and os.getenv
     if getenv and io and io.open then
-        local xdg, home = getenv("XDG_DATA_HOME"), getenv("HOME")
+        local xdg, home, appdata = getenv("XDG_DATA_HOME"), getenv("HOME"), getenv("APPDATA")
         local files = {}
-        if xdg and xdg ~= "" then files[#files + 1] = xdg .. "/love/pockimusi/display.txt" end
-        if home and home ~= "" then files[#files + 1] = home .. "/.local/share/love/pockimusi/display.txt" end
+        if xdg and xdg ~= "" then
+            files[#files + 1] = xdg .. "/love/pockimusi/display.txt"
+            files[#files + 1] = xdg .. "/pockimusi/display.txt"
+        end
+        if home and home ~= "" then
+            files[#files + 1] = home .. "/.local/share/love/pockimusi/display.txt"
+            files[#files + 1] = home .. "/Library/Application Support/LOVE/pockimusi/display.txt"
+        end
+        if appdata and appdata ~= "" then
+            files[#files + 1] = appdata .. "/LOVE/pockimusi/display.txt"
+        end
         for _, path in ipairs(files) do
             local f = io.open(path, "rb")
             if f then

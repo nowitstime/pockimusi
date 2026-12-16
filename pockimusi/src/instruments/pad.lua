@@ -230,7 +230,7 @@ function Pad:startNote(ev, state, track, notes, chord, bright, move)
     local shape = self.SHAPES[ev.action] or self.SHAPES.B
     local attack = self:getAttackTime(state, shape.swell)
     local vel = clamp((ev.vel or 0.6) / 0.6, 0.0, 1.0) * self.LEVEL / math_sqrt(#notes)
-    local note = { ev = ev, voices = {}, chord = chord, bright = bright, move = move }
+    local note = { ev = ev, voices = {}, chord = chord, rootIndex = Theory.rootIndex, bright = bright, move = move }
     -- the chord sounding exactly now (the note's own chord may be one that
     -- starts a moment later): changes of this one move a following note
     note.exact = Harmony:chordAt(Looper.tick, 0)
@@ -288,10 +288,12 @@ end
 -- to the same shape on the new chord
 function Pad:followChord(note)
     local exact = Harmony:chordAt(Looper.tick, 0)
-    if Theory:sameChord(exact, note.exact) then return end
+    local rootIdx = Theory.rootIndex
+    if note.rootIndex == rootIdx and Theory:sameChord(exact, note.exact) then return end
     note.exact = exact
-    if Theory:sameChord(exact, note.chord) then return end
+    if note.rootIndex == rootIdx and Theory:sameChord(exact, note.chord) then return end
     note.chord = exact
+    note.rootIndex = rootIdx
     local notes = self:voicingFor(note.ev, exact)
     for i, v in ipairs(note.voices) do
         if notes[i] then

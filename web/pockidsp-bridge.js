@@ -501,7 +501,7 @@
     async function startWorklet() {
       if (bridge.failed) return false;
       if (bridge.audioCtx) {
-        if (bridge.audioCtx.state === "suspended") {
+        if (bridge.audioCtx.state === "suspended" || bridge.audioCtx.state === "interrupted") {
           try {
             await bridge.audioCtx.resume();
             writeTelemetryMemfs();
@@ -596,7 +596,7 @@
           [copy]
         );
 
-        if (ctx.state === "suspended") {
+        if (ctx.state === "suspended" || ctx.state === "interrupted") {
           await ctx.resume().catch(() => {});
         }
         bridge.starting = false;

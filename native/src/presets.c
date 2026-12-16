@@ -87,7 +87,7 @@ void pocki_voice_init_common(PockiVoice *v, const PockiCmd *c, uint32_t *rng,
         v->attack_sec = 0.0f;
     } else {
         /* cmd.f2 = opts->attack_sec, cmd.f3 = opts->release_sec */
-        v->attack_sec = (c->f2 > 0.0f) ? c->f2 : amp_atk;
+        v->attack_sec = (c->f2 >= 0.0f) ? c->f2 : amp_atk;
     }
     v->decay_sec    = amp_dec * decay_mod;
     v->sustain_lvl  = one_shot ? 0.0f : amp_sus;

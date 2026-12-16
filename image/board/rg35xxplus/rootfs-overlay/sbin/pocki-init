@@ -142,7 +142,26 @@ cd "$GAME"
 # Local time for saved-at times and per-day stats: a POSIX TZ string in
 # POCKIMUSI/conf/timezone.txt, e.g. CST6CDT,M3.2.0,M11.1.0 (US Central) or
 # CET-1CEST,M3.5.0,M10.5.0/3 (central Europe). No file: UTC.
-[ -f "$DATA/conf/timezone.txt" ] && export TZ=$(tr -d '\r\n' < "$DATA/conf/timezone.txt")
+apply_timezone() {
+  if [ -f "$DATA/conf/timezone.txt" ]; then
+    export TZ=$(tr -d '\r\n' < "$DATA/conf/timezone.txt")
+  else
+    unset TZ
+  fi
+}
+apply_governor() {
+  GOV=schedutil
+  [ -f "$DATA/conf/governor.txt" ] && GOV=$(tr -d ' \r\n' < "$DATA/conf/governor.txt")
+  for p in /sys/devices/system/cpu/cpufreq/policy*; do
+    echo "$GOV" > "$p/scaling_governor" 2>/dev/null
+    # a floor of about 1 GHz under schedutil, so the UI thread never crawls
+    # (the audio thread is real-time, which schedutil already runs at max)
+    [ "$GOV" = schedutil ] && for f in $(cat "$p/scaling_available_frequencies" 2>/dev/null); do
+      [ "$f" -ge 1000000 ] && { echo "$f" > "$p/scaling_min_freq"; break; }
+    done
+  done
+}
+apply_timezone
 export HOME=$DATA
 export XDG_DATA_HOME=$DATA/conf
 export SDL_VIDEODRIVER=kmsdrm
@@ -182,17 +201,7 @@ PERF_PID=$!
 
 # ---- CPU governor: performance while starting, then schedutil ----------------
 # Override with one word in POCKIMUSI/conf/governor.txt (e.g. performance).
-GOV=schedutil
-[ -f "$DATA/conf/governor.txt" ] && GOV=$(tr -d ' \r\n' < "$DATA/conf/governor.txt")
-( sleep 15
-  for p in /sys/devices/system/cpu/cpufreq/policy*; do
-    echo "$GOV" > "$p/scaling_governor" 2>/dev/null
-    # a floor of about 1 GHz under schedutil, so the UI thread never crawls
-    # (the audio thread is real-time, which schedutil already runs at max)
-    [ "$GOV" = schedutil ] && for f in $(cat "$p/scaling_available_frequencies" 2>/dev/null); do
-      [ "$f" -ge 1000000 ] && { echo "$f" > "$p/scaling_min_freq"; break; }
-    done
-  done ) &
+( sleep 15; apply_governor ) &
 GOV_PID=$!
 
 # ---- USB serial port for the web updater (after launch, so it costs boot
@@ -224,6 +233,9 @@ while true; do
     rm -f /run/pocki-hold
     GAME=/usr/share/pockimusi
     [ -f "$DATA/Pockimusi.love" ] && GAME=$DATA/Pockimusi.love
+    apply_timezone
+    apply_governor
+    export POCKIMUSI_UP0=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)
     printf '\033[2J' > /dev/tty1
     continue
   fi
@@ -247,11 +259,26 @@ while true; do
     CRASHES="$(for t in $CRASHES; do [ $((NOW - t)) -lt 120 ] && echo "$t"; done) $NOW"
     if [ $(echo $CRASHES | wc -w) -lt 3 ]; then
       sleep 5
-      echo "Starting again..." > /dev/tty1
-      printf '\033[2J' > /dev/tty1
-      continue
+      # Wait out any updater COMMIT that started during the crash wait,
+      # re-resolve $GAME (in case a bad Pockimusi.love was removed/replaced),
+      # and honour poweroff if requested while waiting.
+      i=0
+      while [ -e /run/pocki-hold ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+      rm -f /run/pocki-hold /run/pocki-restart
+      if [ ! -e /run/poweroff ]; then
+        GAME=/usr/share/pockimusi
+        [ -f "$DATA/Pockimusi.love" ] && GAME=$DATA/Pockimusi.love
+        apply_timezone
+        apply_governor
+        export POCKIMUSI_UP0=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)
+        echo "Starting again..." > /dev/tty1
+        printf '\033[2J' > /dev/tty1
+        continue
+      fi
+      wait "$POWERD" 2>/dev/null
+    else
+      sleep 20
     fi
-    sleep 20
   fi
   # Quitting from the app turns the device off, like the power button.
   echo "Turning off..." > /dev/tty1

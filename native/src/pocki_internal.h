@@ -52,7 +52,7 @@
   #define POCKI_KS_SLOTS 12
 #endif
 #ifndef POCKI_KS_MAX_LEN
-  #define POCKI_KS_MAX_LEN 1024 /* down to ~43 Hz @ 44.1 kHz */
+  #define POCKI_KS_MAX_LEN 2048 /* down to ~47 Hz @ 96 kHz, ~21.5 Hz @ 44.1 kHz */
 #endif
 #ifndef POCKI_ENABLE_PCM_DRUMS
   #define POCKI_ENABLE_PCM_DRUMS 1

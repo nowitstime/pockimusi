@@ -409,12 +409,14 @@ function BackendNative:trigger(facade, soundName, pitchSemis, volume, decayMod, 
             track = track,
             glideFrom = glideFromSemis,
             attack = 0.003,
+            decay = decayMod or 1.0,
             release = (patch.release or 0.45) * (decayMod or 1.0),
             bright = tone or 0.7,
             atSample = atSample,
         })
-        if v then
-            -- Schedule note-off in C after a short pluck impulse (25 ms) using fresh audio clock
+        -- True one-shot patches (hasLoop ~= true) decay naturally to VOICE_OFF in C.
+        -- Only sustaining patches triggered via trigger() need an automatic note-off.
+        if v and patch.hasLoop == true then
             local base = (atSample > 0) and atSample or (self:getSamplePos() + (Config.NATIVE_BLOCK_FRAMES or 256))
             local offAt = base + math.floor(Config.SAMPLE_RATE * 0.025)
             self._lib.pocki_cmd_note_off(self._eng, offAt, v.id, v.releaseTime)

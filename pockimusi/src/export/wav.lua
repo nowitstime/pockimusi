@@ -294,7 +294,8 @@ local function buildOfflineTracks(snap, bpm, bars)
     for slot = 1, 4 do
         local raw = type(rawTracks[slot]) == "table" and rawTracks[slot] or {}
         local instId = Session.REPLACED[raw.instrumentId] or raw.instrumentId
-        local missing = type(instId) == "string" and not Instruments.byId[instId]
+        local instDef = type(instId) == "string" and Instruments.byId[instId] or nil
+        local missing = (type(instId) == "string") and (not instDef or instDef.isLane)
         if type(instId) ~= "string" or missing then
             instId = Session.DEFAULT_INSTRUMENTS[slot]
         end
@@ -552,7 +553,6 @@ function WavExport.createContext(snap, opts)
     if not backend then return nil, libErr or "failed to create offline engine" end
 
     local info = WavExport.describeSnapshot(snap)
-    local tracks = buildOfflineTracks(snap, info.bpm, info.bars)
 
     -- Populate isolated catalog tables for Synth facade during offline steps
     local synthHolder = {
@@ -594,7 +594,7 @@ function WavExport.createContext(snap, opts)
             pass            = 0,
             currentBeat     = 1,
             currentStep     = 1,
-            tracks          = tracks,
+            tracks          = {},
             activeTrack     = 1,
             resetPending    = true,
             frameBaseSample = 0,
@@ -610,6 +610,12 @@ function WavExport.createContext(snap, opts)
             Instruments:handleLooperNote(kind, ev, track)
         end,
     }
+    -- Build offline tracks inside the isolated offline context so Patches.load()
+    -- resolves against the offline native catalog and never mutates live Synth pools.
+    withOfflineContext(ctx, function()
+        ctx.looper.tracks = buildOfflineTracks(snap, info.bpm, info.bars)
+        Looper.tracks = ctx.looper.tracks
+    end)
     return ctx
 end
 
@@ -617,6 +623,18 @@ end
 local function stepOfflineSlice(ctx, curSample, sliceFrames, dt, stepLoop, targetTick, targetPass, silenceAt)
     local backend = ctx.backend
     backend._lastSamplePos = curSample
+
+    -- Roll Track C SPICE before Looper:stepOffline so tick-0 playback sees the
+    -- spiced chord on Pass 1 ("tail" mode) and across lane boundaries.
+    local lane = Looper.tracks[Looper.LANE]
+    if lane then
+        local laneDef = Instruments:getDefinition(lane.instrumentId)
+        if laneDef and laneDef.updateVoices then
+            Synth:withTimestamp(curSample, function()
+                laneDef:updateVoices(dt, lane.state, lane)
+            end)
+        end
+    end
 
     if stepLoop then
         Looper:stepOffline(dt, curSample, ctx.noteHandler, targetTick, targetPass)

@@ -325,6 +325,7 @@ void pocki_bus_master_process(PockiEngine *eng,
 
     float m_sq_l = 0.0f, m_sq_r = 0.0f;
     float m_pk_l = 0.0f, m_pk_r = 0.0f;
+    float pre_pk = 0.0f;
     float mvol   = eng->master_vol_now;
     float mfade  = eng->fade_now;
     const float mvol_t  = eng->master_vol_target;
@@ -373,6 +374,9 @@ void pocki_bus_master_process(PockiEngine *eng,
             sum_l += (eng->crush_hold_l - sum_l) * crush_wet;
             sum_r += (eng->crush_hold_r - sum_r) * crush_wet;
         }
+
+        float pre_a = pocki_maxf(pocki_fabsf(sum_l), pocki_fabsf(sum_r));
+        if (pre_a > pre_pk) pre_pk = pre_a;
 
         mvol  += (mvol_t  - mvol)  * 0.004f;
         mfade += (mfade_t - mfade) * 0.004f;
@@ -448,15 +452,20 @@ void pocki_bus_master_process(PockiEngine *eng,
     eng->master_peak_l = pocki_flush_zero(pocki_maxf(m_pk_l, eng->master_peak_l * fall));
     eng->master_peak_r = pocki_flush_zero(pocki_maxf(m_pk_r, eng->master_peak_r * fall));
 
-    if (!in_active && !shim_active && m_pk_l == 0.0f && m_pk_r == 0.0f) {
+    if (!in_active && eng->reverb.idle && eng->reverb.shim_idle &&
+        pre_pk < 1e-6f && m_pk_l < 1e-6f && m_pk_r < 1e-6f) {
         eng->master_idle_samples += frames;
         if (eng->master_idle_samples >= (uint32_t)(sr * 0.25f)) {
-            eng->master_is_idle  = 1u;
-            eng->limiter.env     = 1.0f;
-            eng->limiter.last_gr = 0.0f;
-            eng->limiter.win_max = 0.0f;
+            eng->master_is_idle    = 1u;
+            pocki_memzero(&eng->limiter, sizeof(eng->limiter));
+            eng->limiter.env       = 1.0f;
+            eng->master_lp_l.ic1eq = 0.0f; eng->master_lp_l.ic2eq = 0.0f;
+            eng->master_lp_r.ic1eq = 0.0f; eng->master_lp_r.ic2eq = 0.0f;
+            eng->crush_hold_l      = 0.0f;
+            eng->crush_hold_r      = 0.0f;
         }
-    } else if (m_pk_l > 0.0f || m_pk_r > 0.0f) {
+    } else if (pre_pk >= 1e-6f || m_pk_l >= 1e-6f || m_pk_r >= 1e-6f ||
+               !eng->reverb.idle || !eng->reverb.shim_idle) {
         eng->master_idle_samples = 0u;
     }
 }

@@ -164,28 +164,40 @@ function Chrome:drawBentRibbon(ev, x, w, x0, x1, cy, col, lit, open, s, loopTick
     local amp = math_max(1.5, 3 * (spread or 1))
     local function off(semis) return -math_max(-amp, math_min(amp, (semis - base) * amp * 0.45)) end
     local ramp = 3 * s
-    local pts = { { x, 0 } }
-    local cur = 0
+    local kfs = {}
     for _, kf in ipairs(ev.bend) do
         if kf.semis then
             local bx = x + kf.dt / loopTicks * laneW
-            if bx < x + w then
-                local nv = off(kf.semis)
-                pts[#pts + 1] = { bx, cur }
-                pts[#pts + 1] = { math_min(bx + ramp, x + w), nv }
-                cur = nv
-            end
+            if bx < x + w then kfs[#kfs + 1] = { x = bx, y = off(kf.semis) } end
         end
     end
-    pts[#pts + 1] = { x + w, cur }
+    local pts = { { x, 0 } }
+    local cur, lastX = 0, x
+    for i, kf in ipairs(kfs) do
+        local bx = math_max(lastX, kf.x)
+        local lim = kfs[i + 1] and kfs[i + 1].x or (x + w)
+        lim = math_min(x + w, math_max(bx, lim))
+        local rx = math_min(bx + ramp, lim)
+        if bx > lastX then
+            pts[#pts + 1] = { bx, cur }
+        end
+        pts[#pts + 1] = { rx, kf.y }
+        lastX, cur = rx, kf.y
+    end
+    if x + w > lastX then
+        pts[#pts + 1] = { x + w, cur }
+    end
     local runs, run = {}, {}
     for i, p in ipairs(pts) do
         if i > 1 then
             local q = pts[i - 1]
-            if q[1] < x1 and p[1] > x1 then
-                local t = (x1 - q[1]) / (p[1] - q[1])
-                local yy = q[2] + (p[2] - q[2]) * t
-                run[#run + 1] = x1; run[#run + 1] = cy + yy
+            if q[1] <= x1 and p[1] > x1 then
+                local yy = (q[1] < x1)
+                    and (q[2] + (p[2] - q[2]) * ((x1 - q[1]) / (p[1] - q[1])))
+                    or q[2]
+                if q[1] < x1 then
+                    run[#run + 1] = x1; run[#run + 1] = cy + yy
+                end
                 runs[#runs + 1] = run
                 run = { x0, cy + yy }
             end

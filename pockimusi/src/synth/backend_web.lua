@@ -263,15 +263,25 @@ function BackendWeb:trigger(facade, soundName, pitchSemis, volume, decayMod, gli
             track = track,
             glideFrom = glideFromSemis,
             attack = 0.003,
+            decay = decayMod or 1.0,
             release = (patch.release or 0.45) * (decayMod or 1.0),
             bright = tone or 0.7,
         })
-        if v then
-            local sr = self._workletSr or Config.SAMPLE_RATE
-            local base = (at > 0) and at or (self:_toWorkletSample(self._lastSamplePos or 0) + 256)
-            local offAt = base + math_floor(sr * 0.025)
-            self:_push(string_fmt("F,%.0f,%d,%s", offAt, v.id, fmtNum(v.releaseTime)))
-            v._schedRelDelay = 0.025
+        -- True one-shot patches (hasLoop ~= true: harp, pluck_nylon, pluck_guitar,
+        -- pluck_kalimba, pluck_stab, odd_gong, odd_reverse) decay naturally to
+        -- VOICE_OFF in C. Only sustaining patches triggered via trigger() need a
+        -- scheduled note-off.
+        if v and patch.hasLoop == true then
+            if at > 0 then
+                local sr = self._workletSr or Config.SAMPLE_RATE
+                local offAt = at + math_floor(sr * 0.025)
+                self:_push(string_fmt("F,%.0f,%d,%s", offAt, v.id, fmtNum(v.releaseTime)))
+                v._schedRelDelay = 0.025
+            else
+                -- Live trigger (at == 0): defer noteOff via facade clock so
+                -- frame/telemetry lag never fires NOTE_OFF on the NOTE_ON sample.
+                facade:schedule(0.025, function() v:noteOff(v.releaseTime) end)
+            end
         end
         return v
     end

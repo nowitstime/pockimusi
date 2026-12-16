@@ -137,6 +137,7 @@ local NUMBER_FIELDS = {
     degree = true, octave = true, acc = true, decay = true, ratchet = true, strum = true,
     string = true, octShift = true, key = true, tone = true, steps = true,
     glideFrom = true, glideFromDegree = true, glideFromOctave = true, bright = true, move = true,
+    speed = true, chunk = true, slice = true, at = true,
 }
 local CHORD_NUMBERS = { root = true, third = true, fifth = true, seventh = true, key = true, octShift = true }
 
@@ -280,7 +281,8 @@ function Session.restore(data, opts)
         -- An instrument that isn't there (a lab experiment since deleted, or
         -- the lab switched off): the slot's default, and none of its notes.
         -- They were played on another instrument and would mean nothing here.
-        local missing = type(instId) == "string" and not Instruments.byId[instId]
+        local instDef = type(instId) == "string" and Instruments.byId[instId] or nil
+        local missing = (type(instId) == "string") and (not instDef or instDef.isLane)
         if type(instId) ~= "string" or missing then
             instId = Session.DEFAULT_INSTRUMENTS[slot]
         end
@@ -333,8 +335,9 @@ function Session.restore(data, opts)
         for _, id in pairs(track.fx.slots) do slotSet[id] = true end
         for _, defFx in ipairs(Synth.FX_CATALOG) do
             local id = defFx.id
+            track.fx[id] = nil
             if fx[id] ~= nil or slotSet[id] then
-                track.fx[id] = num(fx[id], 0.0, 1.0, track.fx[id] or Synth.Catalog.getFxParamDefault(id, 1))
+                track.fx[id] = num(fx[id], 0.0, 1.0, Synth.Catalog.getFxParamDefault(id, 1))
             end
             if on[id] ~= nil or slotSet[id] then
                 track.fx.on[id] = (on[id] == true)

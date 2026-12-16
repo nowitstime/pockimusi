@@ -236,11 +236,13 @@ local clipTop = 0
 -- clip already set). Returns an integer token to hand back to popClip.
 function Display:pushClip(x, y, w, h)
     local px, py, pw, ph = love.graphics.getScissor()
+    local cx = x + (self.translateX or 0)
+    local cy = y + (self.translateY or 0)
     if self.onCanvas then
-        love.graphics.intersectScissor(x, y, w, h)
+        love.graphics.intersectScissor(cx, cy, w, h)
     else
         local s = self.scale or 1
-        love.graphics.intersectScissor((self.offsetX or 0) + x * s, (self.offsetY or 0) + y * s, w * s, h * s)
+        love.graphics.intersectScissor((self.offsetX or 0) + cx * s, (self.offsetY or 0) + cy * s, w * s, h * s)
     end
     local idx = clipTop * 4
     clipStack[idx + 1] = px

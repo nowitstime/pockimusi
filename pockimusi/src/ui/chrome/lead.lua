@@ -32,7 +32,10 @@ function Chrome:drawLeadView(def, state, track, col)
     local C = Config.COLORS
     local voice = def:getDisplayVoice(state)
 
-    local semis = voice and math_floor(voice:getPitch() + 0.5) or Theory:getScaleDegreeSemis(state.activeDegree or 1)
+    local deg = state.activeDegree or 1
+    local idleSemis = state.follow and Theory:getChordDegreeSemis((Harmony:current()), deg)
+        or Theory:getScaleDegreeSemis(deg)
+    local semis = voice and math_floor(voice:getPitch() + 0.5) or idleSemis
     local noteName = Theory.NOTE_NAMES[(semis % 12) + 1]
     self:setColor(voice and C.TEXT or col)
     love.graphics.setFont(self.fontHuge)

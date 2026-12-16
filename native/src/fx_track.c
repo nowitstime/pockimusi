@@ -566,7 +566,7 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
     const uint32_t flg_mask = POCKI_FLANGE_MAX_SAMPLES - 1u;
     const uint32_t tap_mask = POCKI_TAPE_MAX_SAMPLES   - 1u;
 
-    float sq = 0.0f, pk = 0.0f;
+    float sq = 0.0f, pk = 0.0f, pre_pk = 0.0f;
 
     for (uint32_t n = 0; n < frames; n++) {
         vol_now   += (vol_t  - vol_now)   * 0.004f;
@@ -867,6 +867,9 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
         float pc = (pump_tgt < pump_cur) ? p_atk_c : p_rel_c;
         pump_cur += (pump_tgt - pump_cur) * pc;
 
+        float pre_p = pocki_maxf(pocki_fabsf(xl), pocki_fabsf(xr));
+        if (pre_p > pre_pk) pre_pk = pre_p;
+
         float g = vol_now * mute_gain * pump_cur;
         xl *= g * pan_l;
         xr *= g * pan_r;
@@ -985,19 +988,17 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
         (!do_tape   && md->tape_clean_rem   > 0u) ||
         (!do_echo   && ec->clean_rem        > 0u);
 
-    if (!in_active && pk == 0.0f && !wipe_pending_end) {
+    if (!in_active && pre_pk < 1e-6f && pk < 1e-6f && !wipe_pending_end) {
         uint32_t max_tail = do_echo ? (POCKI_ECHO_MAX_SAMPLES + 256u)
                           : ((do_chorus || do_flange || do_tape) ? (uint32_t)(sr * 0.15f)
                                                                  : (uint32_t)(sr * 0.05f));
         b->idle_samples += frames;
         if (b->idle_samples >= max_tail) {
             b->is_idle = 1u;
-            md->chorus_clean_rem = 0u;
-            md->flange_clean_rem = 0u;
-            md->tape_clean_rem   = 0u;
-            ec->clean_rem        = 0u;
+            pocki_memzero(md, sizeof(*md));
+            pocki_memzero(ec, sizeof(*ec));
         }
-    } else if (pk > 0.0f) {
+    } else if (pre_pk >= 1e-6f || pk >= 1e-6f) {
         b->idle_samples = 0u;
     }
 }
