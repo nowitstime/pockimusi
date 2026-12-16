@@ -205,21 +205,35 @@ function Chrome:cycleRecent(n, dir)
 end
 
 -- ----------------------------------------------------------------------------
--- Vector helpers
+-- Vector helpers (zero per-call allocation)
 -- ----------------------------------------------------------------------------
+local chamferBufs = { {}, {} }
+local chamferSlot = 1
 local function chamferPts(x, y, w, h, c)
-    return {
-        x + c, y,  x + w - c, y,  x + w, y + c,  x + w, y + h - c,
-        x + w - c, y + h,  x + c, y + h,  x, y + h - c,  x, y + c,
-    }
+    chamferSlot = 3 - chamferSlot
+    local p = chamferBufs[chamferSlot]
+    p[1],  p[2]  = x + c,     y
+    p[3],  p[4]  = x + w - c, y
+    p[5],  p[6]  = x + w,     y + c
+    p[7],  p[8]  = x + w,     y + h - c
+    p[9],  p[10] = x + w - c, y + h
+    p[11], p[12] = x + c,     y + h
+    p[13], p[14] = x,         y + h - c
+    p[15], p[16] = x,         y + c
+    return p
 end
 
 Chrome.mockChamfer = chamferPts
 
+local GLOW_POLY_STEPS = { { 7, 0.05 }, { 4.5, 0.08 }, { 2.5, 0.16 }, { 1.2, 0.75 } }
+local GLOW_RECT_STEPS = { { 6, 0.05 }, { 3.5, 0.10 }, { 1.2, 0.8 } }
+local gearPtsBuf = {}
+
 function Chrome:mockGlowPoly(pts, col, strength)
     strength = strength or 1.0
     love.graphics.setLineJoin("bevel")
-    for _, s in ipairs({ { 7, 0.05 }, { 4.5, 0.08 }, { 2.5, 0.16 }, { 1.2, 0.75 } }) do
+    for i = 1, #GLOW_POLY_STEPS do
+        local s = GLOW_POLY_STEPS[i]
         self:setColor(col, s[2] * strength)
         love.graphics.setLineWidth(s[1])
         love.graphics.polygon("line", pts)
@@ -230,7 +244,8 @@ end
 
 function Chrome:mockGlowRect(x, y, w, h, r, col, strength)
     strength = strength or 1.0
-    for _, s in ipairs({ { 6, 0.05 }, { 3.5, 0.10 }, { 1.2, 0.8 } }) do
+    for i = 1, #GLOW_RECT_STEPS do
+        local s = GLOW_RECT_STEPS[i]
         self:setColor(col, s[2] * strength)
         love.graphics.setLineWidth(s[1])
         love.graphics.rectangle("line", x, y, w, h, r, r)
@@ -240,14 +255,16 @@ end
 
 function Chrome:mockGear(cx, cy, r, col, alpha, fill)
     local teeth = 12
-    local pts = {}
+    local pts = gearPtsBuf
+    local k = 0
     for i = 0, teeth * 4 - 1 do
         local a = (i / (teeth * 4)) * 2 * math_pi
         local outer = (i % 4 == 1 or i % 4 == 2)
         local rr = outer and r or r * 0.8
-        pts[#pts + 1] = cx + math_cos(a) * rr
-        pts[#pts + 1] = cy + math_sin(a) * rr
+        k = k + 1; pts[k] = cx + math_cos(a) * rr
+        k = k + 1; pts[k] = cy + math_sin(a) * rr
     end
+    for i = #pts, k + 1, -1 do pts[i] = nil end
     self:setColor(col, alpha)
     if fill then
         love.graphics.setLineWidth(math.max(1, r * 0.28))

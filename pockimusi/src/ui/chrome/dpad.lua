@@ -71,12 +71,15 @@ local function getDpadGeom(cx, cy)
     return starPts, tipCoords, ringVerts
 end
 
+local dpadLblText, dpadLblX, dpadLblY, dpadLblW, dpadLblActive, dpadLblGuide, dpadLblFit = {}, {}, {}, {}, {}, {}, {}
+
 function Chrome:drawStarDpad(cx, cy, labels, col, activeDirKey, guideDirKey, deco)
     local fit = deco and deco.fit
     local C = Config.COLORS
     local shade = Config.shade
 
-    -- Outer astrolabe ring with 4 intercardinal diamond ticks
+    -- Pass 1: all shapes (astrolabe ring, star fill/outline/axes/glint, active wedge,
+    -- tip diamonds, fit glows, active chip, guide dots, chord path)
     self:setColor(shade(col, 0.45))
     love.graphics.circle("line", cx, cy, 68)
     for i = 0, 3 do
@@ -102,8 +105,8 @@ function Chrome:drawStarDpad(cx, cy, labels, col, activeDirKey, guideDirKey, dec
 
     -- Internal axis lines
     self:setColor(shade(col, 0.35))
-    for _, d in ipairs(dirDefs) do
-        local coord = tipCoords[d.k]
+    for i = 1, #dirDefs do
+        local coord = tipCoords[dirDefs[i].k]
         love.graphics.line(cx, cy, coord.tx, coord.ty)
     end
 
@@ -111,32 +114,28 @@ function Chrome:drawStarDpad(cx, cy, labels, col, activeDirKey, guideDirKey, dec
     local anyActive = (activeDirKey and activeDirKey ~= "NEUTRAL")
     self:drawStarGlint(cx, cy, anyActive and 10 or 7, anyActive and C.TEXT or shade(col, 0.8), 1.0)
 
-    -- Optional label for the resting D-pad (e.g. the bass root), lit while neutral
-    if labels and labels.NEUTRAL then
-        love.graphics.setFont(self.fontTiny)
-        local t = labels.NEUTRAL
-        local f = fit and fit.NEUTRAL
-        if f == "hi" then self:drawFitGlow(cx, cy + 12 + self:lineHeight(self.fontTiny) * 0.5, col, 0.8) end
-        self:setColor(anyActive and C.MUTED or col, anyActive and 0.6 or 1.0)
-        if guideDirKey == "NEUTRAL" and anyActive then self:setColor(col) end
-        if f == "mid" and not anyActive then self:setColor(C.MUTED, 0.9) end
-        if f == "lo" and not anyActive then self:setColor(C.DIM, 0.75) end
-        love.graphics.print(t, math_floor(cx - self.fontTiny:getWidth(t) * 0.5), cy + 12)
-        if guideDirKey == "NEUTRAL" or f == "hi" then
+    local neutralText = labels and labels.NEUTRAL
+    local neutralFit = fit and fit.NEUTRAL
+    local lhTiny = self:lineHeight(self.fontTiny)
+    if neutralText then
+        if neutralFit == "hi" then self:drawFitGlow(cx, cy + 12 + lhTiny * 0.5, col, 0.8) end
+        if guideDirKey == "NEUTRAL" or neutralFit == "hi" then
             self:setColor(col)
-            love.graphics.circle("fill", cx, cy + 12 + self:lineHeight(self.fontTiny) + 2, 1.8)
+            love.graphics.circle("fill", cx, cy + 12 + lhTiny + 2, 1.8)
         end
     end
 
-    -- Draw tips, labels, and active star point outlines
-    love.graphics.setFont(self.fontSmall)
-    for i, d in ipairs(dirDefs) do
+    local fs = self.fontSmall
+    local thSmall = self:lineHeight(fs)
+    local nLbl = 0
+    for i = 1, #dirDefs do
+        local d = dirDefs[i]
         local coord = tipCoords[d.k]
-        local has = labels and labels[d.k] and labels[d.k] ~= ""
+        local text = labels and labels[d.k]
+        local has = text and text ~= ""
         local isActive = (activeDirKey == d.k)
 
         if isActive then
-            -- Light up the two edges of the star forming this directional point in instrument color
             local tipIdx = (i - 1) * 2 + 1
             local leftValleyIdx = ((tipIdx - 2 + nVerts) % nVerts) + 1
             local rightValleyIdx = (tipIdx % nVerts) + 1
@@ -144,71 +143,85 @@ function Chrome:drawStarDpad(cx, cy, labels, col, activeDirKey, guideDirKey, dec
             local vTip = ringVerts[tipIdx]
             local vRight = ringVerts[rightValleyIdx]
 
-            -- The held point fills solid
             self:setColor(col)
             love.graphics.polygon("fill", cx, cy, vLeft.x, vLeft.y, vTip.x, vTip.y, vRight.x, vRight.y)
-
-            -- Glowing star outline in the direction pressed
-            self:setColor(col)
             love.graphics.setLineWidth(2.2)
             love.graphics.line(vLeft.x, vLeft.y, vTip.x, vTip.y, vRight.x, vRight.y)
             love.graphics.setLineWidth(1)
         end
 
-        -- Tip diamond vertex (lights up white when pressed, instrument color when idle)
         self:drawDiamond(coord.tx, coord.ty, isActive and 3.5 or (has and 2.5 or 1.5),
             isActive and C.TEXT or (has and col or C.DIM))
 
-        -- Clean floating label (radial for Roman/numbers; tucked underneath for longer words like LOW/HIGH)
         if has then
-            local text = labels[d.k]
             local isShortRadial = text:match("^[IVXLCDMivxlcdm]+$") or text:match("^%d+$")
             local lx, ly
             if isShortRadial then
-                -- Roman numerals (IV, V) and numbers (1..8) sit directly outside points radially
                 lx = cx + math_cos(d.ang) * d.lr
                 ly = cy + math_sin(d.ang) * d.lr
             elseif d.k == "LEFT" then
-                lx = coord.tx + 4
-                ly = coord.ty + 14
+                lx, ly = coord.tx + 4, coord.ty + 14
             elseif d.k == "RIGHT" then
-                lx = coord.tx - 4
-                ly = coord.ty + 14
+                lx, ly = coord.tx - 4, coord.ty + 14
             elseif d.k == "UP" then
-                lx = coord.tx
-                ly = coord.ty - 13
+                lx, ly = coord.tx, coord.ty - 13
             elseif d.k == "DOWN" then
-                lx = coord.tx
-                ly = coord.ty + 14
+                lx, ly = coord.tx, coord.ty + 14
             else
                 lx = cx + math_cos(d.ang) * d.lr
                 ly = cy + math_sin(d.ang) * d.lr
             end
 
-            local tw = self.fontSmall:getWidth(text)
-            local th = self:lineHeight(self.fontSmall)
+            local tw = fs:getWidth(text)
             local f = fit and fit[d.k]
             local isGuide = (guideDirKey == d.k) or f == "hi"
             if f == "hi" and not isActive then self:drawFitGlow(lx, ly, col, 1) end
             if isActive then
-                -- the held label sits in a solid chip
                 self:setColor(col)
-                love.graphics.rectangle("fill", math_floor(lx - tw * 0.5) - 5, math_floor(ly - th * 0.5) - 1, tw + 10, th + 2, 3, 3)
-            end
-            self:setColor(isActive and C.BG or (isGuide and (f == "hi" and C.TEXT or col) or C.TEXT))
-            if not isActive and f == "mid" then self:setColor(C.MUTED, 0.9) end
-            if not isActive and f == "lo" then self:setColor(C.DIM, 0.75) end
-            love.graphics.print(text, math_floor(lx - tw * 0.5), math_floor(ly - th * 0.5))
-            if isGuide and not isActive then
+                love.graphics.rectangle("fill", math_floor(lx - tw * 0.5) - 5, math_floor(ly - thSmall * 0.5) - 1, tw + 10, thSmall + 2, 3, 3)
+            elseif isGuide then
                 self:setColor(col)
-                love.graphics.circle("fill", lx, math_floor(ly + th * 0.5) + 3, 1.8)
+                love.graphics.circle("fill", lx, math_floor(ly + thSmall * 0.5) + 3, 1.8)
             end
+
+            nLbl = nLbl + 1
+            dpadLblText[nLbl] = text
+            dpadLblX[nLbl] = lx
+            dpadLblY[nLbl] = ly
+            dpadLblW[nLbl] = tw
+            dpadLblActive[nLbl] = isActive
+            dpadLblGuide[nLbl] = isGuide
+            dpadLblFit[nLbl] = f
         end
     end
 
     if deco and deco.path then
         local p = deco.path
         self:drawChordPath(cx, cy, 1, p.dirs, p.cur, p.frac)
+    end
+
+    -- Pass 2A: neutral fontTiny label
+    if neutralText then
+        love.graphics.setFont(self.fontTiny)
+        self:setColor(anyActive and C.MUTED or col, anyActive and 0.6 or 1.0)
+        if guideDirKey == "NEUTRAL" and anyActive then self:setColor(col) end
+        if neutralFit == "mid" and not anyActive then self:setColor(C.MUTED, 0.9) end
+        if neutralFit == "lo" and not anyActive then self:setColor(C.DIM, 0.75) end
+        love.graphics.print(neutralText, math_floor(cx - self.fontTiny:getWidth(neutralText) * 0.5), cy + 12)
+    end
+
+    -- Pass 2B: all 8 directional fontSmall labels in one batch
+    if nLbl > 0 then
+        love.graphics.setFont(fs)
+        for i = 1, nLbl do
+            local isActive = dpadLblActive[i]
+            local f = dpadLblFit[i]
+            local isGuide = dpadLblGuide[i]
+            self:setColor(isActive and C.BG or (isGuide and (f == "hi" and C.TEXT or col) or C.TEXT))
+            if not isActive and f == "mid" then self:setColor(C.MUTED, 0.9) end
+            if not isActive and f == "lo" then self:setColor(C.DIM, 0.75) end
+            love.graphics.print(dpadLblText[i], math_floor(dpadLblX[i] - dpadLblW[i] * 0.5), math_floor(dpadLblY[i] - thSmall * 0.5))
+        end
     end
 end
 

@@ -55,40 +55,47 @@ function Chrome:drawInstrumentTabs(track, col)
     local n = #Instruments.catalog
     local ic = self:instrumentColor(inst, col)
 
-    -- Compact L1 / R1 caps flanking the group + instrument pill (Style 2)
+    -- Pass 1: L1 / R1 caps + center pill shapes
     local lOn, rOn = Input.down.L1, Input.down.R1
-    self:drawCapsule(194, 57, 28, 20, "L1", col, lOn and col or Config.shade(col, 0.14), lOn and C.BG or col, self.fontTiny)
-    self:drawCapsule(418, 57, 28, 20, "R1", col, rOn and col or Config.shade(col, 0.14), rOn and C.BG or col, self.fontTiny)
+    local lFill = lOn and col or Config.shade(col, 0.14)
+    local rFill = rOn and col or Config.shade(col, 0.14)
+    self:setColor(lFill); love.graphics.rectangle("fill", 194, 57, 28, 20, 10, 10)
+    self:setColor(col);   love.graphics.rectangle("line", 194, 57, 28, 20, 10, 10)
+    self:setColor(rFill); love.graphics.rectangle("fill", 418, 57, 28, 20, 10, 10)
+    self:setColor(col);   love.graphics.rectangle("line", 418, 57, 28, 20, 10, 10)
 
-    -- Center pill: GROUP · INSTRUMENT   idx/N
     local px, py, pw, ph = 228, 57, 184, 20
     self:setColor(ic, pending and 0.9 or 0.18)
     love.graphics.rectangle("fill", px, py, pw, ph, ph * 0.5, ph * 0.5)
     self:setColor(ic, 0.85)
     love.graphics.rectangle("line", px, py, pw, ph, ph * 0.5, ph * 0.5)
 
-    local fhTiny = self:lineHeight(self.fontTiny)
-    local fhSmall = self:lineHeight(self.fontSmall)
+    local ft, fs = self.fontTiny, self.fontSmall
+    local fhTiny = self:lineHeight(ft)
+    local fhSmall = self:lineHeight(fs)
     local tyTiny = math_floor(py + (ph - fhTiny) * 0.5)
     local tySmall = math_floor(py + (ph - fhSmall) * 0.5)
 
-    love.graphics.setFont(self.fontTiny)
+    -- Pass 2A: fontTiny (L1, R1, group, dash, idx/N)
+    love.graphics.setFont(ft)
+    self:setColor(lOn and C.BG or col)
+    love.graphics.print("L1", math_floor(194 + (28 - ft:getWidth("L1")) * 0.5), tyTiny)
+    self:setColor(rOn and C.BG or col)
+    love.graphics.print("R1", math_floor(418 + (28 - ft:getWidth("R1")) * 0.5), tyTiny)
     local gLabel = group.id
     self:setColor(pending and C.BG or ic)
     love.graphics.print(gLabel, px + 10, tyTiny)
-
-    local gx = px + 10 + self.fontTiny:getWidth(gLabel) + 6
+    local gx = px + 10 + ft:getWidth(gLabel) + 6
     self:setColor(pending and C.BG or C.DIM, 0.8)
     love.graphics.print("-", gx, tyTiny)
+    local countStr = idx .. "/" .. n
+    self:setColor(pending and C.BG or C.MUTED)
+    love.graphics.print(countStr, math_floor(px + pw - 10 - ft:getWidth(countStr)), tyTiny)
 
-    love.graphics.setFont(self.fontSmall)
+    -- Pass 2B: fontSmall instrument name
+    love.graphics.setFont(fs)
     self:setColor(pending and C.BG or C.TEXT)
     love.graphics.print(inst.name, gx + 10, tySmall)
-
-    love.graphics.setFont(self.fontTiny)
-    local countStr = string.format("%d/%d", idx, n)
-    self:setColor(pending and C.BG or C.MUTED)
-    love.graphics.print(countStr, math_floor(px + pw - 10 - self.fontTiny:getWidth(countStr)), tyTiny)
 end
 
 -- Word-wrap `text` into lines that fit within `maxW` pixels in `font`.
@@ -268,6 +275,10 @@ function Chrome:drawSwapCard(track, col)
     centred("BACK TO " .. (track.shortName or track.name) .. " CANCELS", 293, ft, C.MUTED)
 end
 
+local tpSecText, tpSecY = {}, {}
+local tpRowY, tpRowVal = {}, {}
+local TP_MOON_GLOW = { 0.86, 0.92, 1.0, 1.0 }
+
 function Chrome:drawTrackPageView(def, state, track, col)
     local C = Config.COLORS
     if Modes.trackPage.pending then
@@ -279,15 +290,16 @@ function Chrome:drawTrackPageView(def, state, track, col)
     local shown = math_min(n, self.ROWS_SHOWN)
     local first = clamp(sel - math_floor(shown * 0.5), 1, n - shown + 1)
     local last = first + shown - 1
+    local ft, fs = self.fontTiny, self.fontSmall
 
     -- Value column starts after the widest label
     local labelW = 0
     for i = first, last do
-        labelW = math.max(labelW, self.fontTiny:getWidth(rows[i].label))
+        labelW = math.max(labelW, ft:getWidth(rows[i].label))
     end
     local valueX = math.max(274, 204 + labelW + 10)
 
-    -- Scroll arrows on the right edge when the list scrolls
+    -- Pass 1: all shapes (scroll arrows, section hairlines, selected row highlight, amount bars)
     self:setColor(col, 0.85)
     if first > 1 then
         love.graphics.polygon("fill", 442, 88, 448, 88, 445, 83)
@@ -296,31 +308,31 @@ function Chrome:drawTrackPageView(def, state, track, col)
         love.graphics.polygon("fill", 442, 308, 448, 308, 445, 313)
     end
 
-    -- Clean hairline rows with non-selectable section / FX-slot subtitles
     local y = 94
     local lastSec = nil
+    local nSec = 0
     for i = first, last do
         local row = rows[i]
         local sec = row.section
         if sec and sec ~= lastSec then
             if lastSec ~= nil then y = y + 3 end
-            love.graphics.setFont(self.fontTiny)
-            self:setColor(col, 0.62)
-            love.graphics.print(sec, 194, y - 5)
+            nSec = nSec + 1
+            tpSecText[nSec] = sec
+            tpSecY[nSec] = y
             self:setColor(col, 0.20)
-            love.graphics.line(194 + self.fontTiny:getWidth(sec) + 6, y, 446, y)
+            love.graphics.line(194 + ft:getWidth(sec) + 6, y, 446, y)
             y = y + 13
             lastSec = sec
         end
+        tpRowY[i] = y
 
         local isSel = (i == sel)
-        local isFx = (row.kind == "fx")
-        local off = isFx and not row.on
+        local off = (row.kind == "fx") and not row.on
 
         if isSel and self.mockRowGlow then
             self:setColor(col, 0.16)
             love.graphics.rectangle("fill", 192, y - 9, 256, 18, 5, 5)
-            self:mockGlowRect(192, y - 9, 256, 18, 5, { 0.86, 0.92, 1.0, 1.0 }, 0.8)
+            self:mockGlowRect(192, y - 9, 256, 18, 5, TP_MOON_GLOW, 0.8)
             self:setColor(col)
             love.graphics.rectangle("fill", 192, y - 6, 3, 12, 1, 1)
         elseif isSel then
@@ -330,18 +342,6 @@ function Chrome:drawTrackPageView(def, state, track, col)
             love.graphics.rectangle("fill", 192, y - 6, 3, 12, 1, 1)
         end
 
-        love.graphics.setFont(self.fontTiny)
-        local la = self.mockBright and 1.0 or (self.mockRowGlow and 0.85 or 0.58)
-        self:setColor(isSel and col or C.MUTED, isSel and 1.0 or (off and 0.42 or la))
-        love.graphics.print(row.label, 202, y - 5)
-
-        local shownValue = row.note and (row.value .. " - " .. row.note) or row.value
-        local value = isSel and ("< " .. shownValue .. " >") or shownValue
-        love.graphics.setFont(self.fontSmall)
-        local va = self.mockBright and 0.95 or 0.68
-        self:setColor((isSel and not off) and C.TEXT or (self.mockBright and not off and C.TEXT or C.MUTED), isSel and 1.0 or (off and (self.mockBright and 0.55 or 0.42) or va))
-        love.graphics.print(value, valueX, y - 7)
-
         if row.amount and not row.isWave then
             local bx, bw = 382, 60
             self:setColor(C.DIM, isSel and 0.8 or 0.45)
@@ -350,16 +350,49 @@ function Chrome:drawTrackPageView(def, state, track, col)
                 self:setColor(col, isSel and 1.0 or 0.6)
                 love.graphics.rectangle("fill", bx, y - 2, math.max(3, bw * clamp(row.amount, 0, 1)), 4, 2, 2)
             end
-        elseif isSel then
-            love.graphics.setFont(self.fontTiny)
-            self:setColor(col)
-            local hint = row.items and (#row.items > 1) and string.format("%d/%d", row.index or 1, #row.items) or (row.hint or "")
-            local hx = math_floor(442 - self.fontTiny:getWidth(hint))
-            if valueX + self.fontSmall:getWidth(value) + 6 <= hx then
-                love.graphics.print(hint, hx, y - 5)
-            end
         end
         y = y + 19
+    end
+
+    -- Pass 2A: fontTiny (section headers, row labels, selected row hint)
+    love.graphics.setFont(ft)
+    self:setColor(col, 0.62)
+    for k = 1, nSec do
+        love.graphics.print(tpSecText[k], 194, tpSecY[k] - 5)
+    end
+    local la = self.mockBright and 1.0 or (self.mockRowGlow and 0.85 or 0.58)
+    for i = first, last do
+        local row = rows[i]
+        local ry = tpRowY[i]
+        local isSel = (i == sel)
+        local off = (row.kind == "fx") and not row.on
+        self:setColor(isSel and col or C.MUTED, isSel and 1.0 or (off and 0.42 or la))
+        love.graphics.print(row.label, 202, ry - 5)
+
+        local shownValue = row.note and (row.value .. " - " .. row.note) or row.value
+        local value = isSel and ("< " .. shownValue .. " >") or shownValue
+        tpRowVal[i] = value
+
+        if isSel and not (row.amount and not row.isWave) then
+            self:setColor(col)
+            local hint = row.items and (#row.items > 1) and ((row.index or 1) .. "/" .. #row.items) or (row.hint or "")
+            local hx = math_floor(442 - ft:getWidth(hint))
+            if valueX + fs:getWidth(value) + 6 <= hx then
+                love.graphics.print(hint, hx, ry - 5)
+            end
+        end
+    end
+
+    -- Pass 2B: fontSmall row values
+    love.graphics.setFont(fs)
+    local va = self.mockBright and 0.95 or 0.68
+    for i = first, last do
+        local row = rows[i]
+        local isSel = (i == sel)
+        local off = (row.kind == "fx") and not row.on
+        self:setColor((isSel and not off) and C.TEXT or (self.mockBright and not off and C.TEXT or C.MUTED),
+            isSel and 1.0 or (off and (self.mockBright and 0.55 or 0.42) or va))
+        love.graphics.print(tpRowVal[i], valueX, tpRowY[i] - 7)
     end
 end
 

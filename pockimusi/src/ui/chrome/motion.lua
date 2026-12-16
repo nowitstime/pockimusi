@@ -204,30 +204,36 @@ function Chrome:drawMotionOverlay()
     if not motionOn(self) then return end
     local lg = love.graphics
     local now = love.timer.getTime()
-    -- ripples
-    local keep = {}
-    for _, r in ipairs(self.ripples or {}) do
-        local e = (now - r.t0) / self.RIPPLE_TIME
-        if e < 1 then
-            keep[#keep + 1] = r
-            local k = 1 - e
-            -- a soft flash inside, then a bright ring running outwards
-            self:setColor(r.col, k * k * 0.22)
-            lg.circle("fill", r.x, r.y, r.r)
-            self:setColor(r.col, k * 0.25)
-            lg.setLineWidth(6)
-            lg.circle("line", r.x, r.y, r.r + 2 + e * 22)
-            self:setColor(r.col, k * 0.95)
-            lg.setLineWidth(2)
-            lg.circle("line", r.x, r.y, r.r + 2 + e * 22)
-            lg.setLineWidth(1)
+    -- ripples (compact in-place to avoid allocating a fresh table every frame)
+    local ripples = self.ripples
+    if ripples and #ripples > 0 then
+        local w = 0
+        for i = 1, #ripples do
+            local r = ripples[i]
+            local e = (now - r.t0) / self.RIPPLE_TIME
+            if e < 1 then
+                w = w + 1
+                ripples[w] = r
+                local k = 1 - e
+                -- a soft flash inside, then a bright ring running outwards
+                self:setColor(r.col, k * k * 0.22)
+                lg.circle("fill", r.x, r.y, r.r)
+                self:setColor(r.col, k * 0.25)
+                lg.setLineWidth(6)
+                lg.circle("line", r.x, r.y, r.r + 2 + e * 22)
+                self:setColor(r.col, k * 0.95)
+                lg.setLineWidth(2)
+                lg.circle("line", r.x, r.y, r.r + 2 + e * 22)
+                lg.setLineWidth(1)
+            end
         end
+        for i = #ripples, w + 1, -1 do ripples[i] = nil end
     end
-    self.ripples = keep
-    -- a rare twinkle in the halo, beyond the controls (play pages only)
+    -- a rare twinkle in the halo, beyond the controls (play pages while active/playing;
+    -- suppressed when stopped and idle so idle frame throttling can truly rest)
     local mode = Modes.current or "NORMAL"
     local Menu = package.loaded["src.menu"]
-    if self:isPlayMode(mode) and not (Menu and Menu.open) then
+    if Looper.playing and self:isPlayMode(mode) and not (Menu and Menu.open) then
         local period = 2.7
         local slot = math_floor(now / period)
         local f = (now - slot * period) / 0.9

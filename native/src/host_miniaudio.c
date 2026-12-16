@@ -27,6 +27,8 @@
 #if defined(__linux__) && !defined(__ANDROID__)
 #include <sched.h>
 #include <stdlib.h>
+#include <sys/inotify.h>
+#include <unistd.h>
 #define POCKI_RT_AUDIO 1
 #endif
 
@@ -140,6 +142,53 @@ static int g_prefer_usb = -1;      /* -1 not read yet */
 static char g_card[32];            /* ALSA id of the USB card in use, "" default */
 static char g_failed_card[32];     /* USB card that failed open (don't retry every 1 s) */
 static uint32_t g_usb_check = 0u;
+static int g_snd_inotify_fd = -2;  /* -2 = uninit, -1 = unavailable, >=0 = watching /dev/snd */
+static uint32_t g_usb_settle = 0u; /* follow-up frames after /dev/snd change for slow USB DACs */
+
+static void pocki_snd_watch_init(void) {
+    if (g_snd_inotify_fd != -2) return;
+    int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (fd < 0) {
+        g_snd_inotify_fd = -1;
+        return;
+    }
+    if (inotify_add_watch(fd, "/dev/snd", IN_CREATE | IN_DELETE) < 0) {
+        close(fd);
+        g_snd_inotify_fd = -1;
+        return;
+    }
+    g_snd_inotify_fd = fd;
+}
+
+static void pocki_snd_watch_close(void) {
+    if (g_snd_inotify_fd >= 0) close(g_snd_inotify_fd);
+    g_snd_inotify_fd = -2;
+    g_usb_settle = 0u;
+}
+
+static int pocki_snd_watch_ready(void) {
+    pocki_snd_watch_init();
+    if (g_snd_inotify_fd < 0) {
+        /* Fallback when inotify is unavailable: poll ~1 Hz */
+        if (++g_usb_check >= 60u) { g_usb_check = 0u; return 1; }
+        return 0;
+    }
+    char buf[512];
+    int changed = 0;
+    while (read(g_snd_inotify_fd, buf, sizeof buf) > 0) {
+        changed = 1;
+    }
+    if (changed) {
+        /* Schedule one follow-up scan ~0.5 s later in case /proc/asound/cardN/pcm*p
+         * finishes registering just after /dev/snd/controlCN appears. */
+        g_usb_settle = 30u;
+        return 1;
+    }
+    if (g_usb_settle > 0u) {
+        if (--g_usb_settle == 0u) return 1;
+    }
+    return 0;
+}
 
 static int pocki_prefer_usb(void) {
     if (g_prefer_usb < 0) {
@@ -338,6 +387,9 @@ void pocki_host_stop(void) {
     atomic_store_explicit(&g_stopping, 1, memory_order_release);
     atomic_store_explicit(&g_need_restart, 0, memory_order_release);
     g_retry_countdown = 0u;
+#ifdef POCKI_RT_AUDIO
+    pocki_snd_watch_close();
+#endif
     if (atomic_exchange(&g_running, 0)) {
         ma_device_uninit(&g_device);
     }
@@ -355,13 +407,12 @@ int pocki_host_poll(void) {
 
     if (atomic_load_explicit(&g_running, memory_order_acquire)) {
 #ifdef POCKI_RT_AUDIO
-        /* about once a second (the app polls every frame): a USB playback card
-         * plugged in or pulled out moves the sound (ALSA backend only; skip a
-         * card that already failed open until it is unplugged/changed). */
+        /* Event-driven USB playback hotplug via Linux inotify on /dev/snd
+         * (zero idle /proc/asound polling on the UI thread; falls back to ~1 Hz
+         * if inotify is unavailable). */
         ma_context *ctx = pocki_context();
-        if (pocki_prefer_usb() && ctx && ctx->backend == ma_backend_alsa && ++g_usb_check >= 60u) {
+        if (pocki_prefer_usb() && ctx && ctx->backend == ma_backend_alsa && pocki_snd_watch_ready()) {
             char card[32];
-            g_usb_check = 0u;
             pocki_usb_card(card, sizeof card);
             if (!card[0]) {
                 g_failed_card[0] = '\0';

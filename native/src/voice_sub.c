@@ -174,12 +174,15 @@ void pocki_sub_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames
         inc_mhi = pocki_clampf(inc * d2, 0.0001f, 0.45f);
     }
 
-    const float pw = pocki_clampf(v->fparam[0] + pocki_sinf(v->drift_phase * POCKI_TWO_PI) * 0.06f * v->move, 0.15f, 0.85f);
+    const float pw = (osc_mode == SUB_OSC_SQUARE || osc_mode == SUB_OSC_HOOVER3)
+        ? pocki_clampf(v->fparam[0] + pocki_sinf(v->drift_phase * POCKI_TWO_PI) * 0.06f * v->move, 0.15f, 0.85f)
+        : 0.5f;
     const float air_mix = v->fparam[1] * (0.15f + 0.85f * v->bright_now);
     const float click_mix = v->fparam[2];
 
     const float atk_step = (v->attack_sec > 0.001f) ? (dt / v->attack_sec) : 1.0f;
-    const float dec_coef = (v->decay_sec > 0.005f) ? (1.0f - pocki_expf(-dt / v->decay_sec)) : 0.0f;
+    const float dec_coef = (v->env_stage != ENV_RELEASE && v->decay_sec > 0.005f)
+        ? (1.0f - pocki_expf(-dt / v->decay_sec)) : 0.0f;
     const float rel_step = dt / pocki_maxf(v->release_sec, 0.005f);
     const float gain = v->vel * v->out_gain;
     const float gain_l = gain * v->pan_l;
