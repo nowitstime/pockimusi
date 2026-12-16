@@ -28,6 +28,8 @@ local Pad = {
     group = "TEXTURE",
     name = "PAD",
     shortName = "PAD",
+    desc = "SUSTAINED CHORD WASH WITH LIVE TONE SWEEPS",
+    cue  = "FACE: VOICINGS · D-PAD: TONE",
     defaultGridIndex = 5, -- FREE
 
     SHAPES = {

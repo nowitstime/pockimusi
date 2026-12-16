@@ -165,6 +165,8 @@ local Lead = setmetatable({
     group = "LEAD",
     name = "LEAD & ARP",
     shortName = "LEAD",
+    desc = "GLIDING SYNTH LEAD & CLOCK-LOCKED ARPEGGIATOR",
+    cue  = "B: GLIDE · A/Y/X: ARP",
     defaultGridIndex = 3, -- 1/16
     eventClass = "mono",
 

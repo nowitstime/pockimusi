@@ -62,6 +62,7 @@ Chrome.FOOTER_HINTS = {
     REC_HOLD  = { { "key", { "L2" }, "LET GO: STOP" }, { "key", { "L2" }, "QUICK TAP: LATCH" } },
     TRACK     = { { "dpad", "UD", "NAVIGATE" }, { "dpad", "LR", "CHANGE" }, { "key", { "L1", "R1" }, "INSTRUMENT" },
                   { "face", "XYAB", "FX ON/OFF" } },
+    TRACK_SWAP = { { "key", { "L1", "R1" }, "BROWSE" }, { "key", { "SELECT" }, "LET GO: SWAP" }, { "key", { "R2" }, "MIX" } },
     TRACK_LANE = { { "dpad", "UD", "NAVIGATE" }, { "dpad", "LR", "CHANGE" } },
     MIX       = { { "dpad", "LR", "TRACK" }, { "dpad", "UD", "LEVEL" }, { "face", "XYAB", "MUTE" }, { "key", { "L1", "R1" }, "MASTER" } },
     TRANSPORT = { { "key", { "L1", "R1" }, "BPM" }, { "dpad", "LR", "KEY" }, { "dpad", "UD", "SCALE" },
@@ -377,6 +378,9 @@ Chrome.FOOTER_HINTS3 = {
     TRACK       = { { g = { DP("UD") }, w = "NAVIGATE" }, { g = { DP("LR") }, w = "CHANGE" },
                     { g = { K("L1"), "/", K("R1") }, w = "INSTRUMENT" }, { g = { FC("XYAB") }, w = "FX ON/OFF" },
                     { g = { "+", K("R2") }, w = "MIX" } },
+    TRACK_SWAP  = { { g = { K("L1"), "/", K("R1") }, w = "BROWSE" },
+                    { g = { K("SELECT") }, w = "SWAP", how = "release" },
+                    { g = { "+", K("R2") }, w = "MIX" } },
     TRACK_LANE  = { { g = { DP("UD") }, w = "NAVIGATE" }, { g = { DP("LR") }, w = "CHANGE" }, { g = { "+", K("R2") }, w = "MIX" } },
     MIX         = { { g = { DP("LR") }, w = "TRACK" }, { g = { DP("UD") }, w = "LEVEL" }, { g = { FC("XYAB") }, w = "MUTE" },
                     { g = { K("L1"), "/", K("R1") }, w = "MASTER" } },
@@ -410,15 +414,21 @@ Chrome.HINT_GAP_MAX, Chrome.HINT_GAP_MIN = 14, 7
 -- START alone while both are held (the menu's hold, not theirs)
 function Chrome:holdFill(keys)
     if not (self.mockOpt and self.mockOpt.FILL == "ON") then return nil end
+    local Menu = package.loaded["src.menu"]
+    if Menu and Menu:isActive() then return nil end
     local d = Input.down
     if #keys == 1 and (keys[1] == "SELECT" or keys[1] == "START") and d[keys[1]] then
         if d.SELECT and d.START then return 0, false end
-        if keys[1] == "SELECT" then return Input.selectHoldTime / Modes.TRACK_HOLD, true end
+        local k = keys[1]
+        if Input.comboUsed[k] and Modes.current ~= (k == "SELECT" and "TRACK" or "TRANSPORT") then
+            return nil
+        end
+        if k == "SELECT" then return Input.selectHoldTime / Modes.TRACK_HOLD, true end
         return Input.startHoldTime / Modes.TRANSPORT_HOLD, true
     elseif #keys == 2 and d.SELECT and d.START and (keys[1] == "SELECT" or keys[1] == "START")
         and (keys[2] == "SELECT" or keys[2] == "START") and keys[1] ~= keys[2] then
-        local Menu = package.loaded["src.menu"]
-        return math_min(Input.selectHoldTime, Input.startHoldTime) / (Menu and Menu.HOLD or 0.3), true
+        if Modes.current ~= "MENU_HOLD" then return nil end
+        return (Modes.menuHoldTime or 0) / (Menu and Menu.HOLD or 0.3), true
     end
     return nil
 end
@@ -803,7 +813,10 @@ end
 function Chrome:drawFooterStrip(def)
     if self:geom().floor then return end          -- CORNERS: the floor has the hints
     local C = Config.COLORS
-    local mode = Modes.current or "NORMAL"
+    local Menu = package.loaded["src.menu"]
+    local rawMode = Modes.current or "NORMAL"
+    local mode = (rawMode == "MENU_HOLD" or (rawMode == "MENU" and not (Menu and Menu.open)))
+        and self:stageMode(rawMode) or rawMode
     local instCol = self:trackColor(Looper.activeTrack)
 
     self:setColor(C.BG)
@@ -830,14 +843,20 @@ function Chrome:drawFooterStrip(def)
     local glyphs = (style == "UNIFIED" or style == "CALM")
     if glyphs then
         local hintKey = key
-        if mode == "TRACK" and key ~= "SONG_ROWS" and def and def.NO_FX then hintKey = "TRACK_LANE" end
+        if mode == "TRACK" and key ~= "SONG_ROWS" then
+            if Modes.trackPage.pending then hintKey = "TRACK_SWAP"
+            elseif def and def.NO_FX then hintKey = "TRACK_LANE" end
+        end
         if style == "CALM" then
             hints = self.FOOTER_HINTS_CALM[hintKey] or self.FOOTER_HINTS3[hintKey] or self.FOOTER_HINTS_CALM.NORMAL
         else
             hints = self.FOOTER_HINTS3[self:unifiedRestingKey(hintKey)] or self.FOOTER_HINTS3.NORMAL
         end
     elseif style ~= "CLASSIC" and self.FOOTER_HINTS2[key] then hints = self.FOOTER_HINTS2[key] end
-    if not glyphs and mode == "TRACK" and key ~= "SONG_ROWS" and def and def.NO_FX then hints = self.FOOTER_HINTS.TRACK_LANE end
+    if not glyphs and mode == "TRACK" and key ~= "SONG_ROWS" then
+        if Modes.trackPage.pending then hints = self.FOOTER_HINTS.TRACK_SWAP
+        elseif def and def.NO_FX then hints = self.FOOTER_HINTS.TRACK_LANE end
+    end
     local col = (mode == "NORMAL") and C.MUTED or (Config.MODE_COLORS[mode] or C.MUTED)
     local x = 18
     local tag = self.FOOTER_TAGS[key]

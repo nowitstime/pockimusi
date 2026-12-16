@@ -314,7 +314,8 @@ function Chrome:drawCircleFaceButtons(cx, cy, faceLabels, col, flashMap, activeM
     self:drawStarGlint(cx, cy, 7, shade(col, 0.8), 1.0)
 
     local btnOrder = { "X", "Y", "A", "B" }
-    local isTrackFx = (Modes.current == "TRACK" and not Song.page
+    local mode = self:stageMode(Modes.current or "NORMAL")
+    local isTrackFx = (mode == "TRACK" and not Song.page
                        and Looper.tracks[Looper.activeTrack] and not Looper.tracks[Looper.activeTrack].isLane)
     local selFxBtn
     if isTrackFx then
@@ -325,7 +326,7 @@ function Chrome:drawCircleFaceButtons(cx, cy, faceLabels, col, flashMap, activeM
         if cur and (cur.kind == "fx" or cur.kind == "fx_type") then selFxBtn = cur.button end
     end
 
-    local isMutePads = (Modes.current == "FX" or Modes.current == "MIX") and not Song.page
+    local isMutePads = (mode == "FX" or mode == "MIX") and not Song.page
 
     for _, btn in ipairs(btnOrder) do
         local p = pos[btn]

@@ -122,6 +122,7 @@ local CELL_Y, CELL_H = 11, 28
 -- footer's UNIFIED rows, c = the word's colour, cap = the cap's colour) or
 -- { tag = "REC" }, a red dot and word that sits right up to the next item.
 function Chrome:cornerItems(mode)
+    if mode == "MENU_HOLD" then mode = self:stageMode(mode) end
     local C = Config.COLORS
     local Song = package.loaded["src.song"]
     local sl = Looper.activeTrack
@@ -132,7 +133,7 @@ function Chrome:cornerItems(mode)
     local instCol = songPage and C.SONG or self:trackColor(sl)
     local tint = self:getAccent(mode, instCol)
     -- the menu has its own keys; the Track page's pill has L1 / R1 on it
-    if mode == "MENU" or mode == "MENU_HOLD" or (mode == "TRACK" and not (Song and Song.page)) then
+    if mode == "MENU" or (mode == "TRACK" and not (Song and Song.page)) then
         return {}, {}, tint, false
     end
     local l1, r1 = self:shoulderLabels(def, state, track, mode)
@@ -322,7 +323,7 @@ function Chrome:drawTopLine(x, pulse, dry)
         self:printBold(slot, tx, ty)
     end
     if pulse then
-        local mode = Modes.current or "NORMAL"
+        local mode = self:stageMode(Modes.current or "NORMAL")
         self:drawBeatPulse(x + textW + 16, mid, self:trackColor(Looper.activeTrack), mode == "REC_LATCH" or mode == "REC_HOLD")
     end
     return w
@@ -337,7 +338,7 @@ function Chrome:drawTopMiddle(x, withChord, dry)
     local C = Config.COLORS
     local Song = package.loaded["src.song"]
     local fs, ft = self.fontSmall, self.fontTiny
-    local mode = Modes.current or "NORMAL"
+    local mode = self:stageMode(Modes.current or "NORMAL")
     local sl = Looper.activeTrack
     local instCol = self:trackColor(sl)
     local bpm, key = string.format("%d BPM", Looper.bpm), Theory:getKeyLabel()
@@ -407,13 +408,18 @@ local DOOR_LINE_Y = 37
 function Chrome:drawTempoDoor(x, capW, door, mode)
     local C = Config.COLORS
     local col = Config.MODE_COLORS.TRANSPORT or C.SILVER
+    local Menu = package.loaded["src.menu"]
     local frac
     if door == "OFF" then
         frac = nil
     elseif mode == "TRANSPORT" then
         frac = 1
-    elseif Input.down.START and not Input.down.SELECT then
-        frac = clamp(Input.startHoldTime / Modes.TRANSPORT_HOLD, 0, 1)
+    elseif Input.down.START and not Input.down.SELECT and not Input.comboUsed.START
+            and not (Menu and Menu:isActive()) then
+        local grace = 0.055
+        if Input.startHoldTime >= grace then
+            frac = clamp((Input.startHoldTime - grace) / (Modes.TRANSPORT_HOLD - grace), 0, 1)
+        end
     end
     local tempoW = self:drawTopMiddle(0, false, true)
     local x0, x1 = x - capW - 5, x + tempoW + 6
@@ -470,7 +476,9 @@ end
 
 function Chrome:drawCornersTopBar()
     local C = Config.COLORS
-    local mode = Modes.current or "NORMAL"
+    local Menu = package.loaded["src.menu"]
+    local rawMode = Modes.current or "NORMAL"
+    local mode = (rawMode == "MENU" and Menu and Menu.open) and "MENU" or self:stageMode(rawMode)
     self:drawFrame(8, 6, 624, 38, C.GRID, 1)
     local left, right, tint, rec = self:cornerItems(mode)
     local lx, rx = 14, 626
@@ -562,7 +570,10 @@ function Chrome:floorHints(key, mode, def)
         return own
     end
     local hintKey = key
-    if mode == "TRACK" and key ~= "SONG_ROWS" and def and def.NO_FX then hintKey = "TRACK_LANE" end
+    if mode == "TRACK" and key ~= "SONG_ROWS" then
+        if Modes.trackPage.pending then hintKey = "TRACK_SWAP"
+        elseif def and def.NO_FX then hintKey = "TRACK_LANE" end
+    end
     local src = self.FOOTER_HINTS3[hintKey] or self.FOOTER_HINTS3.NORMAL
     local out = {}
     for _, h in ipairs(src) do
@@ -705,8 +716,9 @@ function Chrome:floorSkipsToast()
     local text = Looper.toastText or ""
     if self:readToast(text, Config.COLORS.TEXT) == "track" then return true end
     if self:quietToasts() then
-        for _, p in ipairs(self.QUIET_TOASTS) do
-            if text:find(p) then return true end
+        local patterns = self.QUIET_TOASTS
+        for i = 1, #patterns do
+            if text:find(patterns[i]) then return true end
         end
     end
     return false
@@ -718,7 +730,10 @@ function Chrome:drawFloor()
     self:hintIdleTime()             -- notes a press on any page, for CLOCK HINT
     local C = Config.COLORS
     local Song = package.loaded["src.song"]
-    local mode = Modes.current or "NORMAL"
+    local Menu = package.loaded["src.menu"]
+    local rawMode = Modes.current or "NORMAL"
+    local mode = (rawMode == "MENU_HOLD" or (rawMode == "MENU" and not (Menu and Menu.open)))
+        and self:stageMode(rawMode) or rawMode
     local sl = Looper.activeTrack
     local def = Instruments:getTrackInstrument(sl)
     local key, songPage = self:hintPageKey(mode)
@@ -737,45 +752,46 @@ function Chrome:drawFloor()
     -- the page's colour on a settings page, the song's on S
     local col = (self:isPlayMode(mode) or mode == "MENU_HOLD") and C.MUTED or (Config.MODE_COLORS[mode] or C.MUTED)
     if songPage and mode == "NORMAL" then col = C.SONG end
-    self:atHintLine(mid, function()
-        local x = 12
-        if TRACK_ROWS[key] then
-            x = self:drawFloorTracks(x, mid)
-            x = x + 10
-            self:setColor(C.GRID)
-            love.graphics.rectangle("fill", x, mid - 6, 1, 12)
-            x = x + 11
-        else
-            local tag = self.FOOTER_TAGS[key]
-            if tag then
-                local f = self.fontTiny
-                local w = f:getWidth(tag) + 14
-                self:setColor(col)
-                love.graphics.rectangle("fill", x, mid - 8, w, 16, 3, 3)
-                love.graphics.setFont(f)
-                self:setColor(C.BG)
-                love.graphics.print(tag, math_floor(x + 7), math_floor(mid - self:lineHeight(f) * 0.5))
-                x = x + w + 12
-            end
+    local prevMid = self:setHintLine(mid)
+    local x = 12
+    if TRACK_ROWS[key] then
+        x = self:drawFloorTracks(x, mid)
+        x = x + 10
+        self:setColor(C.GRID)
+        love.graphics.rectangle("fill", x, mid - 6, 1, 12)
+        x = x + 11
+    else
+        local tag = self.FOOTER_TAGS[key]
+        if tag then
+            local f = self.fontTiny
+            local w = f:getWidth(tag) + 14
+            self:setColor(col)
+            love.graphics.rectangle("fill", x, mid - 8, w, 16, 3, 3)
+            love.graphics.setFont(f)
+            self:setColor(C.BG)
+            love.graphics.print(tag, math_floor(x + 7), math_floor(mid - self:lineHeight(f) * 0.5))
+            x = x + w + 12
         end
-        if Looper.toastTimer > 0 and not HELD_PAGES[mode] and not self:floorSkipsToast() then
-            self:drawFloorToast(x, right, mid, y, h, instCol)
-            return
-        end
-        local hints = self:floorHints(key, mode, def)
-        local hintRight = right
-        if MENU_ROWS[key] then
-            local w = self:drawUnifiedHint(0, self.FLOOR_MENU, col, true)
-            hintRight = right - w - 14
-            self:drawUnifiedHint(right - w, self.FLOOR_MENU, col)
-        end
-        local gap, n = self:fitUnifiedRow(x, hintRight, hints, col)
-        for i = 1, n do
-            if i > 1 then x = x + gap end
-            local hint = hints[i]
-            x = self:drawUnifiedHint(x, hint, hint.cap == "rec" and C.RED or col)
-        end
-    end)
+    end
+    if Looper.toastTimer > 0 and not HELD_PAGES[mode] and not self:floorSkipsToast() then
+        self:drawFloorToast(x, right, mid, y, h, instCol)
+        self:setHintLine(prevMid)
+        return
+    end
+    local hints = self:floorHints(key, mode, def)
+    local hintRight = right
+    if MENU_ROWS[key] then
+        local w = self:drawUnifiedHint(0, self.FLOOR_MENU, col, true)
+        hintRight = right - w - 14
+        self:drawUnifiedHint(right - w, self.FLOOR_MENU, col)
+    end
+    local gap, n = self:fitUnifiedRow(x, hintRight, hints, col)
+    for i = 1, n do
+        if i > 1 then x = x + gap end
+        local hint = hints[i]
+        x = self:drawUnifiedHint(x, hint, hint.cap == "rec" and C.RED or col)
+    end
+    self:setHintLine(prevMid)
 end
 
 end

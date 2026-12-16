@@ -484,7 +484,7 @@ function Chrome:drawTapeDeck()
     self:drawDiamond(px, y0, 2.5, C.TEXT)
 
     -- Dim the deck while a settings page has focus
-    local mode = Modes.current or "NORMAL"
+    local mode = self:stageMode(Modes.current or "NORMAL")
     if mode == "TRACK" or mode == "TRANSPORT" or mode == "MIX" then
         local ly = self:geom().laneY
         self:setColor(C.BG, 0.55)

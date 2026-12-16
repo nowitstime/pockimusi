@@ -49,6 +49,7 @@ local Modes = {
 
     newHold = 0.0,                       -- seconds the fresh-session combo has been held
     newFired = false,                    -- fired during this hold (once per hold)
+    menuHoldTime = 0.0,                  -- seconds MENU_HOLD has been active this press
 }
 
 local FACE = { "B", "A", "Y", "X" }
@@ -246,14 +247,22 @@ function Modes:resolve()
     if d.L2 and d.R2 then return "ERASE" end
     if d.SELECT and d.START then
         -- On the Clock page a quick SELECT tap still changes track; only a
-        -- SELECT held past a tap counts towards the menu
-        local st, sl = Input.startHoldTime, Input.selectHoldTime
-        if st > sl and st >= self.TRANSPORT_HOLD and sl < self.TAP_MAX then return "TRANSPORT" end
+        -- SELECT held past a tap counts towards the menu. Once MENU_HOLD has
+        -- started, never let START crossing TRANSPORT_HOLD yank us into Clock.
+        if self.current == "TRANSPORT" and Input.selectHoldTime < self.TAP_MAX then
+            return "TRANSPORT"
+        end
         return "MENU_HOLD"
     end
     if d.SELECT and d.R2 then return "MIX" end
-    if d.SELECT and Input.selectHoldTime >= self.TRACK_HOLD then return "TRACK" end
-    if d.START and Input.startHoldTime >= self.TRANSPORT_HOLD then return "TRANSPORT" end
+    if d.SELECT and Input.selectHoldTime >= self.TRACK_HOLD
+            and (not Input.comboUsed.SELECT or self.current == "TRACK") then
+        return "TRACK"
+    end
+    if d.START and Input.startHoldTime >= self.TRANSPORT_HOLD
+            and (not Input.comboUsed.START or self.current == "TRANSPORT") then
+        return "TRANSPORT"
+    end
     if d.R2 then return "FX" end
     if d.L2 and not Input.comboUsed.L2 then return "REC_HOLD" end
     if Input.recLatched then return "REC_LATCH" end
@@ -337,15 +346,13 @@ function handlers.NEW(ctx, dt)
     return true
 end
 
--- Seconds SELECT and START have both been held
-local function menuHeld()
-    return math.min(Input.selectHoldTime, Input.startHoldTime)
-end
-
--- SELECT + START held: the menu opens once both have been down Menu.HOLD seconds
-function handlers.MENU_HOLD()
+-- SELECT + START held: the menu opens once MENU_HOLD has lasted Menu.HOLD seconds
+function handlers.MENU_HOLD(ctx, dt)
     Input.comboUsed.SELECT, Input.comboUsed.START = true, true
-    if menuHeld() >= Menu.HOLD then
+    if Modes.previous == "MENU_HOLD" then
+        Modes.menuHoldTime = Modes.menuHoldTime + (dt or 0)
+    end
+    if Modes.menuHoldTime >= Menu.HOLD then
         -- a swap previewed on the Track page is dropped, not applied
         Modes.trackPage.pending, Modes.trackPage.pendingSlot = nil, nil
         Modes.trackPage.picker, Modes.trackPage.previewIn = nil, nil
@@ -674,14 +681,16 @@ end
 -- ---------------------------------------------------------------------------
 -- Frame entry point
 -- ---------------------------------------------------------------------------
--- Apply a previewed instrument swap once SELECT is let go
+-- Apply a previewed instrument swap once SELECT is let go cleanly from TRACK
 local function applyPendingSwap()
     local page = Modes.trackPage
     if page.pending and Input.released.SELECT then
-        Instruments:swapTrackInstrument(page.pendingSlot, page.pending)
+        if Modes.current == "TRACK" and not Input.down.START and not Input.down.R2 then
+            Instruments:swapTrackInstrument(page.pendingSlot, page.pending)
+            page.row = 1
+        end
         page.pending, page.pendingSlot = nil, nil
         page.picker, page.previewIn = nil, nil
-        page.row = 1
     end
 end
 
@@ -695,6 +704,18 @@ function Modes:update(dt)
 
     self.previous = self.current
     self.current = self:resolve()
+    if self.current ~= "TRACK" and self.trackPage.pending then
+        -- Leaving TRACK for MENU_HOLD, MIX, NEW, etc. cancels any previewed swap
+        self.trackPage.pending, self.trackPage.pendingSlot = nil, nil
+        self.trackPage.picker, self.trackPage.previewIn = nil, nil
+    end
+    if self.current == "MENU_HOLD" and self.previous ~= "MENU_HOLD" then
+        self.menuHoldFrom = self.previous
+        self.menuHoldTime = 0.0
+    elseif self.current ~= "MENU_HOLD" then
+        self.menuHoldFrom = nil
+        self.menuHoldTime = 0.0
+    end
 
     -- A quick SELECT + START tap (let go before the menu opens): to S
     if self.previous == "MENU_HOLD" and self.current ~= "MENU_HOLD"

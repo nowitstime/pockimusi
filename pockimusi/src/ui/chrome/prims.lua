@@ -143,6 +143,33 @@ function Chrome:trackColor(slot)
     return (def and Config.INST_COLORS[def.id]) or Config.TRACK_COLORS[slot]
 end
 
+-- The colour of an instrument definition (its own colour, or its group's as fallback)
+function Chrome:instrumentColor(inst, fallback)
+    if inst and Config.INST_COLORS[inst.id] then return Config.INST_COLORS[inst.id] end
+    if fallback then return fallback end
+    local g = Instruments:groupOf(inst)
+    return g and g.rgb or Config.COLORS.SILVER
+end
+
+-- The underlying stage mode while holding for the menu, or while the menu
+-- covers / slides over the stage (so MENU_HOLD and Menu.closing never fall
+-- through to the unstyled legacy stage)
+function Chrome:stageMode(mode)
+    mode = mode or Modes.current or "NORMAL"
+    if mode == "MENU_HOLD" then
+        local from = self.menuUnderMode or Modes.menuHoldFrom
+        if from and from ~= "MENU_HOLD" and from ~= "MENU" then return from end
+        return Input.recLatched and "REC_LATCH" or "NORMAL"
+    end
+    if mode == "MENU" then
+        if self.menuUnderMode and self.menuUnderMode ~= "MENU_HOLD" and self.menuUnderMode ~= "MENU" then
+            return self.menuUnderMode
+        end
+        return Input.recLatched and "REC_LATCH" or "NORMAL"
+    end
+    return mode
+end
+
 function Chrome:isPlayMode(mode)
     return mode == "NORMAL" or mode == "REC_LATCH" or mode == "REC_HOLD"
 end

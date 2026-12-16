@@ -316,14 +316,16 @@ function Chrome:drawFaded(alpha, fn)
         return
     end
     local sx, sy, sw, sh = g.getScissor()
+    g.setScissor()
     g.setCanvas(fadeCanvas)
     g.clear(0, 0, 0, 0)
     if sx then g.setScissor(sx, sy, sw, sh) end
     Chrome._inFade = true
     local ok, err = pcall(fn)
     Chrome._inFade = false
-    g.setCanvas(prev)
-    if sx then g.setScissor(sx, sy, sw, sh) else g.setScissor() end
+    g.setScissor()
+    if prev then g.setCanvas(prev) else g.setCanvas() end
+    if sx then g.setScissor(sx, sy, sw, sh) end
     if not ok then error(err, 0) end
     g.push()
     g.origin()
@@ -446,7 +448,7 @@ local function stageKey(self, kindTag, def, col, lx, ly, rx, ry)
 end
 
 -- Draw a static stage backdrop into the cached canvas, pixel for pixel
-local function buildStage(self, key, drawFn, def, instCol, lx, ly, rx, ry)
+local function buildStage(self, key, target, drawFn, def, instCol, lx, ly, rx, ry)
     local g = love.graphics
     local ox, oy, scx, scy, msaa, dpi = key[7], key[8], key[9], key[10], key[11], key[12]
     -- the stage's box on the target (its lines and the ground's soft edge
@@ -487,15 +489,22 @@ local function buildStage(self, key, drawFn, def, instCol, lx, ly, rx, ry)
     Display.offsetY = (onCanvas and 0 or (doy or 0)) - cy
     Display.scale = onCanvas and 1 or (dscale or 1)
     Display.onCanvas = false
-    g.push("all")
+    -- Save & clear the active letterbox scissor OUTSIDE push("all") so neither
+    -- clear() nor the MSAA resolve (glBlitFramebuffer) on setCanvas() ever runs
+    -- under GL_SCISSOR_TEST, and pop() never switches framebuffers.
+    local sx, sy, sw, sh = g.getScissor()
+    g.setScissor()
     g.setCanvas(c)
     g.clear(0, 0, 0, 0)
-    g.setScissor()
+    g.push("all")
     g.origin()
     g.translate(ox - cx, oy - cy)
     g.scale(scx, scy)
     local ok, res = pcall(drawFn, self, def, instCol, lx, ly, rx, ry)
     g.pop()
+    g.setScissor()
+    if target then g.setCanvas(target) else g.setCanvas() end
+    if sx then g.setScissor(sx, sy, sw, sh) end
     Display.onCanvas, Display.offsetX, Display.offsetY, Display.scale = onCanvas, dox, doy, dscale
     if not ok then error(res, 0) end
     stageCache.x, stageCache.y, stageCache.drawn = cx, cy, res
@@ -518,12 +527,12 @@ end
 
 function Chrome:drawStageCached(kindTag, drawFn, def, instCol, lx, ly, rx, ry)
     if self.stageCacheOff then return drawFn(self, def, instCol, lx, ly, rx, ry) end
-    local key = stageKey(self, kindTag, def, instCol, lx, ly, rx, ry)
+    local key, target = stageKey(self, kindTag, def, instCol, lx, ly, rx, ry)
     if not key then return drawFn(self, def, instCol, lx, ly, rx, ry) end
     if stageCache.canvas and sameKey(key, stageCache.key) then return blitStage() end
     local still = sameKey(key, stageCache.lastKey)
     copyKey(stageCache.lastKey, key)
-    if still and buildStage(self, key, drawFn, def, instCol, lx, ly, rx, ry) then return blitStage() end
+    if still and buildStage(self, key, target, drawFn, def, instCol, lx, ly, rx, ry) then return blitStage() end
     return drawFn(self, def, instCol, lx, ly, rx, ry)
 end
 
