@@ -414,7 +414,9 @@ function Song:update(dt)
             return at
         end
     end
-    local muteAt = next(self.pendingMutes) and math.min(loop, (math.floor(Looper.tick / bar) + 1) * bar) or nil
+    local pm = self.pendingMutes
+    local hasPending = pm[1] ~= nil or pm[2] ~= nil or pm[3] ~= nil or pm[4] ~= nil
+    local muteAt = hasPending and math.min(loop, (math.floor(Looper.tick / bar) + 1) * bar) or nil
 
     local b = switchAt
     if muteAt and (not b or muteAt < b) then b = muteAt end

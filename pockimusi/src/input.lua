@@ -122,19 +122,80 @@ end
 local COMBO_MODS = { "L2", "R2", "SELECT", "START" }
 
 function Input:refreshJoysticks()
-    self._joysticks = love.joystick and love.joystick.getJoysticks() or nil
+    local all = love.joystick and love.joystick.getJoysticks and love.joystick.getJoysticks() or nil
+    self._joysticks = all
+    local pads = nil
+    if all and #all > 0 then
+        for i = 1, #all do
+            local js = all[i]
+            if js and js.isGamepad and js:isGamepad() then
+                if not pads then pads = {} end
+                local hasAxes = (not js.getAxisCount) or (js:getAxisCount() > 0)
+                pads[#pads + 1] = { js = js, hasAxes = hasAxes }
+            end
+        end
+    end
+    self._gamepads = pads
 end
 
 function Input:update(dt)
     if self._joysticks == nil and love.joystick and love.joystick.getJoysticks then
-        self._joysticks = love.joystick.getJoysticks()
+        self:refreshJoysticks()
     end
-    local joysticks = self._joysticks
+    local pads = self._gamepads
+    local kbIsDown = love.keyboard and love.keyboard.isDown
+    local keyMap = self.KEY_MAP
+    local gpMap = self.GAMEPAD_MAP
     local list = self.BUTTON_LIST
     local dtEff = dt or 0.016
+
+    -- Sample analog axes at most once per joystick per frame (and skip entirely
+    -- on digital-only handheld gamepads like RG35XX Plus where axisCount == 0).
+    local axLeft, axRight, axUp, axDown, axL2, axR2 = false, false, false, false, false, false
+    if pads then
+        for p = 1, #pads do
+            local entry = pads[p]
+            if entry.hasAxes then
+                local js = entry.js
+                local lx = js:getGamepadAxis("leftx")
+                if lx < -0.45 then axLeft = true elseif lx > 0.45 then axRight = true end
+                local ly = js:getGamepadAxis("lefty")
+                if ly < -0.45 then axUp = true elseif ly > 0.45 then axDown = true end
+                if js:getGamepadAxis("triggerleft") > 0.45 then axL2 = true end
+                if js:getGamepadAxis("triggerright") > 0.45 then axR2 = true end
+            end
+        end
+    end
+
     for i = 1, #list do
         local btn = list[i]
-        local isNowDown = self:pollRawButton(btn, joysticks)
+        local isNowDown = false
+        if kbIsDown then
+            local keys = keyMap[btn]
+            if keys then
+                for k = 1, #keys do
+                    if kbIsDown(keys[k]) then isNowDown = true; break end
+                end
+            end
+        end
+        if not isNowDown and pads then
+            if (btn == "LEFT" and axLeft) or (btn == "RIGHT" and axRight)
+                or (btn == "UP" and axUp) or (btn == "DOWN" and axDown)
+                or (btn == "L2" and axL2) or (btn == "R2" and axR2) then
+                isNowDown = true
+            else
+                local gpButtons = gpMap[btn]
+                if gpButtons then
+                    for p = 1, #pads do
+                        local js = pads[p].js
+                        for k = 1, #gpButtons do
+                            if js:isGamepadDown(gpButtons[k]) then isNowDown = true; break end
+                        end
+                        if isNowDown then break end
+                    end
+                end
+            end
+        end
         local wasDown = self.down[btn]
         self.pressed[btn]  = (isNowDown and not wasDown)
         self.released[btn] = (not isNowDown and wasDown)

@@ -286,8 +286,8 @@ end
 
 -- FOLLOW ON: when the chord at the playhead changes, the note's voices glide
 -- to the same shape on the new chord
-function Pad:followChord(note)
-    local exact = Harmony:chordAt(Looper.tick, 0)
+function Pad:followChord(note, exact)
+    exact = exact or Harmony:chordAt(Looper.tick, 0)
     local rootIdx = Theory.rootIndex
     if note.rootIndex == rootIdx and Theory:sameChord(exact, note.exact) then return end
     note.exact = exact
@@ -323,6 +323,7 @@ end
 
 -- Every frame, every track: tone and chord changes on sounding notes
 function Pad:updateVoices(dt, state, track)
+    local exactChord = nil
     -- Live notes: only push setTone when bright/move actually changed
     for _, note in pairs(state.live) do
         if note._sentBright ~= state.bright or note._sentMove ~= state.move then
@@ -334,7 +335,8 @@ function Pad:updateVoices(dt, state, track)
             end
         end
         if state.follow then
-            self:followChord(note)
+            if not exactChord then exactChord = Harmony:chordAt(Looper.tick, 0) end
+            self:followChord(note, exactChord)
             state.lastChord = note.chord
         end
     end
@@ -355,7 +357,10 @@ function Pad:updateVoices(dt, state, track)
                 setTone(note)
             end
         end
-        if state.follow then self:followChord(note) end
+        if state.follow then
+            if not exactChord then exactChord = Harmony:chordAt(Looper.tick, 0) end
+            self:followChord(note, exactChord)
+        end
     end
 
     for i = #state.tails, 1, -1 do

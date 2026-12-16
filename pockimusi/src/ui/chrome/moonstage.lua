@@ -337,11 +337,22 @@ function Chrome:drawFaded(alpha, fn)
     g.setColor(1, 1, 1, 1)
 end
 
+local drawMoonLineArt
+
 -- Crossing between a playing page and a settings page, the instrument's
 -- colourful sky and its moonlit one fade into each other (TEST: MOTION):
 -- the colour sky goes down, the moon stage over it at the moon amount.
+-- With separate LRU slots for "play" and "moon", both stages blit directly
+-- with premultiplied alpha (2 quads, 0 KB alloc, 0 fadeCanvas FBO switch);
+-- falls back to drawFaded only when canvases are unavailable.
 local function crossfade(self, m, def, instCol, lx, ly, rx, ry)
     local drawn = self:drawStageMood(def, instCol, lx, ly, rx, ry)
+    local style = self.mockOpt.PAGES or "MOON"
+    if style == "MOON" and not self.stageCacheOff then
+        if self:drawStageCachedAlpha("moon", drawMoonLineArt, def, instCol, lx, ly, rx, ry, m) then
+            return drawn
+        end
+    end
     self:drawFaded(m, function() self:drawMoonStage(def, instCol, lx, ly, rx, ry) end)
     return drawn
 end
@@ -361,7 +372,7 @@ function Chrome:drawModeStage(def, instCol, lx, ly, rx, ry)
 end
 
 -- MOON: a ground with a trace of the instrument's colour, then line art
-local function drawMoonLineArt(self, def, instCol, lx, ly, rx, ry)
+drawMoonLineArt = function(self, def, instCol, lx, ly, rx, ry)
     local ground = Config.shade(moonColor(instCol, 0.4), Chrome.STAGE_SHADE * 0.8)
     self:setColor(ground)
     love.graphics.rectangle("fill", SX, SY, SW, self:geom().stageH - 2, 6, 6)
@@ -377,24 +388,28 @@ local function drawMoonLineArt(self, def, instCol, lx, ly, rx, ry)
 end
 
 -- ---------------------------------------------------------------------------
--- The MOON stage kept as a picture. It only changes with the instrument, its
--- colour and the screen, but building the line art takes ~100 KB of tables
--- and most of a settings page's drawing time, so it is drawn once into a
--- canvas the size of the stage, at the screen's own pixels and smoothing,
--- and laid down each frame. It is drawn directly, as before, while anything
--- moves it (a page rising in, a fade: the picture is made once it has held
--- still for a frame), and wherever a canvas can't match the screen.
+-- Per-kind stage backdrop cache (separate "play" and "moon" slots).
+-- Keeping one dedicated slot per kindTag stops "play" and "moon" from
+-- evicting or clobbering each other's stillness check (e.g. during Menu or
+-- Play<->Settings crossfades), while reusing each slot's canvas across
+-- instrument/colour changes with zero extra VRAM allocations.
 -- ---------------------------------------------------------------------------
-local stageCache = { gen = 0, key = {}, lastKey = {}, curKey = {}, noMSAA = {} }
+local stageCache = {
+    gen = 0,
+    slots = {},           -- [kindTag] = { canvas, key = {}, lastKey = {}, x, y, drawn }
+    curKey = {},
+    noMSAA = {},          -- [wantMSAA] = true if GPU can't match window MSAA on FBOs
+}
 local KEY_N = 23
 
--- Throw the picture away (the window changed, or the app came back and the
--- GPU may have dropped it)
+-- Throw cached pictures away (the window changed, or the app came back and the
+-- GPU may have dropped them)
 function Chrome:invalidateStageCache()
     stageCache.gen = stageCache.gen + 1
 end
 
 local function sameKey(a, b)
+    if not (a and b) then return false end
     for i = 1, KEY_N do
         if a[i] ~= b[i] then return false end
     end
@@ -403,6 +418,16 @@ end
 
 local function copyKey(dst, src)
     for i = 1, KEY_N do dst[i] = src[i] end
+end
+
+local function getSlot(kindTag)
+    local tag = kindTag or "moon"
+    local s = stageCache.slots[tag]
+    if not s then
+        s = { key = {}, lastKey = {} }
+        stageCache.slots[tag] = s
+    end
+    return s
 end
 
 -- Everything the picture depends on, or nil when it can't be kept (no
@@ -433,43 +458,43 @@ local function stageKey(self, kindTag, def, col, lx, ly, rx, ry)
         tw, th = g.getWidth and g.getWidth(), g.getHeight and g.getHeight()
     end
     if not (tw and th) or stageCache.noMSAA[msaa] then return nil end
+    local scx, scy = ax - ox, by - oy
+    local dx = (Display.translateX or 0) * scx
+    local dy = (Display.translateY or 0) * scy
+    local baseOx, baseOy = ox - dx, oy - dy
     local s = Config.COLORS.SILVER
     local k = stageCache.curKey
     k[1] = def and def.id or false
     k[2], k[3], k[4] = col[1], col[2], col[3]
     k[5], k[6] = self:geom().stageH, Chrome.STAGE_SHADE
-    k[7], k[8], k[9], k[10] = ox, oy, ax - ox, by - oy
+    k[7], k[8], k[9], k[10] = baseOx, baseOy, scx, scy
     k[11], k[12], k[13], k[14] = msaa, dpi, tw, th
     k[15], k[16], k[17], k[18] = lx, ly, rx, ry
     k[19], k[20], k[21] = s[1], s[2], s[3]
     k[22] = stageCache.gen
     k[23] = kindTag or "moon"
-    return k, target
+    return k, target, dx, dy
 end
 
--- Draw a static stage backdrop into the cached canvas, pixel for pixel
-local function buildStage(self, key, target, drawFn, def, instCol, lx, ly, rx, ry)
+-- Draw a static stage backdrop into its kindTag's cache slot, pixel for pixel
+local function buildStage(self, slot, key, target, drawFn, def, instCol, lx, ly, rx, ry)
     local g = love.graphics
     local ox, oy, scx, scy, msaa, dpi = key[7], key[8], key[9], key[10], key[11], key[12]
-    -- the stage's box on the target (its lines and the ground's soft edge
-    -- included), out to whole pixels so the picture lands pixel for pixel
     local bottom = SY + math_max(self:geom().stageH - 2, 271)
-    local x0, y0 = g.transformPoint(SX - 2, SY - 2)
-    local x1, y1 = g.transformPoint(SX + SW + 2, bottom + 2)
+    local x0, y0 = ox + (SX - 2) * scx, oy + (SY - 2) * scy
+    local x1, y1 = ox + (SX + SW + 2) * scx, oy + (bottom + 2) * scy
     local px0 = math_floor(math_min(x0, x1) * dpi)
     local py0 = math_floor(math_min(y0, y1) * dpi)
     local pw = math.ceil(math_max(x0, x1) * dpi) - px0
     local ph = math.ceil(math_max(y0, y1) * dpi) - py0
     if pw <= 0 or ph <= 0 then return false end
-    -- LÖVE's newCanvas truncates fractional logical dimensions via luaL_checkinteger;
-    -- round up to whole logical units so HiDPI canvases never clip 1 px or thrash.
     local cw = math.ceil(pw / dpi)
     local ch = math.ceil(ph / dpi)
-    local c = stageCache.canvas
+    local c = slot.canvas
     if not (c and c:getWidth() == cw and c:getHeight() == ch
             and c:getMSAA() == msaa and c:getDPIScale() == dpi) then
         if c then c:release() end
-        stageCache.canvas = nil
+        slot.canvas = nil
         local ok
         ok, c = pcall(g.newCanvas, cw, ch, { dpiscale = dpi, msaa = msaa })
         if not ok or not c or c:getMSAA() ~= msaa then
@@ -479,11 +504,9 @@ local function buildStage(self, key, target, drawFn, def, instCol, lx, ly, rx, r
             return false
         end
         c:setFilter("nearest", "nearest")
-        stageCache.canvas = c
+        slot.canvas = c
     end
     local cx, cy = px0 / dpi, py0 / dpi
-    -- Display:pushClip works out screen rectangles itself: aim it at the
-    -- picture, where the stage's clip lands on the same pixels as on screen
     local onCanvas, dox, doy, dscale = Display.onCanvas, Display.offsetX, Display.offsetY, Display.scale
     local dtx, dty = Display.translateX, Display.translateY
     Display.offsetX = (onCanvas and 0 or (dox or 0)) - cx
@@ -491,9 +514,6 @@ local function buildStage(self, key, target, drawFn, def, instCol, lx, ly, rx, r
     Display.scale = onCanvas and 1 or (dscale or 1)
     Display.onCanvas = false
     Display.translateX, Display.translateY = 0, 0
-    -- Save & clear the active letterbox scissor OUTSIDE push("all") so neither
-    -- clear() nor the MSAA resolve (glBlitFramebuffer) on setCanvas() ever runs
-    -- under GL_SCISSOR_TEST, and pop() never switches framebuffers.
     local sx, sy, sw, sh = g.getScissor()
     g.setScissor()
     g.setCanvas(c)
@@ -510,33 +530,53 @@ local function buildStage(self, key, target, drawFn, def, instCol, lx, ly, rx, r
     Display.onCanvas, Display.offsetX, Display.offsetY, Display.scale = onCanvas, dox, doy, dscale
     Display.translateX, Display.translateY = dtx, dty
     if not ok then error(res, 0) end
-    stageCache.x, stageCache.y, stageCache.drawn = cx, cy, res
-    copyKey(stageCache.key, key)
+    slot.x, slot.y, slot.drawn = cx, cy, res
+    copyKey(slot.key, key)
     return true
 end
 
-local function blitStage()
+local function blitStage(slot, alpha, dx, dy)
     local g = love.graphics
     local mode, alphaMode = g.getBlendMode()
+    local a = alpha or 1
     g.push()
     g.origin()
-    g.setColor(1, 1, 1, 1)
+    g.setColor(a, a, a, a)
     g.setBlendMode("alpha", "premultiplied")
-    g.draw(stageCache.canvas, stageCache.x, stageCache.y)
+    g.draw(slot.canvas, slot.x + (dx or 0), slot.y + (dy or 0))
     g.setBlendMode(mode, alphaMode)
     g.pop()
-    return stageCache.drawn
+    return slot.drawn
 end
 
 function Chrome:drawStageCached(kindTag, drawFn, def, instCol, lx, ly, rx, ry)
     if self.stageCacheOff then return drawFn(self, def, instCol, lx, ly, rx, ry) end
-    local key, target = stageKey(self, kindTag, def, instCol, lx, ly, rx, ry)
+    local key, target, dx, dy = stageKey(self, kindTag, def, instCol, lx, ly, rx, ry)
     if not key then return drawFn(self, def, instCol, lx, ly, rx, ry) end
-    if stageCache.canvas and sameKey(key, stageCache.key) then return blitStage() end
-    local still = sameKey(key, stageCache.lastKey)
-    copyKey(stageCache.lastKey, key)
-    if still and buildStage(self, key, target, drawFn, def, instCol, lx, ly, rx, ry) then return blitStage() end
+    local slot = getSlot(kindTag)
+    if slot.canvas and sameKey(key, slot.key) then return blitStage(slot, 1, dx, dy) end
+    local still = sameKey(key, slot.lastKey)
+    copyKey(slot.lastKey, key)
+    if still and buildStage(self, slot, key, target, drawFn, def, instCol, lx, ly, rx, ry) then
+        return blitStage(slot, 1, dx, dy)
+    end
     return drawFn(self, def, instCol, lx, ly, rx, ry)
+end
+
+-- Blit a cached stage at fractional alpha (used by Play<->Settings crossfade).
+-- Returns true if rendered from cache, false if caller should fall back.
+function Chrome:drawStageCachedAlpha(kindTag, drawFn, def, instCol, lx, ly, rx, ry, alpha)
+    if alpha <= 0.003 then return true end
+    local key, target, dx, dy = stageKey(self, kindTag, def, instCol, lx, ly, rx, ry)
+    if not key then return false end
+    local slot = getSlot(kindTag)
+    if not (slot.canvas and sameKey(key, slot.key)) then
+        if not buildStage(self, slot, key, target, drawFn, def, instCol, lx, ly, rx, ry) then
+            return false
+        end
+    end
+    blitStage(slot, alpha, dx, dy)
+    return true
 end
 
 -- The settings-page stage in the chosen style (TEST: PAGES)

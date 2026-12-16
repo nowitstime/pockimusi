@@ -79,8 +79,9 @@ stat:push({ ok = true })
 collectgarbage("collect")
 collectgarbage("stop")
 
-local sleep = love.timer.sleep
-local pop   = ctrl.pop
+local demand   = ctrl.demand
+local pop      = ctrl.pop
+local sleepSec = math.max(0.002, (blockFrames / sampleRate) * 0.45)
 
 while true do
     local msg = pop(ctrl)
@@ -97,7 +98,9 @@ while true do
             qsrc:play()
         end
     else
-        sleep(0.001)
+        -- Timed condvar wait: wakes immediately on "stop" and cuts idle
+        -- wakeups ~2.6-5.2x vs sleep(0.001) without risking ring underrun.
+        if demand(ctrl, sleepSec) == "stop" then break end
     end
 end
 

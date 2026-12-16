@@ -15,6 +15,11 @@ if jit and jit.opt and jit.opt.start then
     pcall(jit.opt.start, "maxmcode=4096", "maxtrace=4000")
 end
 
+-- Tighten LuaJIT's incremental GC so heap growth stays bounded and atomic
+-- sweep pauses don't cause 30+ ms frame spikes on handheld CPUs.
+collectgarbage("setpause", 115)
+collectgarbage("setstepmul", 300)
+
 -- Start-up timeline (to log.txt): from here, before the app's code loads
 local BootTime    = require("src.boottime")
 
@@ -75,6 +80,9 @@ function love.load()
     -- Boot cost, to the PortMaster log (log.txt) on the device
     print(string.format("[Pockimusi] loaded in %.2fs", love.timer.getTime() - t0))
     BootTime.mark("loaded")
+    -- Reclaim startup/restore garbage once before steady-state frames begin
+    -- (skip inside headless test loops where love.load runs hundreds of times)
+    if love._pockiBoot then collectgarbage("collect") end
 end
 
 -- Save on the way out, and when the app goes to the background
@@ -103,9 +111,18 @@ function love.update(dt)
     PerfLog:frame(dt, Synth)   -- handheld: a smoothness line in the log every 5 s
     PerfLog:beginUpdate()
     dt = math_min(dt, 0.05)
-    Instruments:endDrawMemo()      -- rows shared within a draw are never reused after it
 
     Input:update(dt)
+    -- Only invalidate the Track page sound-rows cache when input activity
+    -- occurs (steady frames reuse the cached rows, saving ~28 KB/frame).
+    local bl = Input.BUTTON_LIST
+    for i = 1, #bl do
+        local b = bl[i]
+        if Input.pressed[b] or Input.repeated[b] or Input.released[b] then
+            Instruments:invalidateRows()
+            break
+        end
+    end
     local bootBlocked = Chrome.updateBoot and Chrome:updateBoot()
     local controlsBlocked = bootBlocked or Modes:update(dt)
     if Chrome.motionUpdate then Chrome:motionUpdate() end

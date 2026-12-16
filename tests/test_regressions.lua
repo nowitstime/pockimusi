@@ -1344,4 +1344,107 @@ return {
         H.eq(job.state, "done", "tail export finished cleanly")
         H.eq(spiceKeyBeforeTick0, 0, "Track C SPICE rolled (spiceKey=0) before tick-0 stepOffline")
     end },
+
+    { "Perf PR1: stageCache LRU avoids play/moon ping-pong, Menu skips occluded layers, Theory cache & Web single-poll", function()
+        local M = H.loadMain()
+        local Chrome = require("src.ui.chrome")
+        local Theory = require("src.theory")
+        local Menu = require("src.menu")
+        local BackendWeb = require("src.synth.backend_web")
+
+        -- 1. Theory:getChordForDirection caches identically and isolates root/scale/oct/colour
+        Theory.rootIndex, Theory.scaleIndex = 1, 1
+        local c1 = Theory:getChordForDirection("NEUTRAL", false, false, "TRIAD")
+        local c2 = Theory:getChordForDirection("NEUTRAL", false, false, "TRIAD")
+        H.eq(c1, c2, "identical chord query returns cached table")
+        local c3 = Theory:getChordForDirection("NEUTRAL", true, false, "TRIAD")
+        H.truthy(c3 ~= c1 and c3.octShift == -12, "octave shift isolated in cache")
+        local c4 = Theory:getChordForDirection("NEUTRAL", false, false, "7TH")
+        H.truthy(c4 ~= c1 and c4.colour == "7TH", "colour isolated in cache")
+        Theory.rootIndex = 8 -- G
+        local c5 = Theory:getChordForDirection("NEUTRAL", false, false, "TRIAD")
+        H.truthy(c5 ~= c1 and c5.name:sub(1, 1) == "G", "root change isolated in cache")
+        Theory.rootIndex = 1
+
+        -- 2. stageCache keeps separate "play" and "moon" slots with 0 ping-pong rebuilds
+        local g = love.graphics
+        local saved = {
+            tp = g.transformPoint, gc = g.getCanvas, sc = g.setCanvas, nc = g.newCanvas,
+            dpi = g.getDPIScale, gw = g.getWidth, gh = g.getHeight,
+            gbm = g.getBlendMode, sbm = g.setBlendMode, orig = g.origin, clr = g.clear, drw = g.draw,
+        }
+        local curC = nil
+        g.transformPoint = function(x, y) return x, y end
+        g.getCanvas = function() return curC end
+        g.setCanvas = function(c) curC = c end
+        g.getDPIScale = function() return 1 end
+        g.getWidth = function() return 640 end
+        g.getHeight = function() return 480 end
+        g.getBlendMode = function() return "alpha", "alphamultiply" end
+        g.setBlendMode = function() end
+        g.origin = function() end
+        g.clear = function() end
+        g.draw = function() end
+        g.newCanvas = function(w, h, opts)
+            opts = opts or {}
+            return {
+                getWidth = function() return w end,
+                getHeight = function() return h end,
+                getMSAA = function() return opts.msaa or 0 end,
+                getDPIScale = function() return opts.dpiscale or 1 end,
+                setFilter = function() end,
+                release = function() end,
+            }
+        end
+        Chrome:invalidateStageCache()
+        local playDraws, moonDraws = 0, 0
+        local def = { id = "drums" }
+        local col = { 1, 0.5, 0.4, 1 }
+        local function drawPlay() playDraws = playDraws + 1; return true end
+        local function drawMoon() moonDraws = moonDraws + 1; return true end
+        for _ = 1, 6 do
+            Chrome:drawStageCached("play", drawPlay, def, col, 102, 188, 538, 188)
+            Chrome:drawStageCached("moon", drawMoon, def, col, 102, 188, 538, 188)
+            H.truthy(Chrome:drawStageCachedAlpha("moon", drawMoon, def, col, 102, 188, 538, 188, 0.5),
+                "crossfade alpha blit hits moon slot")
+        end
+        g.transformPoint, g.getCanvas, g.setCanvas, g.newCanvas = saved.tp, saved.gc, saved.sc, saved.nc
+        g.getDPIScale, g.getWidth, g.getHeight = saved.dpi, saved.gw, saved.gh
+        g.getBlendMode, g.setBlendMode, g.origin, g.clear, g.draw = saved.gbm, saved.sbm, saved.orig, saved.clr, saved.drw
+        Chrome:invalidateStageCache()
+        -- Frame 1 draws directly + Frame 2 builds canvas = 2 draws across 6 alternating frames (never 6!)
+        H.eq(playDraws, 2, "play stage cached after 1 still frame across 6 alternating play/moon frames")
+        H.eq(moonDraws, 2, "moon stage cached once across 6 alternating play/moon + crossfade frames")
+
+        -- 3. Settled Menu reports menuCovering() = true and skips occluded stage/deck draws
+        Menu.open = true
+        Chrome.menuSlide = 1.0
+        Chrome.bootDone = true
+        H.truthy(Chrome:menuCovering(), "settled Menu reports menuCovering()")
+        local stageCalled, deckCalled = 0, 0
+        local origStage, origDeck = Chrome.drawCenterStage, Chrome.drawTapeDeck
+        Chrome.drawCenterStage = function() stageCalled = stageCalled + 1 end
+        Chrome.drawTapeDeck = function() deckCalled = deckCalled + 1 end
+        Chrome:drawScreen()
+        Chrome.drawCenterStage, Chrome.drawTapeDeck = origStage, origDeck
+        Menu.open = false
+        Chrome.menuSlide = 0
+        H.eq(stageCalled, 0, "settled Menu skipped occluded drawCenterStage")
+        H.eq(deckCalled, 0, "settled Menu skipped occluded drawTapeDeck")
+
+        -- 4. BackendWeb:update() does not double-poll telemetry when already polled this frame
+        local polls = 0
+        local origPoll, origFlush, origVoices = BackendWeb._pollTelemetry, BackendWeb._flush, BackendWeb._voices
+        BackendWeb._pollTelemetry = function() polls = polls + 1 end
+        BackendWeb._flush = function() end
+        BackendWeb._voices = {}
+        local dummyFacade = { runScheduled = function() end }
+        BackendWeb._polledThisFrame = true
+        BackendWeb:update(dummyFacade, 1/60)
+        H.eq(polls, 0, "update skipped redundant _pollTelemetry when _polledThisFrame was true")
+        H.falsy(BackendWeb._polledThisFrame, "_polledThisFrame cleared after update")
+        BackendWeb:update(dummyFacade, 1/60)
+        H.eq(polls, 1, "update polled telemetry once when not already polled")
+        BackendWeb._pollTelemetry, BackendWeb._flush, BackendWeb._voices = origPoll, origFlush, origVoices
+    end },
 }
