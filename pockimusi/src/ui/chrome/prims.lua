@@ -28,28 +28,25 @@ return function(Chrome)
 -- CELESTIAL VECTOR PRIMITIVES
 -- ============================================================================
 
--- 4-point concave star glint sparkle (✦) — zero per-call table allocation
+-- 4-point concave star glint sparkle (✦) as 4 non-overlapping convex kites
+-- (centre, inner corner, tip, inner corner): the same 0.22 inner-corner
+-- silhouette as 8 triangles in half the polygon calls, with no overlap so
+-- translucent glints blend evenly, and zero per-call allocation
 function Chrome:drawStarGlint(cx, cy, r, col, alpha)
-    alpha = alpha or 1.0
-    self:setColor(col, alpha)
-    local inner = r * 0.22
+    self:setColor(col, alpha or 1.0)
+    local i = r * 0.22
     local poly = love.graphics.polygon
-    local lx, rx, ty, by = cx - r, cx + r, cy - r, cy + r
-    local ilx, irx, ity, iby = cx - inner, cx + inner, cy - inner, cy + inner
-    poly("fill", cx, cy, cx,  ty,  irx, ity)
-    poly("fill", cx, cy, irx, ity, rx,  cy)
-    poly("fill", cx, cy, rx,  cy,  irx, iby)
-    poly("fill", cx, cy, irx, iby, cx,  by)
-    poly("fill", cx, cy, cx,  by,  ilx, iby)
-    poly("fill", cx, cy, ilx, iby, lx,  cy)
-    poly("fill", cx, cy, lx,  cy,  ilx, ity)
-    poly("fill", cx, cy, ilx, ity, cx,  ty)
+    local ilx, irx, ity, iby = cx - i, cx + i, cy - i, cy + i
+    poly("fill", cx, cy, ilx, ity, cx, cy - r, irx, ity)
+    poly("fill", cx, cy, irx, ity, cx + r, cy, irx, iby)
+    poly("fill", cx, cy, irx, iby, cx, cy + r, ilx, iby)
+    poly("fill", cx, cy, ilx, iby, cx - r, cy, ilx, ity)
 end
 
 -- Crisp 4-vertex diamond (◇ / ◆) — raw coords, zero table allocation
-function Chrome:drawDiamond(cx, cy, r, fillCol, strokeCol)
+function Chrome:drawDiamond(cx, cy, r, fillCol, strokeCol, fillAlpha)
     if fillCol then
-        self:setColor(fillCol)
+        self:setColor(fillCol, fillAlpha)
         love.graphics.polygon("fill", cx, cy - r, cx + r, cy, cx, cy + r, cx - r, cy)
     end
     if strokeCol then
@@ -111,18 +108,46 @@ function Chrome:drawCapsule(x, y, w, h, text, strokeCol, fillCol, textCol, font,
 end
 
 -- Lay out capsules centred on cx; items = { {text, stroke, fill, textCol, fillAlpha} }
+-- Two-pass (all shapes then all text) to keep GPU batch count at 2 regardless of item count.
+local capWidths, capTextW = {}, {}
 function Chrome:drawCapsuleRow(cx, y, h, items, gap)
     gap = gap or 5
+    local C = Config.COLORS
     local font = self.fontTiny
-    local widths, total = {}, 0
-    for i, it in ipairs(items) do
-        widths[i] = font:getWidth(it[1]) + 18
-        total = total + widths[i] + (i > 1 and gap or 0)
+    local n = #items
+    local total = 0
+    for i = 1, n do
+        local tw = font:getWidth(items[i][1])
+        capTextW[i] = tw
+        local w = tw + 18
+        capWidths[i] = w
+        total = total + w + (i > 1 and gap or 0)
     end
-    local x = cx - total * 0.5
-    for i, it in ipairs(items) do
-        self:drawCapsule(math_floor(x), y, widths[i], h, it[1], it[2], it[3], it[4], font, it[5])
-        x = x + widths[i] + gap
+    local r = h * 0.5
+    local x0 = cx - total * 0.5
+    local x = x0
+    for i = 1, n do
+        local it = items[i]
+        local rx, w = math_floor(x), capWidths[i]
+        if it[3] then
+            self:setColor(it[3], it[5] or 1.0)
+            love.graphics.rectangle("fill", rx, y, w, h, r, r)
+        end
+        if it[2] then
+            self:setColor(it[2])
+            love.graphics.rectangle("line", rx, y, w, h, r, r)
+        end
+        x = x + w + gap
+    end
+    love.graphics.setFont(font)
+    local ty = math_floor(y + (h - self:lineHeight(font)) * 0.5)
+    x = x0
+    for i = 1, n do
+        local it = items[i]
+        local rx, w = math_floor(x), capWidths[i]
+        self:setColor(it[4] or C.TEXT)
+        love.graphics.print(it[1], math_floor(rx + (w - capTextW[i]) * 0.5), ty)
+        x = x + w + gap
     end
 end
 

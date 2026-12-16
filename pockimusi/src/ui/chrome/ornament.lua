@@ -47,7 +47,7 @@ function Chrome:drawCornerFlourish(cx, cy, sx, sy, col, alpha, pulse)
     if sy > 0 then lg.arc("line", "open", cx + sx * 3, vy, 3, 0, math_pi)
     else lg.arc("line", "open", cx + sx * 3, vy, 3, math_pi, math_pi * 2) end
     -- a small diamond on the diagonal, and the glint in the corner
-    self:drawDiamond(cx + sx * 12, cy + sy * 12, 1.8, { col[1], col[2], col[3], alpha * 0.9 })
+    self:drawDiamond(cx + sx * 12, cy + sy * 12, 1.8, col, nil, alpha * 0.9)
     self:drawStarGlint(cx, cy, 5 + p * 2.5, col, math_min(1, alpha * 1.6 + p * 0.4))
 end
 
@@ -59,6 +59,16 @@ function Chrome:drawFrameCorners(x, y, w, h, col, alpha)
     self:drawCornerFlourish(x + w - i, y + i, -1, 1, col, alpha, p)
     self:drawCornerFlourish(x + i, y + h - i, 1, -1, col, alpha, p)
     self:drawCornerFlourish(x + w - i, y + h - i, -1, -1, col, alpha, p)
+end
+
+local function drawRuleWing(self, lg, mx, my, vertical, col, alpha)
+    self:setColor(col, alpha)
+    if vertical then
+        lg.line(mx, my - 14, mx, my - 5); lg.line(mx, my + 5, mx, my + 14)
+    else
+        lg.line(mx - 14, my, mx - 5, my); lg.line(mx + 5, my, mx + 14, my)
+    end
+    self:drawDiamond(mx, my, 3, col, nil, alpha)
 end
 
 -- FULL: a fine inner rule and a small winged diamond in the middle of each side
@@ -73,17 +83,8 @@ function Chrome:drawFrameRule(x, y, w, h, col, alpha, chamfer)
     else
         lg.rectangle("line", x + k, y + k, w - 2 * k, h - 2 * k, 4, 4)
     end
-    local function wing(mx, my, vertical)
-        self:setColor(col, alpha)
-        if vertical then
-            lg.line(mx, my - 14, mx, my - 5); lg.line(mx, my + 5, mx, my + 14)
-        else
-            lg.line(mx - 14, my, mx - 5, my); lg.line(mx + 5, my, mx + 14, my)
-        end
-        self:drawDiamond(mx, my, 3, { col[1], col[2], col[3], alpha })
-    end
-    wing(x + k, y + h * 0.5, true)
-    wing(x + w - k, y + h * 0.5, true)
+    drawRuleWing(self, lg, x + k, y + h * 0.5, true, col, alpha)
+    drawRuleWing(self, lg, x + w - k, y + h * 0.5, true, col, alpha)
 end
 
 -- The stage frame's ornament. `col` is the ornament tone; `chamfer` for the
@@ -104,17 +105,18 @@ function Chrome:drawCartouche(cx, ty, tw, col)
     local w, h = tw + 34, 22
     local x, y = math_floor(cx - w * 0.5) + 0.5, ty - 4.5
     local c = 6
-    local pts = { x + c, y, x + w - c, y, x + w, y + c, x + w, y + h - c, x + w - c, y + h, x + c, y + h, x, y + h - c, x, y + c }
     self:setColor(Config.COLORS.BG, 0.85)
-    lg.polygon("fill", pts)
+    lg.polygon("fill", x + c, y, x + w - c, y, x + w, y + c, x + w, y + h - c,
+        x + w - c, y + h, x + c, y + h, x, y + h - c, x, y + c)
     self:setColor(col, 0.55)
-    lg.polygon("line", pts)
+    lg.polygon("line", x + c, y, x + w - c, y, x + w, y + c, x + w, y + h - c,
+        x + w - c, y + h, x + c, y + h, x, y + h - c, x, y + c)
     self:setColor(col, 0.22)
     lg.polygon("line", x + 3 + c, y + 3, x + w - 3 - c, y + 3, x + w - 3, y + 3 + c, x + w - 3, y + h - 3 - c,
         x + w - 3 - c, y + h - 3, x + 3 + c, y + h - 3, x + 3, y + h - 3 - c, x + 3, y + 3 + c)
     local my = y + h * 0.5
-    self:drawDiamond(x - 5, my, 3, { col[1], col[2], col[3], 0.8 })
-    self:drawDiamond(x + w + 5, my, 3, { col[1], col[2], col[3], 0.8 })
+    self:drawDiamond(x - 5, my, 3, col, nil, 0.8)
+    self:drawDiamond(x + w + 5, my, 3, col, nil, 0.8)
     self:setColor(col, 0.3)
     lg.line(x - 10, my, math_max(140, x - 60), my)
     lg.line(x + w + 10, my, math_min(500, x + w + 60), my)

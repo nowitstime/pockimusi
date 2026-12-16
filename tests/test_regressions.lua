@@ -1447,4 +1447,119 @@ return {
         H.eq(polls, 1, "update polled telemetry once when not already polled")
         BackendWeb._pollTelemetry, BackendWeb._flush, BackendWeb._voices = origPoll, origFlush, origVoices
     end },
+
+    { "Perf PR2: Shapes->Text batching cuts transitions, 4-kite drawStarGlint, 2-slot mockChamfer, adaptive love.run", function()
+        local M = H.loadMain()
+        local Chrome = require("src.ui.chrome")
+        local g = love.graphics
+
+        -- 1. drawStarGlint uses 4 non-overlapping kites (not 8 triangles, and
+        --    no overlap that would double-blend translucent glints)
+        local polys = 0
+        local origPoly = g.polygon
+        g.polygon = function(...) polys = polys + 1; return origPoly(...) end
+        Chrome:drawStarGlint(100, 100, 6, { 1, 1, 1, 1 }, 1)
+        g.polygon = origPoly
+        H.eq(polys, 4, "drawStarGlint draws 4 non-overlapping kites")
+
+        -- 2. mockChamfer 2-slot buffer preserves 2 simultaneous polygons (picker.lua pattern)
+        local p1 = Chrome.mockChamfer(10, 20, 100, 50, 8)
+        local p2 = Chrome.mockChamfer(12.5, 22.5, 95, 45, 6)
+        H.truthy(p1 ~= p2, "consecutive mockChamfer calls return distinct buffers")
+        H.eq(p1[1], 18, "first polygon preserved after second mockChamfer call")
+        H.eq(p2[1], 18.5, "second polygon has its own coordinates")
+
+        -- 3. Count Shapes<->Text batch flushes in batched renderers
+        local function countFlushes(fn)
+            local mode, flushes = nil, 0
+            local function mark(kind)
+                if mode and mode ~= kind then flushes = flushes + 1 end
+                mode = kind
+            end
+            local orig = {
+                rect = g.rectangle, circ = g.circle, line = g.line, poly = g.polygon,
+                arc = g.arc, pr = g.print, prf = g.printf,
+            }
+            g.rectangle = function(...) mark("S"); return orig.rect(...) end
+            g.circle    = function(...) mark("S"); return orig.circ(...) end
+            g.line      = function(...) mark("S"); return orig.line(...) end
+            g.polygon   = function(...) mark("S"); return orig.poly(...) end
+            g.arc       = function(...) mark("S"); return orig.arc(...) end
+            g.print     = function(...) mark("T"); return orig.pr(...) end
+            g.printf    = function(...) mark("T"); return orig.prf(...) end
+            local ok, err = pcall(fn)
+            g.rectangle, g.circle, g.line, g.polygon, g.arc, g.print, g.printf =
+                orig.rect, orig.circ, orig.line, orig.poly, orig.arc, orig.pr, orig.prf
+            if not ok then error(err, 0) end
+            return flushes
+        end
+
+        -- Tape deck (excluding chord strip) should flush at most twice (Shapes -> Text)
+        local deckFlushes = countFlushes(function()
+            local origStrip = Chrome.drawLaneStrip
+            Chrome.drawLaneStrip = function() end
+            local ok, err = pcall(Chrome.drawTapeDeck, Chrome)
+            Chrome.drawLaneStrip = origStrip
+            if not ok then error(err, 0) end
+        end)
+        H.truthy(deckFlushes <= 2, "drawTapeDeck Shapes<->Text flushes <= 2 (got " .. deckFlushes .. ")")
+
+        local mixFlushes = countFlushes(function() Chrome:drawMixerView() end)
+        H.truthy(mixFlushes <= 2, "drawMixerView Shapes<->Text flushes <= 2 (got " .. mixFlushes .. ")")
+
+        local topFlushes = countFlushes(function() Chrome:drawTopBar() end)
+        H.truthy(topFlushes <= 2, "drawTopBar Shapes<->Text flushes <= 2 (got " .. topFlushes .. ")")
+
+        local dpadFlushes = countFlushes(function()
+            Chrome:drawStarDpad(102, 188, { UP = "I", RIGHT = "V", DOWN = "IV", LEFT = "VI", NEUTRAL = "C" },
+                { 1, 0.5, 0.5, 1 }, "UP")
+        end)
+        H.truthy(dpadFlushes <= 2, "drawStarDpad Shapes<->Text flushes <= 2 (got " .. dpadFlushes .. ")")
+
+        local faceFlushes = countFlushes(function()
+            Chrome:drawCircleFaceButtons(538, 188, { X = "KICK", Y = "SNARE", A = "HAT", B = "CLAP" },
+                { 1, 0.5, 0.5, 1 })
+        end)
+        H.truthy(faceFlushes <= 2, "drawCircleFaceButtons Shapes<->Text flushes <= 2 (got " .. faceFlushes .. ")")
+
+        -- 4. Custom adaptive love.run is installed
+        H.eq(type(love.run), "function", "custom love.run installed for idle throttling")
+    end },
+
+    { "Perf PR2: idle frame throttle wakes within one 4 ms slice on a button press", function()
+        H.loadMain()
+        local idleWait = love._pockiIdleWait
+        H.eq(type(idleWait), "function", "idleWait exposed")
+        local t, sleeps, pressAt = 0, 0, 0.010
+        local origT, origE, origH = love.timer, love.event, love.handlers
+        local queued = {}
+        love.timer = {
+            getTime = function() return t end,
+            sleep = function(s) sleeps = sleeps + 1; t = t + s
+                if t >= pressAt and not queued.done then
+                    queued.done = true
+                    queued[#queued + 1] = { "gamepadpressed", nil, "a" }
+                end
+            end,
+        }
+        love.event = {
+            pump = function() end,
+            poll = function()
+                return function()
+                    local ev = table.remove(queued, 1)
+                    if ev then return ev[1], ev[2], ev[3] end
+                end
+            end,
+        }
+        love.handlers = {}
+        local ok, err = pcall(function()
+            local quit = idleWait(0.048)
+            H.eq(quit, nil, "no quit")
+            H.truthy(t < pressAt + 0.0045, "woke within one slice of the press (t=" .. t .. ")")
+            H.truthy(t < 0.048, "did not sleep the whole idle frame")
+            H.eq(love._pockiLastInput, t, "press recorded as last input")
+        end)
+        love.timer, love.event, love.handlers = origT, origE, origH
+        if not ok then error(err, 0) end
+    end },
 }

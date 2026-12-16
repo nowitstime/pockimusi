@@ -41,43 +41,64 @@ function Chrome:eventRow(def, ev)
     return 0
 end
 
--- Geometry for the consolidated DIVIDER deck (active lane opens on SOFT/FOCUS)
+-- Geometry for the consolidated DIVIDER deck (active lane opens on SOFT/FOCUS).
+-- Reuses a single geometry table + 4 lane tables to avoid 8 table allocs/frame.
+local DECK_EVEN_SPEC = { 22, 1, 1 }
+local DECK_SOFT_OPEN, DECK_SOFT_SHUT = { 28, 1.4, 1.1 }, { 20, 0.9, 0.95 }
+local DECK_FOCUS_OPEN, DECK_FOCUS_SHUT = { 40, 2, 1.25 }, { 16, 0.5, 0.7 }
+local deckGeomBuf = {
+    div = 124, lx = 134, lw = 486, top = 381, bot = 469, dy = 0, focus = nil,
+    lanes = { {}, {}, {}, {} },
+}
+
 function Chrome:deckGeom()
-    local o = self.mockOpt or {}
+    local o = self.mockOpt
     local dy = self:geom().deckDy        -- CORNERS: the deck sits higher, the floor under it
-    local g = { div = 124, lx = 134, lw = 486, top = 381 + dy, bot = 469 + dy, dy = dy }
+    local g = deckGeomBuf
+    g.top = 381 + dy
+    g.bot = 469 + dy
+    g.dy = dy
     local a = Looper.activeTrack
-    local mode = (o.LANES == "FOCUS" or o.LANES == "SOFT") and a >= 1 and a <= 4 and o.LANES or nil
+    local lanesOpt = o and o.LANES
+    local mode = (lanesOpt == "FOCUS" or lanesOpt == "SOFT") and a >= 1 and a <= 4 and lanesOpt or nil
     local focus = mode and a or nil
     g.focus = focus
-    local OPEN = (mode == "SOFT") and { 28, 1.4, 1.1 } or { 40, 2, 1.25 }
-    local SHUT = (mode == "SOFT") and { 20, 0.9, 0.95 } or { 16, 0.5, 0.7 }
+    local OPEN = (mode == "SOFT") and DECK_SOFT_OPEN or DECK_FOCUS_OPEN
+    local SHUT = (mode == "SOFT") and DECK_SOFT_SHUT or DECK_FOCUS_SHUT
     local y = g.top
-    g.lanes = {}
+    local lanes = g.lanes
     for i = 1, 4 do
-        local spec = focus and ((i == focus) and OPEN or SHUT) or { 22, 1, 1 }
+        local spec = focus and ((i == focus) and OPEN or SHUT) or DECK_EVEN_SPEC
         local h = spec[1]
-        g.lanes[i] = { y = y, h = h, cy = y + h * 0.5, spread = spec[2], size = spec[3] }
+        local L = lanes[i]
+        L.y = y
+        L.h = h
+        L.cy = y + h * 0.5
+        L.spread = spec[2]
+        L.size = spec[3]
         y = y + h
     end
     return g
 end
 
 -- ----------------------------------------------------------------------------
--- Marks (ribbons, threads, bends, star hits)
+-- Marks (ribbons, threads, bends, star hits) — zero per-event table allocs
 -- ----------------------------------------------------------------------------
+local function drawRibbonSeg(self, sx, sw, cy, h, col, lit)
+    sw = math_max(sw, 1)
+    self:setColor(col, lit and 0.35 or 0.18)
+    love.graphics.rectangle("fill", sx, cy - h * 0.5, sw, h, 2, 2)
+    self:setColor(col, lit and 1.0 or 0.75)
+    love.graphics.rectangle("fill", sx, cy - 1, sw, 2, 1, 1)
+end
+
 function Chrome:drawRibbon(x, w, x0, x1, cy, col, lit, open, h)
     local C = Config.COLORS
     w = math_max(w, 3)
     h = h or 5
-    local segs = { { x, math_min(w, x1 - x) } }
-    if x + w > x1 then segs[#segs + 1] = { x0, x + w - x1 } end
-    for _, sg in ipairs(segs) do
-        local sx, sw = sg[1], math_max(sg[2], 1)
-        self:setColor(col, lit and 0.35 or 0.18)
-        love.graphics.rectangle("fill", sx, cy - h * 0.5, sw, h, 2, 2)
-        self:setColor(col, lit and 1.0 or 0.75)
-        love.graphics.rectangle("fill", sx, cy - 1, sw, 2, 1, 1)
+    drawRibbonSeg(self, x, math_min(w, x1 - x), cy, h, col, lit)
+    if x + w > x1 then
+        drawRibbonSeg(self, x0, x + w - x1, cy, h, col, lit)
     end
     self:setColor(lit and C.TEXT or col)
     love.graphics.circle("fill", x, cy, lit and 2.3 or 1.9)
@@ -90,19 +111,22 @@ function Chrome:drawRibbon(x, w, x0, x1, cy, col, lit, open, h)
     end
 end
 
+local function drawThreadSeg(self, sx, sw, cy, col, lit, s)
+    sw = math_max(sw, 1)
+    self:setColor(col, lit and 0.22 or 0.12)
+    love.graphics.rectangle("fill", sx, cy - 2 * s, sw, 4 * s, 2, 2)
+    self:setColor(col, lit and 1.0 or 0.8)
+    love.graphics.setLineWidth(1.4)
+    love.graphics.line(sx, cy, sx + sw, cy)
+    love.graphics.setLineWidth(1)
+end
+
 function Chrome:drawThread(x, w, x0, x1, cy, col, lit, open, s)
     local C = Config.COLORS
     w = math_max(w, 3)
-    local segs = { { x, math_min(w, x1 - x) } }
-    if x + w > x1 then segs[#segs + 1] = { x0, x + w - x1 } end
-    for _, sg in ipairs(segs) do
-        local sx, sw = sg[1], math_max(sg[2], 1)
-        self:setColor(col, lit and 0.22 or 0.12)
-        love.graphics.rectangle("fill", sx, cy - 2 * s, sw, 4 * s, 2, 2)
-        self:setColor(col, lit and 1.0 or 0.8)
-        love.graphics.setLineWidth(1.4)
-        love.graphics.line(sx, cy, sx + sw, cy)
-        love.graphics.setLineWidth(1)
+    drawThreadSeg(self, x, math_min(w, x1 - x), cy, col, lit, s)
+    if x + w > x1 then
+        drawThreadSeg(self, x0, x + w - x1, cy, col, lit, s)
     end
     local ex = x + w
     if ex > x1 then ex = x0 + (ex - x1) end
@@ -269,9 +293,10 @@ function Chrome:drawHitStar(x, y, vel, col, s, chance, muted)
 end
 
 -- ----------------------------------------------------------------------------
--- Track header (DIVIDER style, with Song mode pending-mute dashed indicator)
+-- Track header shapes (Pass 1) and text (Pass 2) — split so the entire 4-track
+-- Tape Deck renders all shapes in one batch before switching to text fonts.
 -- ----------------------------------------------------------------------------
-local function drawDeckHeader(self, t, L, g, isSel, col, track, grid, SongM)
+local function drawDeckHeaderShapes(self, t, L, g, isSel, col, track, SongM)
     local C = Config.COLORS
     local cy = L.cy
     if isSel then
@@ -283,28 +308,73 @@ local function drawDeckHeader(self, t, L, g, isSel, col, track, grid, SongM)
     else
         self:drawDiamond(20, cy, 2.0, track.muted and C.DIM or col)
     end
-    local fs = (L.h >= 20) and self.fontSmall or self.fontTiny
-    love.graphics.setFont(fs)
-    self:setColor(track.muted and C.DIM or (isSel and C.TEXT or C.MUTED))
-    love.graphics.print(string.format("%d %s", t, track.shortName or "TRK"), 29, math_floor(cy - self:lineHeight(fs) * 0.5))
-    love.graphics.setFont(self.fontTiny)
-    local gy = math_floor(cy - self:lineHeight(self.fontTiny) * 0.5)
     local pending = SongM and SongM.pendingMutes and SongM.pendingMutes[t]
     if pending ~= nil then
         local ts = math_min(14, L.h - 4)
         local ty = math_floor(cy - ts * 0.5)
         self:setColor(pending and C.RED or col)
         self:dashedRect(g.div - 19, ty, 14, ts)
-        if track.muted then
-            self:setColor(C.RED)
-            love.graphics.print("M", g.div - 15, gy)
-        end
     elseif track.muted then
         local ts = math_min(14, L.h - 4)
-        self:drawTag(g.div - 19, math_floor(cy - ts * 0.5), 14, ts, "M", C.RED, C.RED, C.BG, self.fontTiny)
-    else
-        self:setColor((grid.id ~= "FREE") and col or C.DIM)
-        love.graphics.print(grid.label, g.div - 6 - self.fontTiny:getWidth(grid.label), gy)
+        local ty = math_floor(cy - ts * 0.5)
+        self:setColor(C.RED)
+        love.graphics.rectangle("fill", g.div - 19, ty, 14, ts, 4, 4)
+        love.graphics.rectangle("line", g.div - 19, ty, 14, ts, 4, 4)
+    end
+end
+
+local deckColors = {}
+local deckGrids  = {}
+
+local function drawDeckHeaderText(self, g, SongM)
+    local C = Config.COLORS
+    local fs, ft = self.fontSmall, self.fontTiny
+    local lhSmall = self:lineHeight(fs)
+    local lhTiny = self:lineHeight(ft)
+    local active = Looper.activeTrack
+
+    -- Font pass A: fontSmall track titles (all tracks with L.h >= 20)
+    love.graphics.setFont(fs)
+    for t = 1, 4 do
+        local L = g.lanes[t]
+        if L.h >= 20 then
+            local track = Looper.tracks[t]
+            local isSel = (active == t)
+            self:setColor(track.muted and C.DIM or (isSel and C.TEXT or C.MUTED))
+            love.graphics.print(t .. " " .. (track.shortName or "TRK"), 29, math_floor(L.cy - lhSmall * 0.5))
+        end
+    end
+
+    -- Font pass B: fontTiny (narrow track titles + M / grid labels)
+    love.graphics.setFont(ft)
+    for t = 1, 4 do
+        local L = g.lanes[t]
+        local cy = L.cy
+        local track = Looper.tracks[t]
+        local isSel = (active == t)
+        local col = deckColors[t]
+        local gy = math_floor(cy - lhTiny * 0.5)
+        if L.h < 20 then
+            self:setColor(track.muted and C.DIM or (isSel and C.TEXT or C.MUTED))
+            love.graphics.print(t .. " " .. (track.shortName or "TRK"), 29, gy)
+        end
+        local pending = SongM and SongM.pendingMutes and SongM.pendingMutes[t]
+        if pending ~= nil then
+            if track.muted then
+                self:setColor(C.RED)
+                love.graphics.print("M", g.div - 15, gy)
+            end
+        elseif track.muted then
+            local ts = math_min(14, L.h - 4)
+            local ty = math_floor(cy - ts * 0.5)
+            local mw = ft:getWidth("M")
+            self:setColor(C.BG)
+            love.graphics.print("M", math_floor(g.div - 19 + (14 - mw) * 0.5), math_floor(ty + (ts - lhTiny) * 0.5))
+        else
+            local grid = deckGrids[t]
+            self:setColor((grid.id ~= "FREE") and col or C.DIM)
+            love.graphics.print(grid.label, g.div - 6 - ft:getWidth(grid.label), gy)
+        end
     end
 end
 
@@ -365,10 +435,12 @@ function Chrome:drawTapeDeck()
         local tColor = self:trackColor(t)
         local track = Looper.tracks[t]
         local grid = Looper:getTrackGrid(t)
+        deckColors[t] = tColor
+        deckGrids[t] = grid
         local meter = Synth.meters[t]
         local peak = math_min(1.0, meter and meter.level or 0)
 
-        drawDeckHeader(self, t, L, g, isSel, tColor, track, grid, SongM)
+        drawDeckHeaderShapes(self, t, L, g, isSel, tColor, track, SongM)
 
         -- Lane backdrop & guide line(s)
         if isSel then
@@ -494,6 +566,9 @@ function Chrome:drawTapeDeck()
     self:drawStarGlint(px, y0, 6.0, playCol, 1.0)
     self:drawStarGlint(px, 471 + g.dy, 5.0, playCol, 0.9)
     self:drawDiamond(px, y0, 2.5, C.TEXT)
+
+    -- Pass 2: batched header text (fontSmall then fontTiny)
+    drawDeckHeaderText(self, g, SongM)
 
     -- Dim the deck while a settings page has focus
     local mode = self:stageMode(Modes.current or "NORMAL")

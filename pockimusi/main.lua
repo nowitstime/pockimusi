@@ -116,12 +116,19 @@ function love.update(dt)
     -- Only invalidate the Track page sound-rows cache when input activity
     -- occurs (steady frames reuse the cached rows, saving ~28 KB/frame).
     local bl = Input.BUTTON_LIST
+    local anyInput = false
     for i = 1, #bl do
         local b = bl[i]
         if Input.pressed[b] or Input.repeated[b] or Input.released[b] then
             Instruments:invalidateRows()
+            anyInput = true
             break
+        elseif Input.down[b] then
+            anyInput = true
         end
+    end
+    if anyInput and love.timer and love.timer.getTime then
+        love._pockiLastInput = love.timer.getTime()
     end
     local bootBlocked = Chrome.updateBoot and Chrome:updateBoot()
     local controlsBlocked = bootBlocked or Modes:update(dt)
@@ -199,5 +206,128 @@ function love.keyreleased(key)
     if testVoices[key] then
         testVoices[key]:noteOff()
         testVoices[key] = nil
+    end
+end
+
+-- ============================================================================
+-- ADAPTIVE MAIN LOOP (idle / paused / settled-menu frame-rate throttling)
+--
+-- Keeps full 60 FPS whenever playing, animating, or taking input, and drops
+-- gently to 20-30 FPS once completely quiet & still (saving Mali-G31 GPU &
+-- CPU wakeups on handheld battery without noticeable input lag).
+-- Skips extra sleep on Web where Emscripten drives the loop via rAF.
+-- ============================================================================
+local function desiredIdleSleep(now)
+    if Chrome.bootActive and Chrome:bootActive() then return 0 end
+    local lastIn = love._pockiLastInput or now
+    local sinceIn = now - lastIn
+    if sinceIn < 0.5 then return 0 end
+    if Osd:alpha() > 0 then return 0 end
+    if (Looper.toastTimer or 0) > 0 then return 0 end
+    if Chrome.ripples and #Chrome.ripples > 0 then return 0 end
+    if Chrome.moonFade and Chrome:moonFade() ~= nil then return 0 end
+    local slide = Chrome.menuSlide
+    if slide and slide > 0.002 and slide < 0.999 then return 0 end
+
+    -- Settled full-screen Menu: static unless Export / Bench / Soundcheck is running
+    local Menu = package.loaded["src.menu"]
+    if Chrome.menuCovering and Chrome:menuCovering() then
+        local sc = package.loaded["src.soundcheck"]
+        if (sc and sc.active) or (Menu and (Menu.exportJob or Menu.benchRunning)) then
+            return 0
+        end
+        return 0.045 -- ~20 FPS while browsing/resting in Menu
+    end
+
+    if Looper.playing or Input:isRecording() then return 0 end
+    if sinceIn < 1.0 then return 0 end
+    local mm = Synth.meters and Synth.meters.master
+    if mm and (mm.level or 0) > 0.005 then return 0 end
+    local b = Synth.backend
+    if b and (b._lastActiveVoices or 0) > 0 then return 0 end
+
+    -- Paused & completely quiet: 30 FPS for 1..5 s, then 20 FPS
+    return (sinceIn >= 5.0) and 0.048 or 0.030
+end
+
+local INPUT_EVENTS = {
+    keypressed = true, keyreleased = true,
+    gamepadpressed = true, gamepadreleased = true,
+    joystickpressed = true, joystickreleased = true, joystickhat = true,
+    mousepressed = true, touchpressed = true,
+}
+
+-- Handle every queued event. Returns (quitCode or nil, sawInput).
+local function dispatchEvents()
+    local sawInput = false
+    love.event.pump()
+    for name, a, b, c, d, e, f in love.event.poll() do
+        if name == "quit" then
+            if not love.quit or not love.quit() then
+                return a or 0, sawInput
+            end
+        elseif INPUT_EVENTS[name]
+            or ((name == "gamepadaxis" or name == "joystickaxis")
+                and type(c) == "number" and math.abs(c) > 0.45) then
+            sawInput = true
+            if love.timer then love._pockiLastInput = love.timer.getTime() end
+        end
+        if love.handlers[name] then
+            love.handlers[name](a, b, c, d, e, f)
+        end
+    end
+    return nil, sawInput
+end
+
+-- Idle wait in short slices, so a button press during a throttled frame is
+-- picked up within ~4 ms instead of after the whole 30-48 ms sleep.
+local IDLE_SLICE = 0.004
+local function idleWait(total)
+    local getTime, sleep = love.timer.getTime, love.timer.sleep
+    local deadline = getTime() + total
+    while true do
+        local left = deadline - getTime()
+        if left <= 0 then return nil end
+        sleep(left < IDLE_SLICE and left or IDLE_SLICE)
+        if love.event then
+            local quit, sawInput = dispatchEvents()
+            if quit then return quit end
+            if sawInput then return nil end
+        end
+    end
+end
+
+love._pockiIdleWait = idleWait   -- exposed for tests
+
+function love.run()
+    if love.load then love.load(love.arg.parseGameArguments(arg), arg) end
+    if love.timer then love.timer.step() end
+    local isWeb = love.system and love.system.getOS and love.system.getOS() == "Web"
+    local dt = 0
+
+    return function()
+        if love.event then
+            local quit = dispatchEvents()
+            if quit then return quit end
+        end
+
+        if love.timer then dt = love.timer.step() end
+        if love.update then love.update(dt) end
+
+        if love.graphics and love.graphics.isActive() then
+            love.graphics.origin()
+            if love.draw then love.draw() end
+            love.graphics.present()
+        end
+
+        if love.timer and not isWeb then
+            local extra = desiredIdleSleep(love.timer.getTime())
+            if extra > 0 then
+                local quit = idleWait(extra)
+                if quit then return quit end
+            else
+                love.timer.sleep(0.001)
+            end
+        end
     end
 end

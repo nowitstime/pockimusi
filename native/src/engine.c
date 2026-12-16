@@ -738,21 +738,18 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
     const float dt = eng->inv_sr;
     const float span_dt = (float)frames * dt;
 
-    /* Smooth R2+DOWN half-speed tape pitch glide (-7 semitones) */
+    /* Smooth R2+DOWN half-speed tape pitch glide (-7 semitones); skip expf when settled */
     const float half_tgt = (eng->live_fx_mask & POCKI_LIVE_HALF) ? -7.0f : 0.0f;
-    eng->half_semis_now += (half_tgt - eng->half_semis_now) * (1.0f - pocki_expf(-span_dt / 0.014f));
-    if (pocki_fabsf(half_tgt - eng->half_semis_now) < 1e-4f) eng->half_semis_now = half_tgt;
+    if (eng->half_semis_now != half_tgt) {
+        eng->half_semis_now += (half_tgt - eng->half_semis_now) * (1.0f - pocki_expf(-span_dt / 0.014f));
+        if (pocki_fabsf(half_tgt - eng->half_semis_now) < 1e-4f) eng->half_semis_now = half_tgt;
+    }
     const float fx_half_semis = eng->half_semis_now;
 
-    /* L1-resident stack buffers for this <=64-frame sub-block */
+    /* L1-resident stack buffers for this <=64-frame sub-block; zeroed lazily per dirty bus */
     float bus_l[POCKI_NUM_BUSES][64];
     float bus_r[POCKI_NUM_BUSES][64];
-    for (int b = 0; b < POCKI_NUM_BUSES; b++) {
-        for (uint32_t n = 0; n < frames; n++) {
-            bus_l[b][n] = 0.0f;
-            bus_r[b][n] = 0.0f;
-        }
-    }
+    uint32_t bus_dirty = 0u;
 
     /* ----------------------------------------------------------------------
      * 1. Voice-outer loop: keeps oscillator, envelope & SVF state in registers
@@ -762,8 +759,16 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
         PockiVoice *v = &eng->voices[vi];
         if (v->kind == VOICE_OFF) continue;
 
-        float *bl = bus_l[v->track_bus];
-        float *br = bus_r[v->track_bus];
+        uint8_t tb = v->track_bus;
+        float *bl = bus_l[tb];
+        float *br = bus_r[tb];
+        if ((bus_dirty & (1u << tb)) == 0u) {
+            bus_dirty |= (1u << tb);
+            for (uint32_t n = 0; n < frames; n++) {
+                bl[n] = 0.0f;
+                br[n] = 0.0f;
+            }
+        }
 
         if (v->kind == VOICE_PITCHED) {
             if (v->topo == TOPO_FM) {
@@ -788,19 +793,27 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
     float mix_l[64], mix_r[64];
     float rev_l[64], rev_r[64];
     float shim_l[64], shim_r[64];
-    for (uint32_t n = 0; n < frames; n++) {
-        float al = bus_l[POCKI_NUM_TRACKS][n];
-        float ar = bus_r[POCKI_NUM_TRACKS][n];
-        if (!pocki_isfinite(al) || !pocki_isfinite(ar)) {
-            al = 0.0f; ar = 0.0f;
-            atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
+    if (bus_dirty & (1u << POCKI_NUM_TRACKS)) {
+        for (uint32_t n = 0; n < frames; n++) {
+            float al = bus_l[POCKI_NUM_TRACKS][n];
+            float ar = bus_r[POCKI_NUM_TRACKS][n];
+            if (!pocki_isfinite(al) || !pocki_isfinite(ar)) {
+                al = 0.0f; ar = 0.0f;
+                atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
+            }
+            mix_l[n] = al;
+            mix_r[n] = ar;
+            rev_l[n] = 0.0f;
+            rev_r[n] = 0.0f;
+            shim_l[n] = 0.0f;
+            shim_r[n] = 0.0f;
         }
-        mix_l[n] = al;
-        mix_r[n] = ar;
-        rev_l[n] = 0.0f;
-        rev_r[n] = 0.0f;
-        shim_l[n] = 0.0f;
-        shim_r[n] = 0.0f;
+    } else {
+        for (uint32_t n = 0; n < frames; n++) {
+            mix_l[n] = 0.0f; mix_r[n] = 0.0f;
+            rev_l[n] = 0.0f; rev_r[n] = 0.0f;
+            shim_l[n] = 0.0f; shim_r[n] = 0.0f;
+        }
     }
 
     eng->last_kick_age += span_dt;
@@ -808,7 +821,9 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
     const int pump_fallback = (eng->last_kick_age > pocki_maxf(0.5f, beat_sec * 2.0f)) && eng->playing;
 
     for (int t = 0; t < POCKI_NUM_TRACKS; t++) {
-        pocki_fx_track_process(eng, t, bus_l[t], bus_r[t],
+        const float *in_l = (bus_dirty & (1u << t)) ? bus_l[t] : NULL;
+        const float *in_r = (bus_dirty & (1u << t)) ? bus_r[t] : NULL;
+        pocki_fx_track_process(eng, t, in_l, in_r,
                                mix_l, mix_r, rev_l, rev_r, shim_l, shim_r,
                                frames, sr, dt, beat_sec, pump_fallback);
     }

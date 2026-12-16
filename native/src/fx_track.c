@@ -121,21 +121,21 @@ void pocki_fx_track_refresh(PockiEngine *eng, PockiTrackBus *b) {
         float fc = 18000.0f * pocki_exp2f(-b->tone_amt * 6.49f);
         float q  = pocki_clampf(0.68f + b->tone_p1 * 3.60f, 0.65f, 5.5f);
         pocki_svf_set(&b->tone_svf_l, fc, q, sr);
-        pocki_svf_set(&b->tone_svf_r, fc, q, sr);
+        pocki_svf_copy_coeff(&b->tone_svf_r, &b->tone_svf_l);
     }
     if (b->hpf_on) {
         /* 30 Hz -> 4 kHz log sweep + user resonance (p1) */
         float fc = 30.0f * pocki_exp2f(b->hpf_amt * 7.06f);
         float q  = pocki_clampf(0.68f + b->hpf_p1 * 3.10f, 0.65f, 5.0f);
         pocki_svf_set(&b->hpf_svf_l, fc, q, sr);
-        pocki_svf_set(&b->hpf_svf_r, fc, q, sr);
+        pocki_svf_copy_coeff(&b->hpf_svf_r, &b->hpf_svf_l);
     }
     if (b->radio_on) {
         /* 350 Hz -> 2.8 kHz resonant band-pass megaphone; p2 = bandwidth (narrow..wide) */
         float fc = 350.0f * pocki_exp2f(b->radio_amt * 3.0f);
         float q  = pocki_clampf(4.2f - b->radio_p2 * 3.0f, 0.9f, 5.0f);
         pocki_svf_set(&b->radio_svf_l, fc, q, sr);
-        pocki_svf_set(&b->radio_svf_r, fc, q, sr);
+        pocki_svf_copy_coeff(&b->radio_svf_r, &b->radio_svf_l);
     }
     b->is_idle = 0u;
     b->idle_samples = 0u;
@@ -205,19 +205,19 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
     const float fall    = pocki_maxf(0.0f, 1.0f - span_dt * 6.0f);
 
     /* Detect active or non-finite track input before entering per-sample FX.
-     * Branch-free so it vectorizes: OR of the magnitudes' bits (non-zero means
-     * a non-zero sample; -0.0 counts as silent, as before) and of an all-ones
-     * exponent (Inf or NaN). */
+     * When no voices wrote to this track bus (in_l == NULL), skip scanning. */
     uint32_t any_bits = 0u, bad = 0u;
-    for (uint32_t n = 0; n < frames; n++) {
-        union { float f; uint32_t u; } a = { in_l[n] }, c = { in_r[n] };
-        any_bits |= (a.u | c.u) & 0x7fffffffu;
-        bad |= ((a.u & 0x7f800000u) == 0x7f800000u) | ((c.u & 0x7f800000u) == 0x7f800000u);
-    }
-    if (bad) {
-        pocki_fx_track_reset_one(eng, t);
-        atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
-        return;
+    if (in_l != NULL) {
+        for (uint32_t n = 0; n < frames; n++) {
+            union { float f; uint32_t u; } a = { in_l[n] }, c = { in_r[n] };
+            any_bits |= (a.u | c.u) & 0x7fffffffu;
+            bad |= ((a.u & 0x7f800000u) == 0x7f800000u) | ((c.u & 0x7f800000u) == 0x7f800000u);
+        }
+        if (bad) {
+            pocki_fx_track_reset_one(eng, t);
+            atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
+            return;
+        }
     }
     const int in_active = (any_bits != 0u);
 
@@ -574,8 +574,8 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
         pan_l     += (pan_lt - pan_l)     * 0.005f;
         pan_r     += (pan_rt - pan_r)     * 0.005f;
 
-        float xl = in_l[n];
-        float xr = in_r[n];
+        float xl = in_l ? in_l[n] : 0.0f;
+        float xr = in_r ? in_r[n] : 0.0f;
 
         /* 1A. FILTER: HPF (stackable independently with TONE & RADIO) */
         if (do_hpf) {

@@ -220,6 +220,14 @@ static inline void pocki_svf_set(PockiSVF *f, float cutoff_hz, float q, float sr
     f->a3 = g * f->a2;
 }
 
+static inline void pocki_svf_copy_coeff(PockiSVF *dst, const PockiSVF *src) {
+    dst->g  = src->g;
+    dst->k  = src->k;
+    dst->a1 = src->a1;
+    dst->a2 = src->a2;
+    dst->a3 = src->a3;
+}
+
 static inline void pocki_svf_init(PockiSVF *f, float cutoff_hz, float q, float sr) {
     pocki_svf_reset(f);
     pocki_svf_set(f, cutoff_hz, q, sr);

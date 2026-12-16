@@ -49,21 +49,22 @@ void pocki_wave_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frame
     const float fc = pocki_clampf(1400.0f * pocki_exp2f(bright * 4.0f), 180.0f, 19000.0f);
     const float q  = pocki_clampf(0.95f + wob_mod * 1.6f, 0.7f, 4.0f);
     pocki_svf_set(&v->filter_l, fc, q, sr);
-    pocki_svf_set(&v->filter_r, fc, q, sr);
+    pocki_svf_copy_coeff(&v->filter_r, &v->filter_l);
 
     const float inc  = pocki_clampf(freq * dt, 0.0001f, 0.45f);
-    const float det  = pocki_exp2f((3.0f + 9.0f * v->move) * (1.0f / 1200.0f));
-    const float inc2 = pocki_clampf(inc * det, 0.0001f, 0.45f);
+    const float sw = (v->move > 0.45f) ? ((v->move - 0.45f) * 0.55f * v->stereo_width) : 0.0f;
+    const float inc2 = (sw > 0.001f)
+        ? pocki_clampf(inc * pocki_exp2f((3.0f + 9.0f * v->move) * (1.0f / 1200.0f)), 0.0001f, 0.45f)
+        : inc;
 
     const float atk_step = (v->attack_sec > 0.001f) ? (dt / v->attack_sec) : 1.0f;
-    const float dec_coef = (v->decay_sec > 0.005f) ? (1.0f - pocki_expf(-dt / v->decay_sec)) : 0.0f;
+    const float dec_coef = (v->env_stage != ENV_RELEASE && v->decay_sec > 0.005f)
+        ? (1.0f - pocki_expf(-dt / v->decay_sec)) : 0.0f;
     const float rel_step = dt / pocki_maxf(v->release_sec, 0.005f);
     const float sus = v->sustain_lvl;
     const float rel_from = v->release_from;
     const float gain_l = v->vel * v->out_gain * v->pan_l;
     const float gain_r = v->vel * v->out_gain * v->pan_r;
-    /* Keep pure crisp 4-bit handheld wave at low/default move; add stereo shimmer at high move */
-    const float sw = (v->move > 0.45f) ? ((v->move - 0.45f) * 0.55f * v->stereo_width) : 0.0f;
 
     float p0 = v->phase[0], p1 = v->phase[1];
     float env = v->env, age = v->age;
