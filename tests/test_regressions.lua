@@ -1448,18 +1448,19 @@ return {
         BackendWeb._pollTelemetry, BackendWeb._flush, BackendWeb._voices = origPoll, origFlush, origVoices
     end },
 
-    { "Perf PR2: Shapes->Text batching cuts transitions, 2-diamond drawStarGlint, 2-slot mockChamfer, adaptive love.run", function()
+    { "Perf PR2: Shapes->Text batching cuts transitions, 4-kite drawStarGlint, 2-slot mockChamfer, adaptive love.run", function()
         local M = H.loadMain()
         local Chrome = require("src.ui.chrome")
         local g = love.graphics
 
-        -- 1. drawStarGlint uses 2 overlapping diamonds (not 8 triangles)
+        -- 1. drawStarGlint uses 4 non-overlapping kites (not 8 triangles, and
+        --    no overlap that would double-blend translucent glints)
         local polys = 0
         local origPoly = g.polygon
         g.polygon = function(...) polys = polys + 1; return origPoly(...) end
         Chrome:drawStarGlint(100, 100, 6, { 1, 1, 1, 1 }, 1)
         g.polygon = origPoly
-        H.eq(polys, 2, "drawStarGlint draws 2 overlapping diamonds")
+        H.eq(polys, 4, "drawStarGlint draws 4 non-overlapping kites")
 
         -- 2. mockChamfer 2-slot buffer preserves 2 simultaneous polygons (picker.lua pattern)
         local p1 = Chrome.mockChamfer(10, 20, 100, 50, 8)
@@ -1523,5 +1524,42 @@ return {
 
         -- 4. Custom adaptive love.run is installed
         H.eq(type(love.run), "function", "custom love.run installed for idle throttling")
+    end },
+
+    { "Perf PR2: idle frame throttle wakes within one 4 ms slice on a button press", function()
+        H.loadMain()
+        local idleWait = love._pockiIdleWait
+        H.eq(type(idleWait), "function", "idleWait exposed")
+        local t, sleeps, pressAt = 0, 0, 0.010
+        local origT, origE, origH = love.timer, love.event, love.handlers
+        local queued = {}
+        love.timer = {
+            getTime = function() return t end,
+            sleep = function(s) sleeps = sleeps + 1; t = t + s
+                if t >= pressAt and not queued.done then
+                    queued.done = true
+                    queued[#queued + 1] = { "gamepadpressed", nil, "a" }
+                end
+            end,
+        }
+        love.event = {
+            pump = function() end,
+            poll = function()
+                return function()
+                    local ev = table.remove(queued, 1)
+                    if ev then return ev[1], ev[2], ev[3] end
+                end
+            end,
+        }
+        love.handlers = {}
+        local ok, err = pcall(function()
+            local quit = idleWait(0.048)
+            H.eq(quit, nil, "no quit")
+            H.truthy(t < pressAt + 0.0045, "woke within one slice of the press (t=" .. t .. ")")
+            H.truthy(t < 0.048, "did not sleep the whole idle frame")
+            H.eq(love._pockiLastInput, t, "press recorded as last input")
+        end)
+        love.timer, love.event, love.handlers = origT, origE, origH
+        if not ok then error(err, 0) end
     end },
 }

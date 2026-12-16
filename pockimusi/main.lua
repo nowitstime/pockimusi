@@ -250,6 +250,55 @@ local function desiredIdleSleep(now)
     return (sinceIn >= 5.0) and 0.048 or 0.030
 end
 
+local INPUT_EVENTS = {
+    keypressed = true, keyreleased = true,
+    gamepadpressed = true, gamepadreleased = true,
+    joystickpressed = true, joystickreleased = true, joystickhat = true,
+    mousepressed = true, touchpressed = true,
+}
+
+-- Handle every queued event. Returns (quitCode or nil, sawInput).
+local function dispatchEvents()
+    local sawInput = false
+    love.event.pump()
+    for name, a, b, c, d, e, f in love.event.poll() do
+        if name == "quit" then
+            if not love.quit or not love.quit() then
+                return a or 0, sawInput
+            end
+        elseif INPUT_EVENTS[name]
+            or ((name == "gamepadaxis" or name == "joystickaxis")
+                and type(c) == "number" and math.abs(c) > 0.45) then
+            sawInput = true
+            if love.timer then love._pockiLastInput = love.timer.getTime() end
+        end
+        if love.handlers[name] then
+            love.handlers[name](a, b, c, d, e, f)
+        end
+    end
+    return nil, sawInput
+end
+
+-- Idle wait in short slices, so a button press during a throttled frame is
+-- picked up within ~4 ms instead of after the whole 30-48 ms sleep.
+local IDLE_SLICE = 0.004
+local function idleWait(total)
+    local getTime, sleep = love.timer.getTime, love.timer.sleep
+    local deadline = getTime() + total
+    while true do
+        local left = deadline - getTime()
+        if left <= 0 then return nil end
+        sleep(left < IDLE_SLICE and left or IDLE_SLICE)
+        if love.event then
+            local quit, sawInput = dispatchEvents()
+            if quit then return quit end
+            if sawInput then return nil end
+        end
+    end
+end
+
+love._pockiIdleWait = idleWait   -- exposed for tests
+
 function love.run()
     if love.load then love.load(love.arg.parseGameArguments(arg), arg) end
     if love.timer then love.timer.step() end
@@ -258,22 +307,8 @@ function love.run()
 
     return function()
         if love.event then
-            love.event.pump()
-            for name, a, b, c, d, e, f in love.event.poll() do
-                if name == "quit" then
-                    if not love.quit or not love.quit() then
-                        return a or 0
-                    end
-                elseif name == "keypressed" or name == "keyreleased"
-                    or name == "gamepadpressed" or name == "gamepadreleased"
-                    or name == "joystickpressed" or name == "joystickreleased"
-                    or name == "mousepressed" or name == "touchpressed" then
-                    if love.timer then love._pockiLastInput = love.timer.getTime() end
-                end
-                if love.handlers[name] then
-                    love.handlers[name](a, b, c, d, e, f)
-                end
-            end
+            local quit = dispatchEvents()
+            if quit then return quit end
         end
 
         if love.timer then dt = love.timer.step() end
@@ -287,7 +322,12 @@ function love.run()
 
         if love.timer and not isWeb then
             local extra = desiredIdleSleep(love.timer.getTime())
-            love.timer.sleep(extra > 0 and extra or 0.001)
+            if extra > 0 then
+                local quit = idleWait(extra)
+                if quit then return quit end
+            else
+                love.timer.sleep(0.001)
+            end
         end
     end
 end

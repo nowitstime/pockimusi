@@ -28,15 +28,19 @@ return function(Chrome)
 -- CELESTIAL VECTOR PRIMITIVES
 -- ============================================================================
 
--- 4-point concave star glint sparkle (✦) — 2 overlapping diamonds (exact same
--- 0.22 inner-corner silhouette, 4x fewer polygon calls & vertices, 0 allocs)
-local STAR_WING = 0.22 / (1.0 - 0.22)
+-- 4-point concave star glint sparkle (✦) as 4 non-overlapping convex kites
+-- (centre, inner corner, tip, inner corner): the same 0.22 inner-corner
+-- silhouette as 8 triangles in half the polygon calls, with no overlap so
+-- translucent glints blend evenly, and zero per-call allocation
 function Chrome:drawStarGlint(cx, cy, r, col, alpha)
     self:setColor(col, alpha or 1.0)
-    local w = r * STAR_WING
+    local i = r * 0.22
     local poly = love.graphics.polygon
-    poly("fill", cx, cy - r, cx + w, cy, cx, cy + r, cx - w, cy)
-    poly("fill", cx - r, cy, cx, cy - w, cx + r, cy, cx, cy + w)
+    local ilx, irx, ity, iby = cx - i, cx + i, cy - i, cy + i
+    poly("fill", cx, cy, ilx, ity, cx, cy - r, irx, ity)
+    poly("fill", cx, cy, irx, ity, cx + r, cy, irx, iby)
+    poly("fill", cx, cy, irx, iby, cx, cy + r, ilx, iby)
+    poly("fill", cx, cy, ilx, iby, cx - r, cy, ilx, ity)
 end
 
 -- Crisp 4-vertex diamond (◇ / ◆) — raw coords, zero table allocation
