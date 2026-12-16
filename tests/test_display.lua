@@ -45,9 +45,12 @@ local function lastFontDpi(log) return log.fonts[#log.fonts].dpi end
 -- the canvases made and laid down.
 local function stageGraphics(opts)
     opts = opts or {}
-    local log = { shapes = 0, made = 0, blits = 0, onCanvas = 0 }
+    local log = { shapes = 0, made = 0, blits = 0, onCanvas = 0, events = {} }
     local tf = { s = 1, x = 0, y = 0 }
-    local stack, target = {}, nil
+    local stack, target, scissor = {}, nil, nil
+    local function copyScissor()
+        return scissor and { scissor[1], scissor[2], scissor[3], scissor[4] } or nil
+    end
     local function canvas(w, h, settings)
         settings = settings or {}
         local dpi = settings.dpiscale or 1
@@ -77,12 +80,49 @@ local function stageGraphics(opts)
             return canvas(w, h, settings)
         end,
         getCanvas = function() return target end,
-        setCanvas = function(c) target = c end,
-        push = function(kind) stack[#stack + 1] = { tf.s, tf.x, tf.y, kind == "all" and target or false, kind } end,
+        setCanvas = function(c)
+            if opts.traceScissor then
+                log.events[#log.events + 1] = { op = "setCanvas", from = target, to = c, scissor = copyScissor() }
+            end
+            target = c
+        end,
+        clear = function()
+            if opts.traceScissor then
+                log.events[#log.events + 1] = { op = "clear", target = target, scissor = copyScissor() }
+            end
+        end,
+        getScissor = function()
+            if scissor then return scissor[1], scissor[2], scissor[3], scissor[4] end
+        end,
+        setScissor = function(x, y, w, h)
+            scissor = x and { x, y, w, h } or nil
+        end,
+        intersectScissor = function(x, y, w, h)
+            if not scissor then
+                scissor = { x, y, w, h }
+            else
+                local x0 = math.max(scissor[1], x)
+                local y0 = math.max(scissor[2], y)
+                local x1 = math.min(scissor[1] + scissor[3], x + w)
+                local y1 = math.min(scissor[2] + scissor[4], y + h)
+                scissor = { x0, y0, math.max(0, x1 - x0), math.max(0, y1 - y0) }
+            end
+        end,
+        push = function(kind)
+            stack[#stack + 1] = { tf.s, tf.x, tf.y, kind == "all" and target or false, kind,
+                kind == "all" and copyScissor() or false }
+        end,
         pop = function()
             local t = table.remove(stack)
             tf.s, tf.x, tf.y = t[1], t[2], t[3]
-            if t[5] == "all" then target = t[4] or nil end
+            if t[5] == "all" then
+                -- Mirror LÖVE 11.5 Graphics::restoreState order: scissor before canvas
+                scissor = t[6] or nil
+                if opts.traceScissor and target ~= (t[4] or nil) then
+                    log.events[#log.events + 1] = { op = "popCanvas", from = target, to = t[4] or nil, scissor = copyScissor() }
+                end
+                target = t[4] or nil
+            end
         end,
         origin = function() tf.s, tf.x, tf.y = 1, 0, 0 end,
         translate = function(x, y) tf.x, tf.y = tf.x + x * tf.s, tf.y + y * tf.s end,
@@ -324,6 +364,46 @@ return {
             H.truthy(f.shapes > 20 and f.blits == 0, "drawn directly (" .. f.shapes .. " shapes, " .. f.blits .. " blits)")
         end
         H.eq(log.made, made, "and not asked again every frame")
+    end },
+
+    { "stage cache disables letterbox scissor before binding, clearing, and unbinding MSAA canvas", function()
+        local M, C, log, _, col = stageBoot({ traceScissor = true })
+        local D = require("src.ui.display")
+        D.offsetX, D.offsetY, D.scale, D.onCanvas = 106, 0, 1.6667, false
+        local def = M.Instruments:getTrackInstrument(1)
+        local function frame()
+            love.graphics.origin()
+            love.graphics.translate(D.offsetX, D.offsetY)
+            love.graphics.scale(D.scale)
+            love.graphics.setScissor(D.offsetX, D.offsetY, 1067, 800)
+            C:drawStageMood(def, col, 102, 188, 538, 188)
+            local sx, sy, sw, sh = love.graphics.getScissor()
+            love.graphics.setScissor()
+            return sx, sy, sw, sh
+        end
+        frame()                              -- first frame: draws directly
+        log.events = {}
+        local sx, sy, sw, sh = frame()       -- second frame: builds & blits MSAA stage canvas
+        H.eq(sx, 106, "letterbox scissor X restored after buildStage")
+        H.eq(sy, 0, "letterbox scissor Y restored")
+        H.eq(sw, 1067, "letterbox scissor W restored")
+        H.eq(sh, 800, "letterbox scissor H restored")
+        local sawBind, sawClear, sawUnbind = false, false, false
+        for _, ev in ipairs(log.events) do
+            if ev.op == "setCanvas" and ev.to and ev.to.stage then
+                sawBind = true
+                H.eq(ev.scissor, nil, "scissor cleared before binding MSAA stage canvas")
+            elseif ev.op == "clear" and ev.target and ev.target.stage then
+                sawClear = true
+                H.eq(ev.scissor, nil, "scissor cleared before clearing MSAA stage canvas")
+            elseif ev.op == "setCanvas" and ev.from and ev.from.stage and not ev.to then
+                sawUnbind = true
+                H.eq(ev.scissor, nil, "scissor cleared before unbinding MSAA stage canvas (unclipped resolve)")
+            elseif ev.op == "popCanvas" then
+                H.truthy(false, "MSAA canvas must be unbound before pop() restores letterbox scissor")
+            end
+        end
+        H.truthy(sawBind and sawClear and sawUnbind, "saw bind, clear, and explicit unbind of stage canvas")
     end },
 
     { "hand-written msaa= and audio_block= survive a save and audio_block is read", function()

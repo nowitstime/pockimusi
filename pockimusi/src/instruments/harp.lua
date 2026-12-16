@@ -23,6 +23,8 @@ local Harp = {
     group = "CHORDS",
     name = "CHORD HARP",
     shortName = "HARP",
+    desc = "OMNICHORD-STYLE HARP WITH 4 PLUCKABLE STRINGS",
+    cue  = "D-PAD: CHORD · FACE: STRINGS",
     defaultGridIndex = 5, -- FREE
     -- Track page PATCH row: the sound pool (src/instruments/patches.lua)
     HOME_GROUP = "PLUCK",

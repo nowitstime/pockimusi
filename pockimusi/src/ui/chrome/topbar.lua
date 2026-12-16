@@ -33,7 +33,9 @@ function Chrome:drawTopBar()
     local track = Looper.tracks[sl]
     local instCol = self:trackColor(sl)
     local grid = Looper:getTrackGrid(sl)
-    local mode = Modes.current or "NORMAL"
+    local Menu = package.loaded["src.menu"]
+    local rawMode = Modes.current or "NORMAL"
+    local mode = (rawMode == "MENU" and not (Menu and Menu.open)) and self:stageMode(rawMode) or rawMode
     local Song = package.loaded["src.song"]
     local songOn = Song and Song:isOn()
     local songPage = songOn and Song.page and (self:isPlayMode(mode) or mode == "TRACK")

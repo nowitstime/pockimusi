@@ -19,6 +19,7 @@ local math_floor = math.floor
 return function(Chrome)
 
 local X, Y, W, H = 8, 52, 624, 422          -- the area under the top bar
+local SLIDE_DIST = 432                       -- distance from Y=52 to just off the bottom (484)
 
 local function accent()
     return Config.MODE_COLORS.MENU or Config.COLORS.CYAN
@@ -41,11 +42,20 @@ local function plateFrame(self, title, right)
     local Instruments = require("src.instruments")
     local def = Instruments:getTrackInstrument(Looper.activeTrack)
     local instCol = self:trackColor(Looper.activeTrack)
+    local sliding = (self._menuDy or 0) > 0
+    local holdFrac = self._menuHoldFrac or 0
     self:setColor(C.BG)
     love.graphics.rectangle("fill", X - 2, Y - 2, W + 4, H + 8)
-    self:drawModeStage(def, instCol, 102, 188, 538, 188)
-    self:setColor(C.BG, 0.55)
-    love.graphics.rectangle("fill", X, Y, W, H)
+    if sliding then
+        -- While sliding up/down, keep the header crisp and zero-alloc (skip
+        -- uncached per-frame moon line-art rebuilds) and match settled header tone
+        self:setColor(Config.shade(instCol, 0.06))
+        love.graphics.rectangle("fill", X, Y, W, 52)
+    else
+        self:drawModeStage(def, instCol, 102, 188, 538, 188)
+        self:setColor(C.BG, 0.55)
+        love.graphics.rectangle("fill", X, Y, W, H)
+    end
     local edge = self:mockEdge("MENU")
     local panel = self.mockChamfer(X + 6, Y + 50, W - 12, H - 56, 10)
     self:setColor(C.BG, 0.97)
@@ -63,11 +73,37 @@ local function plateFrame(self, title, right)
     local o = self.mockOpt.ORNAMENT
     if o == "CORNERS" or o == "FULL" then self:drawFrameCorners(X, Y, W, H, C.SILVER, 0.55) end
     -- title
-    self:mockGlyph("MENU", X + 26, Y + 25, C.SILVER)
+    if holdFrac > 0 then
+        self:fillStar(X + 26, Y + 25, 5.5 + holdFrac * 2.5, 8, 0.32, 0, C.SILVER)
+        self:setColor(Config.COLORS.PANEL_HI)
+        love.graphics.circle("fill", X + 26, Y + 25, 1.6)
+    else
+        self:mockGlyph("MENU", X + 26, Y + 25, C.SILVER)
+    end
     -- spaced lettering reads well on a short title only
     local spaced = (#title <= 8) and title:gsub(".", "%0 "):sub(1, -2) or title
     self:menuText(spaced, X + 42, Y + 25, self.fontLarge, C.TEXT)
-    if right then self:menuTextRight(right, X + W - 20, Y + 25, self.fontSmall, C.MUTED) end
+    if holdFrac > 0 then
+        self:menuTextRight("HOLD TO OPEN", X + W - 20, Y + 25, self.fontSmall, C.SILVER, 0.65 + 0.35 * holdFrac)
+        -- Moonlight pull-up progress bar sweeping outward from the center along the header seam
+        local bx0, bw = X + 18, W - 36
+        local by = Y + 48
+        self:setColor(C.SILVER, 0.18)
+        love.graphics.rectangle("fill", bx0, by, bw, 2, 1, 1)
+        local half = (bw * 0.5) * holdFrac
+        local cx = X + W * 0.5
+        if half > 1 then
+            self:setColor(instCol, 0.35)
+            love.graphics.rectangle("fill", cx - half, by - 1, half * 2, 4, 2, 2)
+            self:setColor(self.MOCK_MOON, 0.95)
+            love.graphics.rectangle("fill", cx - half, by, half * 2, 2, 1, 1)
+            self:drawDiamond(cx - half, by + 1, 2.2, self.MOCK_MOON)
+            self:drawDiamond(cx + half, by + 1, 2.2, self.MOCK_MOON)
+        end
+        self:drawStarGlint(cx, by + 1, 3 + holdFrac * 4.5, self.MOCK_MOON, 0.6 + 0.4 * holdFrac)
+    elseif right then
+        self:menuTextRight(right, X + W - 20, Y + 25, self.fontSmall, C.MUTED)
+    end
 end
 
 local frame = plateFrame
@@ -152,7 +188,7 @@ local function drawMenuList(self, title, right, items, activeRow, sections)
     local viewH = viewBot - viewTop
     local scroll = clamp(curY + rh * 0.5 - viewH * 0.5, 0, math.max(0, my - viewH))
     local Display = require("src.ui.display")
-    local clip = Display:pushClip(X, viewTop - 2, W, viewH + 4)
+    local clip = Display:pushClip(X, viewTop - 2 + (self._menuDy or 0), W, viewH + 4)
     local y = viewTop + 2 - math_floor(scroll)
     local lastSec
     for i, item in ipairs(items) do
@@ -212,8 +248,8 @@ function Chrome:drawMenuListPage(title, right, items, activeRow, sections)
     return drawMenuList(self, title, right, items, activeRow, sections or {})
 end
 
-function Chrome:drawMenuRoot()
-    drawMenuList(self, "MENU", self:menuCurrentLabel(), Menu.ITEMS, Menu.row, ROOT_SECTIONS)
+function Chrome:drawMenuRoot(preview)
+    drawMenuList(self, "MENU", self:menuCurrentLabel(), Menu.ITEMS, preview and 1 or Menu.row, ROOT_SECTIONS)
 end
 
 function Chrome:drawMenuTesting()
@@ -232,9 +268,8 @@ end
 function Chrome:fitText(text, font, w)
     if font:getWidth(text) <= w then return text end
     local i = #text
-    while i > 1 and font:getWidth(text:sub(1, i) .. "..") > w do
-        i = i - 1
-        while i > 1 do
+    while i > 0 do
+        while i > 0 do
             local b = text:byte(i + 1)
             if b and b >= 0x80 and b <= 0xBF then
                 i = i - 1
@@ -242,8 +277,10 @@ function Chrome:fitText(text, font, w)
                 break
             end
         end
+        if i == 0 or font:getWidth(text:sub(1, i) .. "..") <= w then break end
+        i = i - 1
     end
-    return text:sub(1, i) .. ".."
+    return (i > 0 and text:sub(1, i) or "") .. ".."
 end
 
 -- The little tape deck, the big one (tapedeck.lua) pared down, in a small
@@ -376,27 +413,65 @@ function Chrome:drawMenuSlots()
 end
 
 function Chrome:drawMenu()
-    if not Menu.open then return end
-    if Menu.page == "ROOT" then
+    local slide = self.menuSlide
+    if slide == nil then slide = Menu.open and 1 or 0 end
+    if Menu.open and slide <= 0.002 and self.menuState ~= "OPEN" then slide = 1 end
+    if slide <= 0.002 and not Menu.open then return end
+
+    local Display = require("src.ui.display")
+    local dy = math_floor((1 - slide) * SLIDE_DIST + 0.5)
+    if dy < 1 then dy = 0 end
+
+    -- Dim the stage smoothly underneath as the menu rises or tucks away
+    if slide < 0.999 then
+        self:setColor(Config.COLORS.BG, clamp(slide, 0, 1) * 0.68)
+        love.graphics.rectangle("fill", 0, 50, 640, 430)
+    end
+
+    local outerClip
+    if dy > 0 then
+        outerClip = Display:pushClip(0, 50, 640, 430)
+        love.graphics.push()
+        love.graphics.translate(0, dy)
+    end
+    self._menuDy = dy
+    self._menuHoldFrac = (not Menu.open and self.menuState == "HOLD") and (self.menuHoldFrac or 0) or 0
+
+    local showPage = (Menu.open or self.menuWasOpen) and Menu.page or "ROOT"
+    if not Menu.open and not self.menuWasOpen then
+        self:drawMenuRoot(true)
+    elseif showPage == "ROOT" then
         self:drawMenuRoot()
-    elseif Menu.page == "TESTING" then
+    elseif showPage == "TESTING" then
         self:drawMenuTesting()
-    elseif Menu.page == "BENCH" then
+    elseif showPage == "BENCH" then
         self:drawMenuBench()
-    elseif Menu.page == "EXPORT" then
+    elseif showPage == "EXPORT" then
         self:drawMenuExport()
-    elseif Menu.page == "SOUND_CHECK" then
-        self:drawSoundCheck()
-    elseif Menu.page == "MY_STATS" then
+    elseif showPage == "SOUND_CHECK" then
+        local SC = package.loaded["src.soundcheck"]
+        if SC and (SC.active or (not Menu.open and self.menuWasOpen and SC.groups and #SC.groups > 0)) then
+            self:drawSoundCheck()
+        else
+            self:drawMenuRoot()
+        end
+    elseif showPage == "MY_STATS" then
         self:drawMenuStats()
-    elseif Menu.page == "HELP" then
+    elseif showPage == "HELP" then
         self:drawMenuHelp()
-    elseif Menu.page == "CONTROLS" then
+    elseif showPage == "CONTROLS" then
         self:drawHelpControls()
-    elseif Menu.page == "FOUND" then
+    elseif showPage == "FOUND" then
         self:drawHelpFound()
     else
         self:drawMenuSlots()
+    end
+
+    self._menuDy = 0
+    self._menuHoldFrac = 0
+    if dy > 0 then
+        love.graphics.pop()
+        Display:popClip(outerClip)
     end
 end
 

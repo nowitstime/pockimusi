@@ -646,4 +646,252 @@ return {
         C2:setMockOpt("LAYOUT", "CLASSIC")
         H.eq(C2:geom().floor, nil, "back to CLASSIC")
     end },
+
+    { "menu pull-up and slide-down animation replaces legacy gray screen on hold and close", function()
+        local M = boot()
+        local Chrome = require("src.ui.chrome")
+        local playStageCalls, motifCalls = 0, 0
+        local origPlay, origMotifs = Chrome.drawPlayStage, Chrome.drawZoneMotifs
+        Chrome.drawPlayStage = function(self, ...) playStageCalls = playStageCalls + 1; return origPlay(self, ...) end
+        Chrome.drawZoneMotifs = function(self, ...) motifCalls = motifCalls + 1; return origMotifs(self, ...) end
+
+        -- Holding SELECT + START keeps the real play stage underneath (never legacy gray)
+        -- and smoothly pulls up the menu preview
+        H.hold("SELECT", "START"); H.play(0.15)
+        H.eq(H.mode(), "MENU_HOLD", "in MENU_HOLD")
+        H.eq(Chrome:stageMode("MENU_HOLD"), "NORMAL", "stage keeps underlying NORMAL mode")
+        H.eq(Chrome.menuState, "HOLD", "menu anim in HOLD")
+        H.truthy(Chrome.menuSlide > 0 and Chrome.menuSlide <= Chrome.MENU_PEEK, "menu peeking up during hold")
+        H.truthy(Chrome.menuHoldFrac > 0.3 and Chrome.menuHoldFrac < 0.8, "hold progress advancing")
+        local hl, hr = Chrome:cornerItems("MENU_HOLD")
+        H.truthy(#hl > 0 and #hr > 0, "top corners stay intact during MENU_HOLD")
+        playStageCalls, motifCalls = 0, 0
+        Chrome:draw()
+        H.truthy(playStageCalls > 0, "play stage draws underneath MENU_HOLD")
+        H.eq(motifCalls, 0, "legacy gray zone motifs do not draw during MENU_HOLD")
+
+        -- Releasing early smoothly retracts the peek without opening
+        H.release("SELECT", "START"); H.play(0.05)
+        H.eq(Chrome.menuState, "CLOSING", "early release starts retract")
+        H.play(0.25)
+        H.eq(Chrome.menuState, "CLOSED", "retract finishes")
+        H.near(Chrome.menuSlide, 0, "menu back off-screen")
+
+        -- Full hold opens the menu and glides it all the way up
+        H.hold("SELECT", "START"); H.play(0.35)
+        H.truthy(M.Menu.open, "menu opened")
+        H.eq(Chrome.menuState, "OPEN", "animating open")
+        H.release("SELECT", "START"); H.play(0.25)
+        H.near(Chrome.menuSlide, 1, "menu fully open")
+
+        -- Pressing and holding SELECT + START to close slides the menu down while
+        -- keeping the real play stage underneath (never the gray screen while held!)
+        local playingBefore = M.Looper.playing
+        H.hold("SELECT", "START"); H.play(0.05)
+        H.falsy(M.Menu.open, "menu closed on press")
+        H.truthy(M.Menu.closing, "still closing while SELECT + START held")
+        H.eq(H.mode(), "MENU", "mode blocks inputs until buttons released")
+        H.eq(Chrome:stageMode("MENU"), "NORMAL", "stage renders NORMAL while Menu.closing")
+        H.eq(Chrome.menuState, "CLOSING", "menu sliding down")
+        H.truthy(Chrome.menuSlide > 0 and Chrome.menuSlide < 1, "mid-slide while closing")
+        playStageCalls, motifCalls = 0, 0
+        Chrome:draw()
+        H.truthy(playStageCalls > 0, "real play stage renders underneath while holding SELECT+START to close")
+        H.eq(motifCalls, 0, "no legacy gray screen while holding SELECT+START to close")
+
+        -- Continue holding past the slide-down duration: menu cleanly gone, stage stays normal
+        H.play(0.30)
+        H.truthy(M.Menu.closing, "still held")
+        H.near(Chrome.menuSlide, 0, "menu slid completely away")
+        H.eq(Chrome.menuState, "CLOSED", "closed state reached while still held")
+        H.release("SELECT", "START"); H.play(0.1)
+        H.falsy(M.Menu:isActive(), "menu inactive after release")
+        H.eq(M.Looper.playing, playingBefore, "releasing SELECT+START did not toggle clock")
+
+        -- Opening from TRACK keeps TRACK underneath during MENU_HOLD
+        H.hold("SELECT"); H.play(0.25)
+        H.eq(H.mode(), "TRACK", "on TRACK")
+        H.hold("START"); H.play(0.10)
+        H.eq(H.mode(), "MENU_HOLD", "MENU_HOLD from TRACK")
+        H.eq(Chrome:stageMode("MENU_HOLD"), "TRACK", "TRACK stays underneath during MENU_HOLD")
+        Chrome:draw()
+        H.release("SELECT", "START"); H.play(0.25)
+
+        -- MOTION OFF snaps cleanly without errors
+        Chrome:setMockOpt("MOTION", "OFF")
+        H.hold("SELECT", "START"); H.play(0.15); Chrome:draw()
+        H.play(0.25)
+        H.near(Chrome.menuSlide, 1, "MOTION OFF snaps open")
+        H.release("SELECT", "START"); H.play(0.1)
+        H.tap("START"); H.play(0.05)
+        H.near(Chrome.menuSlide, 0, "MOTION OFF snaps closed")
+        Chrome:setMockOpt("MOTION", "ON")
+
+        Chrome.drawPlayStage = origPlay
+        Chrome.drawZoneMotifs = origMotifs
+    end },
+
+    { "staggered SELECT + START press or release never pops up Clock or Track mid-animation", function()
+        local M = boot()
+        local Chrome = require("src.ui.chrome")
+
+        -- START lands 0.05s before SELECT: crossing TRANSPORT_HOLD (0.22s) must NOT
+        -- yank MENU_HOLD into TRANSPORT (Clock) or retract the pull-up animation
+        H.hold("START"); H.play(0.05)
+        H.eq(H.mode(), "NORMAL", "START alone < TRANSPORT_HOLD stays NORMAL")
+        H.hold("SELECT")
+        local prevSlide = 0
+        for _ = 1, 16 do
+            H.play(1 / 60)
+            H.eq(H.mode(), "MENU_HOLD", "stays MENU_HOLD across START >= 0.22s (never pops Clock)")
+            H.truthy(Chrome.menuSlide >= prevSlide - 1e-6, "menu pull-up advances monotonically")
+            prevSlide = Chrome.menuSlide
+        end
+        H.play(0.15)
+        H.truthy(M.Menu.open, "menu opens cleanly after staggered press")
+        H.release("SELECT", "START"); H.play(0.25)
+
+        -- Closing with START held must not light up START holdFill / Clock hint
+        H.hold("START"); H.play(0.05)
+        H.truthy(M.Menu.closing, "closing while START still held")
+        H.eq(Chrome:holdFill({ "START" }), nil, "START holdFill suppressed while menu closes")
+        H.release("START"); H.play(0.25)
+        H.falsy(M.Menu:isActive(), "closed cleanly")
+
+        -- Releasing SELECT slightly before START after holding > TRANSPORT_HOLD (0.24s)
+        -- must NOT flash TRANSPORT (Clock)
+        H.hold("SELECT", "START"); H.play(0.24)
+        H.eq(H.mode(), "MENU_HOLD", "still MENU_HOLD before 0.30s")
+        H.release("SELECT"); H.play(0.08)
+        H.eq(H.mode(), "NORMAL", "releasing SELECT first never pops up Clock")
+        H.eq(Chrome:holdFill({ "START" }), nil, "consumed START does not fill Clock cap")
+        H.release("START"); H.play(0.25)
+
+        -- Releasing START slightly before SELECT after holding > TRACK_HOLD (0.24s)
+        -- must NOT flash TRACK (Sound)
+        H.hold("SELECT", "START"); H.play(0.24)
+        H.release("START"); H.play(0.08)
+        H.eq(H.mode(), "NORMAL", "releasing START first never pops up Track")
+        H.eq(Chrome:holdFill({ "SELECT" }), nil, "consumed SELECT does not fill Sound cap")
+        H.release("SELECT"); H.play(0.25)
+
+        -- Opening from Clock (TRANSPORT) starts menu pull-up from 0 (no 83% jump)
+        -- and keeps TRANSPORT steady underneath until the menu covers the stage
+        H.hold("START"); H.play(0.30)
+        H.eq(H.mode(), "TRANSPORT", "on Clock")
+        H.hold("SELECT"); H.play(0.28)
+        H.eq(H.mode(), "MENU_HOLD", "entered MENU_HOLD past SELECT tap threshold")
+        H.truthy(Chrome.menuSlide < Chrome.MENU_PEEK * 0.4, "pull-up starts smoothly from near 0, not 83%")
+        H.eq(Chrome:stageMode("MENU_HOLD"), "TRANSPORT", "Clock stays steady underneath while rising")
+        H.play(0.35)
+        H.truthy(M.Menu.open, "menu opened from Clock")
+        H.release("SELECT", "START"); H.play(0.25)
+        H.near(Chrome.menuSlide, 1, "fully open")
+        H.eq(Chrome:stageMode("MENU"), "NORMAL", "once covered, underlying mode resets to NORMAL for clean close")
+        H.tap("START"); H.play(0.25)
+        H.falsy(M.Menu:isActive(), "closed cleanly")
+    end },
+
+    { "leaving TRACK for MENU_HOLD or MIX cancels a previewed instrument swap", function()
+        local M = boot()
+        local L = M.Looper
+        local Modes = require("src.modes")
+        local origInst = L.tracks[1].instrumentId
+
+        -- Preview a swap on TRACK, press START (MENU_HOLD), release SELECT early: must NOT swap
+        H.hold("SELECT"); H.play(0.25)
+        H.eq(H.mode(), "TRACK", "on TRACK")
+        H.tap("R1"); H.play(0.05)
+        H.truthy(Modes.trackPage.pending and Modes.trackPage.pending ~= origInst, "swap previewed")
+        H.hold("START"); H.play(0.05)
+        H.eq(H.mode(), "MENU_HOLD", "entered MENU_HOLD")
+        H.eq(Modes.trackPage.pending, nil, "pending cleared upon leaving TRACK")
+        H.release("SELECT"); H.play(0.05)
+        H.release("START"); H.play(0.1)
+        H.eq(L.tracks[1].instrumentId, origInst, "releasing SELECT from MENU_HOLD did not swap instrument")
+
+        -- Preview a swap, enter MENU_HOLD, release START early, then release SELECT: must NOT swap
+        H.hold("SELECT"); H.play(0.25)
+        H.tap("R1"); H.play(0.05)
+        H.truthy(Modes.trackPage.pending, "swap previewed again")
+        H.hold("START"); H.play(0.05)
+        H.release("START"); H.play(0.05)
+        H.release("SELECT"); H.play(0.1)
+        H.eq(L.tracks[1].instrumentId, origInst, "aborting MENU_HOLD before SELECT release did not swap")
+
+        -- Preview a swap, press R2 while releasing SELECT on the same frame: must NOT swap
+        H.hold("SELECT"); H.play(0.25)
+        H.tap("R1"); H.play(0.05)
+        H.truthy(Modes.trackPage.pending, "swap previewed a third time")
+        H.hold("R2"); H.release("SELECT"); H.play(0.05)
+        H.release("R2"); H.play(0.1)
+        H.eq(L.tracks[1].instrumentId, origInst, "simultaneous R2 + SELECT release did not swap")
+
+        -- Clean SELECT release on TRACK still commits the swap
+        H.hold("SELECT"); H.play(0.25)
+        H.tap("R1"); H.play(0.05)
+        local target = Modes.trackPage.pending
+        H.truthy(target and target ~= origInst, "swap previewed for clean commit")
+        H.release("SELECT"); H.play(0.05)
+        H.eq(L.tracks[1].instrumentId, target, "clean SELECT release commits the swap")
+    end },
+
+    { "MENU_HOLD keeps stageMode consistent, holdFill starts at 0, and closing SOUND_CHECK stays on SOUND_CHECK", function()
+        local M = boot()
+        local Chrome = require("src.ui.chrome")
+        local L = M.Looper
+
+        -- Swap track 1's X FX slot from default "tone" to "radio"
+        L:setTrackFxSlot(1, "X", "radio")
+        H.hold("SELECT"); H.play(0.25)
+        H.eq(H.mode(), "TRACK", "on TRACK")
+        H.hold("START"); H.play(0.05)
+        H.eq(H.mode(), "MENU_HOLD", "in MENU_HOLD from TRACK")
+        local prints = {}
+        local origPrint = love.graphics.print
+        love.graphics.print = function(t, ...) prints[#prints + 1] = tostring(t); return origPrint(t, ...) end
+        Chrome:draw()
+        love.graphics.print = origPrint
+        local sawRadio, sawTone = false, false
+        for _, s in ipairs(prints) do
+            if s == "RADIO" then sawRadio = true end
+            if s == "TONE" then sawTone = true end
+        end
+        H.truthy(sawRadio, "custom FX slot RADIO stays drawn during MENU_HOLD from TRACK")
+        H.falsy(sawTone, "default FX label TONE does not flash during MENU_HOLD")
+        H.release("SELECT", "START"); H.play(0.25)
+
+        -- holdFill({ "SELECT", "START" }) on frame 1 of MENU_HOLD from TRANSPORT starts near 0 (not 83%)
+        H.hold("START"); H.play(0.30)
+        H.eq(H.mode(), "TRANSPORT", "on TRANSPORT")
+        H.hold("SELECT")
+        for _ = 1, 25 do
+            H.play(1 / 60)
+            if H.mode() == "MENU_HOLD" then break end
+        end
+        H.eq(H.mode(), "MENU_HOLD", "entered MENU_HOLD from TRANSPORT")
+        local fill = Chrome:holdFill({ "SELECT", "START" })
+        H.truthy(fill == nil or fill < 0.15, "MENU_HOLD cap fill starts near 0 on frame 1, not jumping to 83%")
+        H.release("SELECT", "START"); H.play(0.25)
+
+        -- Closing SOUND_CHECK continues drawing drawSoundCheck while sliding down
+        local scDraws, rootDraws = 0, 0
+        local origSC, origRoot = Chrome.drawSoundCheck, Chrome.drawMenuRoot
+        Chrome.drawSoundCheck = function(self, ...) scDraws = scDraws + 1; return origSC(self, ...) end
+        Chrome.drawMenuRoot = function(self, ...) rootDraws = rootDraws + 1; return origRoot(self, ...) end
+        openMenu()
+        M.Menu:openSoundCheck()
+        H.play(0.05)
+        M.Menu:close()
+        H.play(0.05)
+        H.falsy(M.Menu.open, "menu closed")
+        H.eq(Chrome.menuState, "CLOSING", "sliding down")
+        scDraws, rootDraws = 0, 0
+        Chrome:draw()
+        Chrome.drawSoundCheck = origSC
+        Chrome.drawMenuRoot = origRoot
+        H.truthy(scDraws > 0, "Sound Check keeps drawing while sliding down")
+        H.eq(rootDraws, 0, "Root menu does not flash during Sound Check slide-down")
+        H.play(0.25)
+    end },
 }

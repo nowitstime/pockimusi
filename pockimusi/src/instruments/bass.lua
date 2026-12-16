@@ -18,6 +18,8 @@ local Bass = {
     group = "BASS",
     name = "BASS",
     shortName = "BASS",
+    desc = "COMPASS RIBBON BASS WITH SCALE GLIDE & BENDS",
+    cue  = "D-PAD: DEGREE · FACE: GLIDE",
     eventClass = "mono",     -- Bass and Lead play each other's notes (kept on a swap)
     defaultGridIndex = 3, -- 1/16
 

@@ -640,6 +640,9 @@ return {
         -- Every byte sequence must be valid UTF-8 (no dangling lead byte 0xC2 before "..")
         H.falsy(out:find("\194%.%."), "did not split 2-byte middle-dot UTF-8 glyph")
         H.truthy(out:sub(-2) == "..", "ellipsized cleanly")
+        -- Leading multi-byte UTF-8 glyph truncated below its own width must not leave a lone lead byte
+        local lead = Chrome:fitText("·AB", fakeFont, 18)
+        H.eq(lead, "..", "leading multi-byte glyph truncated cleanly to '..'")
     end },
 
     { "forward-quantized held note does not wrap to full-loop length on Session.snapshot", function()

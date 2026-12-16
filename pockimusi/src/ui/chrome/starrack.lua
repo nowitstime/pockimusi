@@ -468,7 +468,8 @@ local function drawScope(self, sx, sy, sw, sh, mode, id, p0, p1, p2, customC, cu
 end
 
 function Chrome:drawStarRackShelf()
-    if Modes.current ~= "TRACK" or Song.page or Modes.trackPage.pending then return end
+    local mode = self:stageMode(Modes.current or "NORMAL")
+    if mode ~= "TRACK" or Song.page or Modes.trackPage.pending then return end
     -- Yield cleanly to the silver List Picker whenever a list item is actively cycling
     if Modes.trackPage.picker then return end
 
