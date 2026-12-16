@@ -69,7 +69,7 @@ static void metal_init(MetalBank *mb, uint32_t seed, int count,
     if (count > PCM_MAX_PARTIALS) count = PCM_MAX_PARTIALS;
     mb->count = count;
     const float inv_sr = 1.0f / sr;
-    const float inv_sqrt_n = 1.0f / pocki_sqrtf((float)count);
+    const float inv_sqrt_n = 1.0f / pocki_sqrtf_nr((float)count);
     const float log_ratio = pocki_log2f(hi / lo);
     uint32_t s = seed;
     for (int i = 0; i < count; i++) {

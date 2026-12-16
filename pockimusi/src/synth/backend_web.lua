@@ -513,7 +513,9 @@ function BackendWeb:update(facade, dt)
     end
 
     self:_flush()
-    self:_pollTelemetry(facade, dt)
+    if not self._polledThisFrame then
+        self:_pollTelemetry(facade, dt)
+    end
     self._polledThisFrame = false
 end
 

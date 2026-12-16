@@ -11,8 +11,8 @@
 -- was the app's Lua. Draw calls (average/worst) count GPU batches. xruns count the sound
 -- engine's dropouts in that time.
 --
--- On by default where the handheld's launcher started the app (it sets
--- POCKIMUSI_UP0); POCKIMUSI_PERFLOG=1 turns it on anywhere, =0 off.
+-- Off by default so release builds never stall the SD card with 5 s log
+-- writes or per-frame getStats() calls; set POCKIMUSI_PERFLOG=1 to enable.
 -- ============================================================================
 
 local Perf = require("src.perf")
@@ -23,21 +23,21 @@ local PerfLog = {
     SLOW_UPDATE_MS = 50, -- an update this long is broken down by part in the log
     _marks = {},        -- this update's parts: name, time, name, time...
     _nMarks = 0,
+    _statsBuf = {},     -- reused by love.graphics.getStats(buf) to avoid GC
     on = nil,           -- nil until enabled() first decides
 }
 
 local function clock()
-    local t = love and love.timer and love.timer.getTime
-    return t and t() or os.clock()
+    local lt = love and love.timer
+    if lt and lt.getTime then return lt.getTime() end
+    return os.clock()
 end
 
 function PerfLog:enabled()
     if self.on ~= nil then return self.on end
     local getenv = os and os.getenv
     local force = getenv and getenv("POCKIMUSI_PERFLOG")
-    if force == "1" then self.on = true
-    elseif force == "0" then self.on = false
-    else self.on = (getenv and getenv("POCKIMUSI_UP0") or "") ~= "" end
+    self.on = (force == "1")
     if self.on then self:reset() end
     return self.on
 end
@@ -97,12 +97,13 @@ function PerfLog:endDraw()
     self._drawSum = self._drawSum + ms
     if ms > self._drawMax then self._drawMax = ms end
     local g = love and love.graphics
-    local okS, stats = false, nil
-    if g and g.getStats then okS, stats = pcall(g.getStats) end
-    local calls = okS and type(stats) == "table" and stats.drawcalls
-    if calls then
-        self._callsSum = self._callsSum + calls
-        if calls > self._callsMax then self._callsMax = calls end
+    if g and g.getStats then
+        local stats = g.getStats(self._statsBuf)
+        local calls = type(stats) == "table" and stats.drawcalls
+        if calls then
+            self._callsSum = self._callsSum + calls
+            if calls > self._callsMax then self._callsMax = calls end
+        end
     end
 end
 

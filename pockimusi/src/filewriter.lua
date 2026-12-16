@@ -152,7 +152,7 @@ end
 
 -- Once a frame: hand back finished writes
 function FileWriter:update()
-    if not self.async then return end
+    if not self.async or self.outstanding <= 0 then return end
     local msg = self.done:pop()
     while msg do
         self:_finish(msg)

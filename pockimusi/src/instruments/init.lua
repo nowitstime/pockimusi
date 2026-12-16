@@ -121,9 +121,18 @@ function Instruments:previewCustom(def, state, track)
     Patches.preview(def, state, Theory:getRootSemis(), 0.85, opts, holdLen)
 end
 
--- While a frame is drawn nothing changes, so the rows are built once and
--- shared by every view that asks (the Track page asks four times a frame).
--- The views only read them; outside a draw they are built fresh each call.
+-- Cache Track page sound rows across steady frames while drawing (avoids
+-- rebuilding ~28 KB of row/FX tables 60 times/sec while viewing the Track
+-- page). Invalidated whenever input happens, cycleRow runs, or track.rev
+-- changes. Direct callers outside draw still build fresh rows every time.
+function Instruments:invalidateRows()
+    self._rowsVer = (self._rowsVer or 0) + 1
+    local memo = self._rowsMemo
+    if memo then
+        for i = #memo, 1, -1 do memo[i] = nil end
+    end
+end
+
 function Instruments:beginDrawMemo()
     self._rowsMemo = self._rowsMemo or {}
     self._rowsMemoOn = true
@@ -131,21 +140,22 @@ end
 
 function Instruments:endDrawMemo()
     self._rowsMemoOn = false
-    local memo = self._rowsMemo
-    if memo then
-        for i = #memo, 1, -1 do memo[i] = nil end
-    end
 end
 
 function Instruments:getSoundRows(def, state, track)
     if not self._rowsMemoOn then return self:buildSoundRows(def, state, track) end
     local memo = self._rowsMemo
+    local rev = track and track.rev or 0
+    local ver = self._rowsVer or 0
     for i = 1, #memo do
         local m = memo[i]
-        if m.def == def and m.state == state and m.track == track then return m.rows end
+        if m.def == def and m.state == state and m.track == track
+            and m.rev == rev and m.ver == ver then
+            return m.rows
+        end
     end
     local rows = self:buildSoundRows(def, state, track)
-    memo[#memo + 1] = { def = def, state = state, track = track, rows = rows }
+    memo[#memo + 1] = { def = def, state = state, track = track, rev = rev, ver = ver, rows = rows }
     return rows
 end
 
@@ -259,6 +269,7 @@ end
 -- the active parameter, FX type row swaps the pedal in the active slot, and
 -- custom rows sculpt the track's CUSTOM synth patch.
 function Instruments:cycleRow(def, state, rowIdx, delta, track, quiet)
+    self:invalidateRows()
     local row = self:getSoundRows(def, state, track)[rowIdx]
     if not row then return end
     if row.kind == "fx" then

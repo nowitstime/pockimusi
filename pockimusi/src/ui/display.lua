@@ -99,7 +99,11 @@ end
 -- Call once at boot, after Chrome:init()
 function Display:init(chrome)
     self.chrome = chrome
+    local prevFont = Fonts.set
     self:load()
+    -- Chrome:init() already built fonts at 1x for prevFont; only force a
+    -- rebuild on first draw if display.txt selected a different font set.
+    self.fontScale = (Fonts.set == prevFont) and 1 or nil
     if chrome and chrome.setMockOpt and self.mockOpts then
         for key, v in pairs(self.mockOpts) do chrome:setMockOpt(key, v) end
     end
@@ -192,7 +196,8 @@ function Display:draw(drawFn)
     local W, H = Config.SCREEN_W, Config.SCREEN_H
     self:layout()
 
-    local canvas = self.style == "PIXEL" and self:getCanvas()
+    local native1x = (self.offsetX == 0 and self.offsetY == 0 and math.abs(self.scale - 1.0) < 0.001)
+    local canvas = (not native1x) and self.style == "PIXEL" and self:getCanvas()
     if canvas then
         self.snap = false
         self:setFontScale(1)
@@ -215,6 +220,13 @@ function Display:draw(drawFn)
     self:setFontScale(px)
     -- At exactly 1:1 every layout position is already a whole pixel
     self.snap = math.abs(px - 1) > 0.001
+    if native1x then
+        -- Native 640x480 (e.g. RG35XX Plus): clear straight to BG, skipping
+        -- redundant black clear + 640x480 overdraw rect + full-screen scissor.
+        love.graphics.clear(bg[1], bg[2], bg[3], 1.0)
+        drawFn()
+        return
+    end
     love.graphics.clear(0, 0, 0, 1)
     love.graphics.push()
     love.graphics.translate(self.offsetX, self.offsetY)

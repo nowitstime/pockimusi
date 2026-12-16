@@ -995,8 +995,31 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
         b->idle_samples += frames;
         if (b->idle_samples >= max_tail) {
             b->is_idle = 1u;
-            pocki_memzero(md, sizeof(*md));
-            pocki_memzero(ec, sizeof(*ec));
+            /* Only zero delay/mod buffers that were actually dirtied by active FX.
+             * Avoids unconditional 377 KB synchronous writes on every 50 ms pause. */
+            if (md->chorus_clean_rem > 0u) {
+                pocki_memzero(md->chorus_l, sizeof(md->chorus_l));
+                pocki_memzero(md->chorus_r, sizeof(md->chorus_r));
+                md->chorus_clean_rem = 0u;
+            }
+            if (md->flange_clean_rem > 0u) {
+                pocki_memzero(md->flange_l, sizeof(md->flange_l));
+                pocki_memzero(md->flange_r, sizeof(md->flange_r));
+                md->flange_clean_rem = 0u;
+            }
+            if (md->tape_clean_rem > 0u) {
+                pocki_memzero(md->tape_l, sizeof(md->tape_l));
+                pocki_memzero(md->tape_r, sizeof(md->tape_r));
+                md->tape_clean_rem = 0u;
+            }
+            if (ec->clean_rem > 0u) {
+                pocki_memzero(ec->l, sizeof(ec->l));
+                pocki_memzero(ec->r, sizeof(ec->r));
+                ec->lp_l = 0.0f; ec->lp_r = 0.0f;
+                ec->hp_xl = 0.0f; ec->hp_yl = 0.0f;
+                ec->hp_xr = 0.0f; ec->hp_yr = 0.0f;
+                ec->clean_rem = 0u;
+            }
         }
     } else if (pre_pk >= 1e-6f || pk >= 1e-6f) {
         b->idle_samples = 0u;
