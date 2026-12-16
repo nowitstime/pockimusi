@@ -1385,17 +1385,23 @@ async function openRestore(b) {
           n++;
         }
         // Restoring only one autosave slot leaves a potentially higher-seq sibling
-        // on the device that would win on boot: queue deletion of the stale sibling.
+        // on the device that would win on boot: queue deletion of the stale sibling
+        // in the same undo group so undoing the restore also undoes the delete.
         const hasA = queued.has(SESSION_A_PATH), hasB = queued.has(SESSION_B_PATH);
         if (hasA && !hasB && hasDeviceSave("session_b.txt")) {
-          S.pending.set(SESSION_B_PATH, { del: true, label: "Autosave B (clear stale sibling)", why: "restore" });
+          S.pending.get(SESSION_A_PATH).group = "restore-session";
+          S.pending.set(SESSION_B_PATH, { del: true, label: "Autosave B (clear stale sibling)", why: "restore", group: "restore-session" });
         } else if (hasB && !hasA && hasDeviceSave("session_a.txt")) {
-          S.pending.set(SESSION_A_PATH, { del: true, label: "Autosave A (clear stale sibling)", why: "restore" });
+          S.pending.get(SESSION_B_PATH).group = "restore-session";
+          S.pending.set(SESSION_A_PATH, { del: true, label: "Autosave A (clear stale sibling)", why: "restore", group: "restore-session" });
         } else if (!hasA && !hasB) {
           // Restoring the active pattern slot without an autosave: sync autosave so it loads
           const { activeSlot } = deviceSessionInfo();
           if (activeSlot && queued.has(patternPath(activeSlot))) {
-            syncActiveSessionForSlot(activeSlot, dec.decode(queued.get(patternPath(activeSlot))), undefined, `Pattern ${activeSlot} (from backup)`);
+            const pPath = patternPath(activeSlot);
+            const grp = `restore-${activeSlot}`;
+            S.pending.get(pPath).group = grp;
+            syncActiveSessionForSlot(activeSlot, dec.decode(queued.get(pPath)), grp, `Pattern ${activeSlot} (from backup)`);
           }
         }
         closeDialog(); renderAllViews();
