@@ -188,6 +188,11 @@ local function offerUndo()
     end
 end
 
+local BLOCKING_REC_MODES = {
+    MENU = true, NEW = true, ERASE = true, MENU_HOLD = true,
+    MIX = true, TRACK = true, TRANSPORT = true,
+}
+
 local function updateRecord()
     if Menu:isActive() then
         if Modes.arm then cancelCountIn() end
@@ -195,6 +200,10 @@ local function updateRecord()
     end
     updateCountIn()
     updateRecPass()
+    if BLOCKING_REC_MODES[Modes:resolve()] then
+        if Input.down.L2 or Input.pressed.L2 then Input.comboUsed.L2 = true end
+        return
+    end
     if Input.pressed.L2 then
         Modes.undoHint = 0
         Looper:beginRecordingTake()
@@ -550,7 +559,7 @@ end
 
 function handlers.TRANSPORT(ctx, dt)
     Input.comboUsed.START = true
-    updateSelectTap()
+    updateSelectTap(true)
     local tIdx = Looper.activeTrack
     local lane = Looper.tracks[tIdx] and Looper.tracks[tIdx].isLane
 
@@ -610,12 +619,22 @@ end
 -- ---------------------------------------------------------------------------
 -- Taps and always-on combos (only when no page owns the frame)
 -- ---------------------------------------------------------------------------
-function updateSelectTap()
+function updateSelectTap(fromTransport)
     if not Input.released.SELECT then return end
     if not Input.comboUsed.SELECT and not Input.comboUsed.L2 and Input.selectHoldTime < Modes.TAP_MAX then
-        -- 1 -> 2 -> 3 -> 4 -> C (the chord lane) -> 1. In song mode the face
-        -- buttons on S reach the tracks, so SELECT goes home to S, and from S
-        -- to track C (the one track the face buttons don't reach).
+        -- 1 -> 2 -> 3 -> 4 -> C (the chord lane) -> 1.
+        -- On TRANSPORT (Clock page), always cycle through every track (1..4, C)
+        -- even in song mode so grid and swing on tracks 1-4 remain reachable.
+        if fromTransport then
+            if Song.page then
+                Song:leavePage(1)
+            else
+                Looper.activeTrack = (Looper.activeTrack % #Looper.tracks) + 1
+            end
+            return
+        end
+        -- In song mode the face buttons on S reach the tracks, so SELECT goes
+        -- home to S, and from S to track C (the one track the face buttons don't reach).
         if Song:isOn() then
             if Song.page then
                 Song:leavePage(Looper.LANE)
@@ -668,11 +687,13 @@ local function updateStartTap()
     Input.lastStartTapTime = now
 end
 
--- L2 + START: clear the active track
+-- L2 + START: clear the active track (ignored on the S page so it never
+-- silently clears a hidden track with no undo)
 local function updateClearCombo()
     if Input.down.L2 and Input.pressed.START then
-        Looper:clearTrack(Looper.activeTrack)
         Input.comboUsed.L2, Input.comboUsed.START = true, true
+        if Song.page then return true end
+        Looper:clearTrack(Looper.activeTrack)
         return true
     end
     return false

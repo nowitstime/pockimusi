@@ -136,7 +136,10 @@ function Patterns.summary(slot)
         -- the chord names in order (a run of one chord counts once), for the song strip
         local evs = {}
         for _, ev in ipairs(s.lane.events) do
-            if type(ev) == "table" and type(ev.chord) == "table" and tonumber(ev.tick) then evs[#evs + 1] = ev end
+            local tick = type(ev) == "table" and tonumber(ev.tick)
+            if type(ev) == "table" and type(ev.chord) == "table" and tick and tick == tick then
+                evs[#evs + 1] = { tick = tick, chord = ev.chord }
+            end
         end
         table.sort(evs, function(a, b) return a.tick < b.tick end)
         out.chordNames = {}
@@ -257,15 +260,24 @@ function Patterns.blank()
         t.muted = false
         Looper:touch(t)
     end
-    if Looper.lane then
-        Looper.lane.events = {}
-        Looper.lane.muted = false
-        if Looper.lane.state then
-            Looper.lane.state.recTake = nil
-            Looper.lane.state.holding = nil
-            Looper.lane.state.gridChord = nil
+    local lane = Looper:getLane()
+    if lane then
+        lane.events = {}
+        lane.muted = false
+        if lane.state then
+            lane.state.recTake = nil
+            lane.state.holding = nil
+            lane.state.gridChord = nil
+            lane.state.override = nil
+            lane.state.preview = nil
+            lane.state.queued = nil
+            lane.state.wheelOpen = false
+            lane.state.hover = nil
+            lane.state.spice = {}
+            lane.state.spiceKey = nil
+            lane.state.spiceEvents = nil
         end
-        Looper:touch(Looper.lane)
+        Looper:touch(lane)
     end
     Looper.undoStack = {}
 end

@@ -44,7 +44,13 @@
   put("conf/love/pockimusi/exports/pockimusi_F_20261212-0931.wav", wav(3.4, 140, 330), 3600 * 4);
 
   // ---- protocol ----------------------------------------------------------------
-  const safe = (p) => !!p && !p.startsWith("/") && !p.includes("..") && p.length <= 200 && !p.startsWith(".incoming") && !/[\x00-\x1f\\'":*?<>|]/.test(p);
+  const safe = (p) => {
+    if (!p || p.startsWith("/") || p.endsWith("/") || p.length > 200) return false;
+    if (/[\x00-\x20\x7f\\'":*?<>|]/.test(p)) return false;
+    const segs = p.split("/");
+    if (segs[0] === ".incoming") return false;
+    return segs.every((s) => s.length > 0 && s !== "." && s !== "..");
+  };
   function listDir(dir) {
     const pre = dir && dir !== "." ? dir + "/" : "";
     const out = new Map();
@@ -71,7 +77,12 @@
       this.readable = new ReadableStream({ start: (c) => { this.ctl = c; } });
       this.writable = new WritableStream({ write: (chunk) => this.onData(chunk) });
     }
-    async close() { try { this.ctl.close(); } catch {} }
+    async close() {
+      this.ops = [];
+      this.payload = null;
+      this.inbuf = new Uint8Array(0);
+      try { this.ctl.close(); } catch {}
+    }
     say(...lines) { this.ctl.enqueue(enc.encode(lines.map((l) => l + "\n").join(""))); }
     async onData(chunk) {
       const m = new Uint8Array(this.inbuf.length + chunk.length); m.set(this.inbuf); m.set(chunk, this.inbuf.length); this.inbuf = m;
@@ -98,6 +109,7 @@
       }
     }
     command(line) {
+      if (!line) return;
       const [cmd, ...rest] = line.split(" "); const arg = rest.join(" ");
       if (cmd === "HELLO") {
         const l = fs.get("Pockimusi.love");

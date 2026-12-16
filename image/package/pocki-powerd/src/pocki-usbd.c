@@ -80,21 +80,40 @@ static uint32_t crc_update(uint32_t crc, const unsigned char *buf, size_t len)
 }
 
 /* ---- serial I/O ------------------------------------------------------------ */
+static int64_t monotonic_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 static int write_all(const void *buf, size_t len)
 {
 	const char *p = buf;
+	int64_t deadline = monotonic_ms() + 15000;
 	while (len) {
 		ssize_t w = write(fd, p, len);
 		if (w < 0) {
 			if (errno == EINTR || errno == EAGAIN) {
+				int64_t rem = deadline - monotonic_ms();
 				struct pollfd pf = { fd, POLLOUT, 0 };
-				poll(&pf, 1, 1000);
+				int pr;
+				if (rem <= 0)
+					return -1;
+				pr = poll(&pf, 1, rem > 1000 ? 1000 : (int)rem);
+				if (pr < 0 && errno != EINTR)
+					return -1;
+				if (pr > 0 && (pf.revents & (POLLHUP | POLLERR | POLLNVAL)))
+					return -1;
 				continue;
 			}
 			return -1;
 		}
+		if (w == 0)
+			return -1;
 		p += w;
 		len -= (size_t)w;
+		deadline = monotonic_ms() + 15000;
 	}
 	return 0;
 }
@@ -117,13 +136,6 @@ static void reply(const char *fmt, ...)
 
 static unsigned char rbuf[4096];
 static size_t rpos, rlen;
-
-static int64_t monotonic_ms(void)
-{
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 /* Write all bytes to a regular file fd, handling partial writes and EINTR. */
 static int write_file_all(int f, const unsigned char *buf, size_t len)
@@ -214,14 +226,32 @@ static int read_line(char *out, size_t len)
 /* ---- paths ----------------------------------------------------------------- */
 static int safe_path(const char *p)
 {
-	const char *s;
-	if (!*p || *p == '/' || strlen(p) > 200 || strstr(p, ".."))
+	const char *s, *seg;
+	if (!*p || *p == '/' || strlen(p) > 200)
 		return 0;
-	for (s = p; *s; s++)
-		if (*s < 0x20 || *s == '\\' || *s == '\'' || *s == ':' || *s == '*' || *s == '?' ||
-		    *s == '"' || *s == '<' || *s == '>' || *s == '|')
+	seg = p;
+	for (s = p; ; s++) {
+		unsigned char ch = (unsigned char)*s;
+		if (ch == '/' || ch == '\0') {
+			size_t slen = (size_t)(s - seg);
+			if (slen == 0)
+				return 0;
+			if ((slen == 1 && seg[0] == '.') ||
+			    (slen == 2 && seg[0] == '.' && seg[1] == '.'))
+				return 0;
+			if (seg == p && slen == sizeof(INCOMING) - 1 &&
+			    memcmp(seg, INCOMING, slen) == 0)
+				return 0;
+			if (ch == '\0')
+				break;
+			seg = s + 1;
+			continue;
+		}
+		if (ch <= 0x20 || ch == 0x7f || ch == '\\' || ch == '\'' || ch == ':' ||
+		    ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|')
 			return 0;
-	return strncmp(p, INCOMING, sizeof(INCOMING) - 1) != 0;
+	}
+	return 1;
 }
 
 static void mkdirs_for(const char *file)
@@ -386,7 +416,10 @@ static void cmd_put(const char *args)
 		reply("ERR bad path");
 		return;
 	}
-	if (n_ops >= MAX_OPS) {
+	for (i = 0; i < n_ops; i++)
+		if (strcmp(ops[i].path, rel) == 0)
+			break;
+	if (i == MAX_OPS) {
 		reply("ERR too many pending files, COMMIT first");
 		return;
 	}

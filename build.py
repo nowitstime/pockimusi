@@ -102,6 +102,8 @@ def build(native_libs_dir=None, luajit=None, output_path=None):
 
     files_to_pack = collect_files(source_dir)
     native_libs = collect_native_libs(native_libs_dir)
+    if native_libs_dir and not native_libs:
+        raise FileNotFoundError(f"No native DSP libraries found under --native-libs directory: {native_libs_dir}")
 
     print(f"Building {output_love}...")
     temp_zip = output_love + ".tmp"

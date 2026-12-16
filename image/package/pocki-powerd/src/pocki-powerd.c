@@ -191,12 +191,18 @@ static void apply_usb_volume(void)
 {
 	snd_mixer_elem_t *e = usb_volume_elem();
 	long lo, hi;
+	int has_sw;
 	if (!e)
 		return;
-	if (snd_mixer_selem_set_playback_dB_all(e, (long)(volume - VOL_MAX) * 150, -1) < 0 &&
-	    snd_mixer_selem_get_playback_volume_range(e, &lo, &hi) == 0)
+	has_sw = snd_mixer_selem_has_playback_switch(e);
+	if (volume == 0 && !has_sw &&
+	    snd_mixer_selem_get_playback_volume_range(e, &lo, &hi) == 0) {
+		snd_mixer_selem_set_playback_volume_all(e, lo);
+	} else if (snd_mixer_selem_set_playback_dB_all(e, (long)(volume - VOL_MAX) * 150, -1) < 0 &&
+	    snd_mixer_selem_get_playback_volume_range(e, &lo, &hi) == 0) {
 		snd_mixer_selem_set_playback_volume_all(e, lo + (hi - lo) * volume / VOL_MAX);
-	if (snd_mixer_selem_has_playback_switch(e))
+	}
+	if (has_sw)
 		snd_mixer_selem_set_playback_switch_all(e, volume > 0);
 }
 
@@ -432,6 +438,8 @@ static void check_battery(void)
 		shutdown_now("battery low");
 }
 
+static time_t last_change;
+
 static void step_volume_or_brightness(int up)
 {
 	osd_seq++;
@@ -449,6 +457,7 @@ static void step_volume_or_brightness(int up)
 		write_osd("volume", volume, VOL_MAX, volume == 0);
 	}
 	dirty = 1;
+	last_change = time(NULL);
 }
 
 static void on_key(int code, int value)
@@ -558,7 +567,7 @@ int main(int argc, char **argv)
 {
 	struct pollfd fds[MAX_DEV];
 	int n = 0, i;
-	time_t last_battery = 0, last_change = 0;
+	time_t last_battery = 0;
 	DIR *d;
 	struct dirent *e;
 
@@ -619,8 +628,6 @@ int main(int argc, char **argv)
 						apply_speaker(ev[k].value != 0);
 					else if (ev[k].type == EV_KEY) {
 						on_key(ev[k].code, ev[k].value);
-						if (dirty)
-							last_change = time(NULL);
 					}
 			}
 		}

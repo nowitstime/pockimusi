@@ -485,10 +485,12 @@ local function buildStage(self, key, target, drawFn, def, instCol, lx, ly, rx, r
     -- Display:pushClip works out screen rectangles itself: aim it at the
     -- picture, where the stage's clip lands on the same pixels as on screen
     local onCanvas, dox, doy, dscale = Display.onCanvas, Display.offsetX, Display.offsetY, Display.scale
+    local dtx, dty = Display.translateX, Display.translateY
     Display.offsetX = (onCanvas and 0 or (dox or 0)) - cx
     Display.offsetY = (onCanvas and 0 or (doy or 0)) - cy
     Display.scale = onCanvas and 1 or (dscale or 1)
     Display.onCanvas = false
+    Display.translateX, Display.translateY = 0, 0
     -- Save & clear the active letterbox scissor OUTSIDE push("all") so neither
     -- clear() nor the MSAA resolve (glBlitFramebuffer) on setCanvas() ever runs
     -- under GL_SCISSOR_TEST, and pop() never switches framebuffers.
@@ -506,6 +508,7 @@ local function buildStage(self, key, target, drawFn, def, instCol, lx, ly, rx, r
     if target then g.setCanvas(target) else g.setCanvas() end
     if sx then g.setScissor(sx, sy, sw, sh) end
     Display.onCanvas, Display.offsetX, Display.offsetY, Display.scale = onCanvas, dox, doy, dscale
+    Display.translateX, Display.translateY = dtx, dty
     if not ok then error(res, 0) end
     stageCache.x, stageCache.y, stageCache.drawn = cx, cy, res
     copyKey(stageCache.key, key)

@@ -18,18 +18,18 @@ else
   controlfolder="/roms/ports/PortMaster"
 fi
 
-source $controlfolder/control.txt
+source "$controlfolder/control.txt"
 [ -f "${controlfolder}/mod_${CFW_NAME}.txt" ] && source "${controlfolder}/mod_${CFW_NAME}.txt"
 get_controls
 
 GAMEDIR="/$directory/ports/pockimusi"
 
-cd $GAMEDIR
+cd "$GAMEDIR" || exit 1
 > "$GAMEDIR/log.txt" && exec > >(tee "$GAMEDIR/log.txt") 2>&1
 
 export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
 
-source $controlfolder/runtimes/"love_11.5"/love.txt
+source "$controlfolder/runtimes/love_11.5/love.txt"
 
 # Keep saves in the port folder: conf/love/pockimusi/session_a.txt and
 # session_b.txt (set here, after PortMaster has used XDG_DATA_HOME to find itself)

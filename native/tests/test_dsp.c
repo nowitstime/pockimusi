@@ -1659,6 +1659,203 @@ static int test_choke_and_kill_releasing_voice(void) {
     return 1;
 }
 
+/* Medium/Low: CMD_VOICE_RESUME restores decayed envelope toward sustain_lvl and
+ * cancels stale pending CMD_NOTE_OFFs while preserving later ones */
+static int test_voice_resume_envelope_and_pending_noteoff(void) {
+    PockiEngine *eng = alloc_engine(1337u);
+    CHECK(eng != NULL, "alloc engine");
+    float buf[256 * 2];
+    PockiNoteOpts opts = default_opts(3);
+    opts.attack_sec = 0.005f;
+    opts.release_sec = 0.20f;
+    pocki_cmd_note_on(eng, 0u, 77u, 1u, 1u, 0.0f, 0.85f, &opts); /* bass_saw */
+    for (int b = 0; b < 25; b++) pocki_render(eng, buf, 256u);
+    float sus_pk = peak_buf(buf, 256u);
+    CHECK(sus_pk > 0.10f, "bass_saw sustaining before release");
+
+    /* Release and let envelope decay ~140 ms (~70% down) */
+    pocki_cmd_note_off(eng, 0u, 77u, 0.20f);
+    for (int b = 0; b < 24; b++) pocki_render(eng, buf, 256u);
+    float decayed_pk = peak_buf(buf, 256u);
+    CHECK(decayed_pk < sus_pk * 0.55f, "envelope decayed during release");
+
+    /* Queue stale future note_off (@ +512) BEFORE resume (@ +256): resume must
+     * cancel the stale note_off and smoothly restore envelope toward sustain_lvl */
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    uint64_t now = t.sample_pos;
+    pocki_cmd_note_off(eng, now + 512u, 77u, 0.01f);
+    pocki_cmd_voice_resume(eng, now + 256u, 77u);
+    for (int b = 0; b < 20; b++) pocki_render(eng, buf, 256u);
+    float resumed_pk = peak_buf(buf, 256u);
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices == 1u, "stale pending note_off cancelled by CMD_VOICE_RESUME");
+    CHECK(resumed_pk > sus_pk * 0.75f, "resumed legato voice recovered toward sustain level");
+
+    free(eng);
+    return 1;
+}
+
+/* Medium: timestamped CMD_CHOKE_TRACK preserves same-sample & future queued starts */
+static int test_choke_track_preserves_future_starts(void) {
+    PockiEngine *eng = alloc_engine(1337u);
+    CHECK(eng != NULL, "alloc engine");
+    float buf[256 * 2];
+    PockiNoteOpts opts = default_opts(4);
+    opts.attack_sec = 0.002f;
+    opts.release_sec = 0.30f;
+
+    /* Earlier note active before choke, then timestamped choke @ 1024 followed
+     * immediately by a new note @ 1024 and drum @ 1536 on the same track */
+    pocki_cmd_note_on(eng, 0u, 1u, 1u, 10u, 0.0f, 0.85f, &opts);
+    pocki_cmd_choke_track(eng, 1024u, 1u, 0.01f);
+    pocki_cmd_note_on(eng, 1024u, 2u, 1u, 10u, 12.0f, 0.85f, &opts);
+    pocki_cmd_drum(eng, 1536u, 1u, 1u, 0.0f, 0.90f, 1.0f, 1.0f);
+
+    for (int b = 0; b < 12; b++) pocki_render(eng, buf, 256u); /* render past 3072 */
+    PockiTelemetry t;
+    pocki_read_telemetry(eng, &t);
+    CHECK(t.active_voices >= 2u, "same-sample note_on and future drum survived timestamped choke");
+    CHECK(peak_buf(buf, 256u) > 0.05f, "post-choke voices audible");
+    free(eng);
+    return 1;
+}
+
+/* Medium: track mute & master fade-to-0 do not freeze ghost audio in delay/reverb buffers */
+static int test_idle_gate_no_ghost_on_mute_and_fade(void) {
+    float buf[256 * 2];
+
+    /* 1. Track mute with ECHO ringing */
+    {
+        PockiEngine *eng = alloc_engine(1337u);
+        CHECK(eng != NULL, "alloc engine 1");
+        pocki_cmd_track_fx_ex(eng, 1u, 2u, POCKI_FX_ECHO, 1u, 0.80f, 0.50f, 0.70f);
+        pocki_cmd_drum(eng, 0u, 1u, 7u, 0.0f, 1.0f, 1.0f, 1.0f);
+        for (int b = 0; b < 30; b++) pocki_render(eng, buf, 256u);
+        /* Mute track 1 and let echo decay & go idle (~16 s) */
+        pocki_cmd_track_mix(eng, 1u, 0.80f, 0.0f, 1u, 0u);
+        for (int b = 0; b < 2800; b++) pocki_render(eng, buf, 256u);
+        /* Unmute and trigger an ultra-quiet hit -> must not blast frozen echo */
+        pocki_cmd_track_mix(eng, 1u, 0.80f, 0.0f, 0u, 0u);
+        pocki_cmd_drum(eng, 0u, 1u, 14u, 0.0f, 0.0005f, 0.2f, 1.0f);
+        float wake_pk = 0.0f;
+        for (int b = 0; b < 120; b++) {
+            pocki_render(eng, buf, 256u);
+            float p = peak_buf(buf, 256u);
+            if (p > wake_pk) wake_pk = p;
+        }
+        CHECK(wake_pk < 0.005f, "no ghost echo burst after unmuting track");
+        free(eng);
+    }
+
+    /* 2. Master fade to 0 with Hall SPACE reverb ringing */
+    {
+        PockiEngine *eng = alloc_engine(1337u);
+        CHECK(eng != NULL, "alloc engine 2");
+        pocki_cmd_track_fx_ex(eng, 1u, 3u, POCKI_FX_SPACE, 1u, 0.90f, 0.30f, 0.80f);
+        pocki_cmd_drum(eng, 0u, 1u, 7u, 0.0f, 1.0f, 1.0f, 1.0f);
+        for (int b = 0; b < 30; b++) pocki_render(eng, buf, 256u);
+        /* Fade master to 0 and let hall reverb decay & go idle (~12 s) */
+        pocki_cmd_master(eng, 0.85f, 0.0f, 120.0f, 1u, 0.0f, 0u);
+        for (int b = 0; b < 2200; b++) pocki_render(eng, buf, 256u);
+        /* Fade back in and wake with quiet hit -> must not blast frozen hall tail */
+        pocki_cmd_master(eng, 0.85f, 1.0f, 120.0f, 1u, 0.0f, 0u);
+        pocki_cmd_drum(eng, 0u, 1u, 14u, 0.0f, 0.0005f, 0.2f, 1.0f);
+        float wake_pk = 0.0f;
+        for (int b = 0; b < 60; b++) {
+            pocki_render(eng, buf, 256u);
+            float p = peak_buf(buf, 256u);
+            if (p > wake_pk) wake_pk = p;
+        }
+        CHECK(wake_pk < 0.005f, "no ghost hall reverb burst after fading master back in");
+        free(eng);
+    }
+    return 1;
+}
+
+/* Low: explicit attack_sec=0, KS low note @ 96kHz + custom attack, odd_wave SVF
+ * crossfade continuity, and electronic kick / perc_wood drum_tone low-pass */
+static int test_dsp_parameter_edge_cases(void) {
+    float buf[256 * 2];
+
+    /* 1. attack_sec = 0.0f overrides pad_warm's slow 0.35s preset attack */
+    {
+        PockiEngine *eng = alloc_engine(1337u);
+        CHECK(eng != NULL, "alloc");
+        PockiNoteOpts o = default_opts(4);
+        o.attack_sec = 0.0f;
+        pocki_cmd_note_on(eng, 0u, 1u, 1u, 14u, 0.0f, 0.9f, &o); /* pad_warm */
+        pocki_render(eng, buf, 256u);
+        CHECK(peak_buf(buf, 256u) > 0.04f, "explicit attack_sec=0.0f starts immediately on pad_warm");
+        free(eng);
+    }
+
+    /* 2. KS at 96 kHz plays low C2 (-24 semis, period ~1468 > 1024) and honors custom attack */
+    {
+        size_t sz = pocki_mem_size();
+        PockiEngine *eng = (PockiEngine *)calloc(1, sz);
+        CHECK(eng && pocki_init(eng, 96000.0f, 1337u) == 1, "init 96kHz");
+        PockiNoteOpts o = default_opts(4);
+        o.attack_sec = 0.05f;
+        pocki_cmd_note_on(eng, 0u, 2u, 1u, 22u, -24.0f, 0.9f, &o);
+        pocki_render(eng, buf, 256u); /* first 2.6 ms of 50 ms attack */
+        float early = peak_buf(buf, 256u);
+        float late = 0.0f;
+        for (int b = 0; b < 30; b++) {
+            pocki_render(eng, buf, 256u);
+            CHECK(is_finite_buf(buf, 256u), "96kHz low KS finite");
+            float p = peak_buf(buf, 256u);
+            if (p > late) late = p;
+        }
+        CHECK(late > 0.05f && late > early * 2.0f, "KS honors custom attack_sec and renders low note at 96kHz");
+        free(eng);
+    }
+
+    /* 3. odd_wave tone sweep across 0.45 stays continuous (no hard SVF pop) */
+    {
+        PockiEngine *eng = alloc_engine(1337u);
+        CHECK(eng != NULL, "alloc");
+        PockiNoteOpts o = default_opts(4);
+        o.bright = 0.55f;
+        pocki_cmd_note_on(eng, 0u, 3u, 1u, 30u, 0.0f, 0.85f, &o);
+        for (int b = 0; b < 10; b++) pocki_render(eng, buf, 256u);
+        float prev = buf[255 * 2];
+        float max_jump = 0.0f;
+        for (int s = 0; s < 10; s++) {
+            pocki_cmd_voice_tone(eng, 0u, 3u, 0.55f - 0.02f * (float)s, 0.0f);
+            pocki_render(eng, buf, 256u);
+            float j = fabsf(buf[0] - prev);
+            if (j > max_jump) max_jump = j;
+            prev = buf[255 * 2];
+        }
+        CHECK(max_jump < 0.20f, "odd_wave tone sweep across 0.45 is smooth");
+        free(eng);
+    }
+
+    /* 4. kick_808 and perc_wood respond to drum_tone < 0.80 */
+    for (int k = 0; k < 2; k++) {
+        uint16_t did = (k == 0) ? 1u : 27u; /* kick_808, perc_wood */
+        PockiEngine *e1 = alloc_engine(99u);
+        PockiEngine *e2 = alloc_engine(99u);
+        float b1[256 * 2], b2[256 * 2];
+        pocki_cmd_drum(e1, 0u, 1u, did, 0.0f, 0.9f, 1.0f, 1.0f);
+        pocki_cmd_drum(e2, 0u, 1u, did, 0.0f, 0.9f, 1.0f, 0.25f);
+        float diff = 0.0f;
+        for (int blk = 0; blk < 6; blk++) {
+            pocki_render(e1, b1, 256u);
+            pocki_render(e2, b2, 256u);
+            for (int i = 0; i < 512; i++) {
+                float d = fabsf(b1[i] - b2[i]);
+                if (d > diff) diff = d;
+            }
+        }
+        CHECK(diff > 0.01f, "drum_tone low-pass measurably shapes kick_808 and perc_wood");
+        free(e1);
+        free(e2);
+    }
+    return 1;
+}
+
 static void run_test(const char *name, int (*fn)(void)) {
     if (fn()) {
         printf("  PASS  %s\n", name);
@@ -1710,6 +1907,10 @@ int main(void) {
     run_test("organ_leslie_continuous",     test_organ_leslie_continuous);
     run_test("pcm_drums_high_sample_rates", test_pcm_drums_high_sample_rates);
     run_test("choke_and_kill_releasing",    test_choke_and_kill_releasing_voice);
+    run_test("voice_resume_env_and_noteoff",test_voice_resume_envelope_and_pending_noteoff);
+    run_test("choke_preserves_future",      test_choke_track_preserves_future_starts);
+    run_test("idle_gate_no_ghost_mute_fade",test_idle_gate_no_ghost_on_mute_and_fade);
+    run_test("dsp_parameter_edge_cases",    test_dsp_parameter_edge_cases);
     printf("Result: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

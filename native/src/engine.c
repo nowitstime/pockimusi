@@ -490,6 +490,17 @@ static void cancel_pending_voice(PockiEngine *eng, uint32_t voice_id) {
     eng->pending_count = out_i;
 }
 
+static void cancel_pending_note_offs(PockiEngine *eng, uint32_t voice_id, uint64_t before_seq) {
+    if (voice_id == 0u) return;
+    uint32_t out_i = 0u;
+    for (uint32_t i = 0u; i < eng->pending_count; i++) {
+        const PockiCmd *p = &eng->pending[i];
+        if (p->type == CMD_NOTE_OFF && p->voice_id == voice_id && p->seq < before_seq) continue;
+        eng->pending[out_i++] = *p;
+    }
+    eng->pending_count = out_i;
+}
+
 /* Cancel pending sound-starting commands (NOTE_ON, DRUM) at/after `cut`
  * (optionally restricted to `bus`), plus any per-voice commands targeting a
  * voice whose NOTE_ON was just cancelled. Preserves NOTE_OFF / CHOKE /
@@ -588,6 +599,7 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
         break;
     }
     case CMD_VOICE_RESUME: {
+        cancel_pending_note_offs(eng, c->voice_id, c->seq);
         PockiVoice *v = find_voice(eng, c->voice_id);
         if (v && v->env_stage == ENV_RELEASE) {
             v->env_stage = ENV_SUSTAIN;
@@ -655,7 +667,12 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
                 v->drum_dur = pocki_minf(v->drum_dur, v->drum_age + c->f0);
             }
         }
-        cancel_pending_starts(eng, 0u, 1, bus);
+        /* An immediate choke (at_sample == 0, e.g. mute/stop/clear) also cancels
+         * pre-queued starts on that bus; a timestamped choke (e.g. Breaks slice
+         * trigger at at_sample > 0) preserves same-sample and future starts. */
+        if (c->at_sample == 0u) {
+            cancel_pending_starts(eng, 0u, 1, bus);
+        }
         break;
     }
     case CMD_CANCEL_FUTURE: {

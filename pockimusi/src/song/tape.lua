@@ -309,6 +309,7 @@ function Song:playFromTop()
         Looper:showToast("NO SONG YET", "warn", require("src.toast").HINT_REC_S)
         return false
     end
+    self.armed = false
     self:clearQueue()
     local step = self.data.steps[1]
     local data = Song._prepare(step.slot)
@@ -421,7 +422,8 @@ function Song:undo()
     end
     if self.recording then self:rolling(false) end
     self.data, self.undoData = self.undoData, nil
-    self.playing = false
+    self.playing, self.armed = false, false
+    self.cursor = Config.clamp(self.cursor, 1, #self.data.steps + 1)
     self:restoreOwnMutes()
     self:takesOff()
     self.playFx = { s = false, h = false, d = false, c = false }
@@ -435,6 +437,7 @@ function Song:clearSong()
     self.undoData = copy(self.data)
     self.data = { steps = {} }
     self.playing, self.armed = false, false
+    self.cursor = 1
     self:restoreOwnMutes()
     self:takesOff()
     self.playFx = { s = false, h = false, d = false, c = false }

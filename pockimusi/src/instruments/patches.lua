@@ -21,6 +21,7 @@ local Patches = {}
 function Patches.allowed(def, patch)
     if not patch or not patch.group then return false end
     if patch.silent then return def.ALLOW_SILENT == true end
+    if patch.custom and (def.isLane or def.NO_CUSTOM) then return false end
     if def.NEEDS_LOOP and not (patch.hasLoop or patch.loop) then return false end
     -- Audio Engine v2 (native/web) gives every pitched patch a real-time
     -- resonant filter + audio-rate wobble LFO, lifting V1's bright-layer gate.

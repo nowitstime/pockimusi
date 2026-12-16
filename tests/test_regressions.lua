@@ -1003,4 +1003,345 @@ return {
         H.eq(#fired, 1, "first updateVoices does not double-trigger initial snare hit")
         S.trigger = origTrigger
     end },
+
+    -- ------------------------------------------------------------------
+    -- Medium & Low Bug Review regressions
+    -- ------------------------------------------------------------------
+    { "Patterns.blank resets Track C state and Patterns.summary tolerates string ticks", function()
+        local M = H.loadMain()
+        local L = M.Looper
+        local Patterns = require("src.patterns")
+        local lane = L:getLane()
+        lane.events = { { tick = 0, chord = { root = 0, third = 4, fifth = 7 } } }
+        lane.state.recTake = { pass = 1 }
+        lane.state.override = { chord = { root = 5 }, start = 0, len = 1920 }
+        lane.state.wheelOpen = true
+        lane.state.spice = { [lane.events[1]] = { root = 0, colour = "7TH" } }
+        Patterns.blank()
+        H.eq(#lane.events, 0, "Track C events cleared")
+        H.eq(lane.state.recTake, nil, "Track C recTake cleared")
+        H.eq(lane.state.override, nil, "Track C override cleared")
+        H.falsy(lane.state.wheelOpen, "Track C wheel closed")
+        H.eq(next(lane.state.spice), nil, "Track C spice cleared")
+
+        -- Corrupt save with mixed string/number ticks must not crash table.sort
+        local snap = M.Session.snapshot()
+        snap.lane.events = {
+            { tick = "1920", chord = { root = 7, third = 11, fifth = 14 } },
+            { tick = 0, chord = { root = 0, third = 4, fifth = 7 } },
+        }
+        H.files["pattern_c.txt"] = "{slot=\"C\",saved=1,session=" .. M.Save.encode(snap) .. "}"
+        local sum = Patterns.summary("C")
+        H.truthy(sum and not sum.empty, "summary built with mixed string/number ticks")
+        H.eq(sum.chordNames[1], "C", "first chord sorted properly")
+        H.eq(sum.chordNames[2], "G", "second chord sorted properly")
+    end },
+
+    { "Session.restore clears stale non-slot track.fx keys, rejects lane in slots 1-4, validates Breaks numbers", function()
+        local M = H.loadMain()
+        local L, Session = M.Looper, M.Session
+
+        -- Dirty track 1 with a non-slot FX value (flange) and restore a clean default snapshot
+        local cleanSnap = Session.snapshot()
+        L.tracks[1].fx.flange = 0.88
+        L.tracks[1].fx.crush = 0.77
+        H.truthy(Session.restore(cleanSnap), "restored clean snapshot")
+        H.eq(L.tracks[1].fx.flange, nil, "stale non-slot fx.flange cleared on restore")
+        H.eq(L.tracks[1].fx.crush, nil, "stale non-slot fx.crush cleared on restore")
+
+        -- Corrupt save with instrumentId="lane" in slot 1 falls back to default instrument
+        local badLane = Session.snapshot()
+        badLane.tracks[1].instrumentId = "lane"
+        H.truthy(Session.restore(badLane), "restored snapshot with invalid slot 1 lane")
+        H.eq(L.tracks[1].instrumentId, Session.DEFAULT_INSTRUMENTS[1], "slot 1 rejected lane and fell back to default")
+
+        -- Corrupt Breaks event with non-numeric speed/chunk/slice/at is rejected
+        for _, field in ipairs({ "speed", "chunk", "slice", "at" }) do
+            local badEv = { action = "B", tick = 0, len = 480, vel = 0.8 }
+            badEv[field] = "corrupt"
+            H.eq(Session.restoreEvent(badEv, 3840), nil, "non-numeric Breaks field '" .. field .. "' rejected")
+        end
+        local goodEv = Session.restoreEvent({ action = "B", tick = 0, len = 480, vel = 0.8, speed = 1, chunk = 2, slice = 3, at = 0.5 }, 3840)
+        H.truthy(goodEv and goodEv.speed == 1 and goodEv.at == 0.5, "valid numeric Breaks fields preserved")
+    end },
+
+    { "Modes: L2+START on S does not clear hidden track, L2 ignored in TRACK/TRANSPORT/ERASE, TRANSPORT SELECT cycles tracks in Song mode", function()
+        local M = H.loadMain()
+        local L, Song, I = M.Looper, require("src.song"), M.Input
+        H.play(0.05)
+
+        -- L2 + START on Song page must NOT clear hidden activeTrack
+        L.activeTrack = 1
+        L.tracks[1].events = { { tick = 0, len = 0, action = "B", vel = 0.8 } }
+        Song:setOn(true)
+        Song:goToPage()
+        H.hold("L2"); H.tap("START"); H.release("L2"); H.play(0.05)
+        H.eq(#L.tracks[1].events, 1, "L2+START on S preserved hidden track 1 events")
+
+        -- SELECT tap on TRANSPORT in Song mode cycles tracks 1..5 instead of oscillating S <-> C
+        H.hold("START"); H.play(0.3)
+        H.eq(H.mode(), "TRANSPORT", "entered TRANSPORT")
+        H.tap("SELECT")
+        H.falsy(Song.page, "left S page on TRANSPORT SELECT tap")
+        H.eq(L.activeTrack, 1, "landed on track 1")
+        H.tap("SELECT")
+        H.eq(L.activeTrack, 2, "cycled to track 2")
+        H.tap("SELECT")
+        H.eq(L.activeTrack, 3, "cycled to track 3")
+        -- Tapping L2 while holding TRANSPORT must not latch recording
+        H.tap("L2")
+        H.falsy(I.recLatched, "L2 tap ignored in TRANSPORT")
+        H.release("START"); H.play(0.05)
+
+        -- Tapping L2 while holding TRACK must not latch recording
+        H.hold("SELECT"); H.play(0.3)
+        H.eq(H.mode(), "TRACK", "entered TRACK")
+        H.tap("L2")
+        H.falsy(I.recLatched, "L2 tap ignored in TRACK")
+        H.release("SELECT"); H.play(0.05)
+
+        -- Pressing L2 while holding R2 (ERASE) must not advance takeId or latch recording
+        local t0 = L.currentTakeId
+        H.hold("R2"); H.play(0.05)
+        H.hold("L2"); H.play(0.05)
+        H.release("L2"); H.release("R2"); H.play(0.05)
+        H.eq(L.currentTakeId, t0, "R2+L2 (ERASE) did not start a recording take")
+        H.falsy(I.recLatched, "R2+L2 (ERASE) did not latch recording")
+    end },
+
+    { "Stutter wrap fires pre-wrap events and toggleBars 4->2 prunes Valves ev.slur", function()
+        local M = H.fresh()
+        local L, S = M.Looper, M.Synth
+        L.playing = true
+        L.bpm = 120
+        L.bars = 2
+        L.stutterAnchorTick = 0
+        L.tick = 110
+        L.prevTick = 110
+        L.resetPending = false
+        L.tracks[1].events = {
+            { tick = 115, len = 0, action = "B", vel = 0.8 },
+        }
+        local fired = {}
+        S.fxBeatRepeat = true
+        L.lastClockTime = H.time
+        H.time = H.time + 0.02
+        -- At 120 bpm, 1 beat = 480 ticks = 0.5 s => 960 ticks/s; 0.02 s = 19.2 ticks -> crosses 115 and wraps at 120!
+        L:update(0.02, function(kind, ev) fired[#fired + 1] = kind .. ":" .. ev.tick end)
+        S.fxBeatRepeat = false
+        local saw115 = false
+        for _, f in ipairs(fired) do if f == "on:115" then saw115 = true end end
+        H.truthy(saw115, "pre-wrap event at tick 115 fired before 1/16 stutter wrap")
+
+        -- toggleBars 4 -> 2 prunes ev.slur keyframes past new loop end (3840)
+        L.bars = 4
+        L.tracks[1].events = {
+            { tick = 3600, len = 480, action = "B", vel = 0.8,
+              slur = { { dt = 120, tone = 2 }, { dt = 300, tone = 3 } } },
+        }
+        L:toggleBars()
+        H.eq(L.bars, 2, "toggled to 2 bars")
+        local ev = L.tracks[1].events[1]
+        H.eq(#ev.slur, 1, "slur keyframe at 3600+300=3900 pruned past 3840")
+        H.eq(ev.slur[1].dt, 120, "in-bounds slur keyframe kept")
+    end },
+
+    { "Song.armed cleared by writeStep/playFromTop/undo and Song.cursor clamped by clearSong/undo", function()
+        local M = H.loadMain()
+        local Song, Patterns = require("src.song"), require("src.patterns")
+        Patterns.save("A")
+        Song:setOn(true)
+        Song:goToPage()
+
+        -- writeStep clears armed
+        Song.armed = true
+        Song:writeStep("A")
+        H.falsy(Song.armed, "writeStep cleared Song.armed")
+        Song:writeStep("A")
+        Song:writeStep("A")
+        H.eq(Song.cursor, 4, "cursor advanced to 4")
+
+        -- playFromTop clears armed
+        Song.armed = true
+        H.truthy(Song:playFromTop(), "playFromTop succeeded")
+        H.falsy(Song.armed, "playFromTop cleared Song.armed")
+        Song:stop()
+
+        -- clearSong resets cursor to 1 and undo clamps cursor and clears armed
+        Song:clearSong()
+        H.eq(Song.cursor, 1, "clearSong reset Song.cursor to 1")
+        Song.cursor = 99
+        Song.armed = true
+        H.truthy(Song:undo(), "undo restored steps")
+        H.falsy(Song.armed, "undo cleared Song.armed")
+        H.truthy(Song.cursor >= 1 and Song.cursor <= #Song.data.steps + 1, "undo clamped Song.cursor into bounds")
+    end },
+
+    { "Prefs.read parses Windows CRLF display.txt without resetting UI options", function()
+        local M = H.loadMain()
+        local Prefs = require("src.prefs")
+        H.files["display.txt"] = "prefs=3\r\nstyle=CLEAN\r\nfullscreen=1\r\nfont=MONO\r\naudio_v2=1\r\nlayout=CLASSIC\r\nrecent=CLEAN,CRISP"
+        local out = Prefs.read({ "CRISP", "CLEAN" })
+        H.truthy(out, "Prefs.read succeeded on CRLF")
+        H.eq(out.style, "CLEAN", "style parsed")
+        H.truthy(out.fullscreen, "fullscreen parsed")
+        H.eq(out.mockOpts.LAYOUT, "CLASSIC", "mockOpt LAYOUT parsed despite CRLF")
+        H.eq(out.recent and out.recent[1], "CLEAN", "recent parsed without trailing LF")
+    end },
+
+    { "Pad follows Theory:cycleRoot, Slide stays in [-24,+24] on chord tones, Lane excludes custom_1, tapedeck seam & clip translate", function()
+        local M = H.loadMain()
+        local L, Theory = M.Looper, require("src.theory")
+        local Pad = require("src.instruments.pad")
+        local Slide = require("src.instruments.slide")
+        local Lane = require("src.instruments.lane")
+        local Patches = require("src.instruments.patches")
+        local Display = require("src.ui.display")
+        local Chrome = require("src.ui.chrome")
+
+        -- 1. Pad chord-follow updates sustaining voices when root changes via Theory:cycleRoot
+        local padState = Pad:newState()
+        padState.follow = true
+        local note = Pad:startNote({ action = "B", octave = 0, vel = 0.6 }, padState, L.tracks[4],
+            Theory:getPadVoicing(require("src.harmony"):current(), "FULL", 0), require("src.harmony"):current(), 0.5, 0.3)
+        local p0 = note.voices[1]:getTargetPitch()
+        Theory:cycleRoot(1)
+        Pad:followChord(note)
+        H.truthy(note.voices[1]:getTargetPitch() ~= p0, "Pad sustaining voice updated on Theory:cycleRoot")
+        Theory:cycleRoot(-1)
+
+        -- 2. Slide with FOLLOW ON over V (G B D) stays in [-24, +24] and lands on chord tone 23 (B), not off-chord 24 (C)
+        local lane = L:getLane()
+        lane.events = { { tick = 0, chord = Theory:getChordForDirection("RIGHT", false, false, "TRIAD") } }
+        L:touch(lane)
+        local slideSt = Slide:newState()
+        slideSt.follow = true
+        local nearTop = Slide:nearestNote(24, slideSt)
+        H.eq(nearTop, 23, "Slide nearestNote at +24 over V lands on in-range chord tone 23 (B)")
+        local nextTop = Slide:neighbourNote(23, 1, slideSt)
+        H.eq(nextTop, 23, "Slide neighbourNote upward at +23 stays on +23 instead of escaping to +26")
+        slideSt.pitch = 24
+        slideSt.snap = "OFF"
+        Slide:cycleSetting(slideSt, "SNAP", 2) -- OFF -> HARD
+        H.eq(slideSt.pitch, 23, "Slide cycleSetting to HARD keeps pitch within [-24, +24]")
+
+        -- 3. Track C (Lane) excludes custom_1
+        local lanePatches = Patches.list(Lane)
+        for _, id in ipairs(lanePatches) do
+            H.truthy(id ~= "custom_1", "Lane patch list excludes custom_1")
+        end
+        local laneSt = Lane:newState()
+        Patches.load(Lane, laneSt, "custom_1")
+        H.eq(laneSt.patch, Lane.DEFAULT_PATCH, "Lane load rejects custom_1")
+
+        -- 4. Display:pushClip applies Display.translateY
+        local gotClipY
+        local origInter = love.graphics.intersectScissor
+        love.graphics.intersectScissor = function(x, y, w, h) gotClipY = y end
+        Display.onCanvas = true
+        Display.translateY = 8
+        local tok = Display:pushClip(10, 50, 100, 100)
+        Display:popClip(tok)
+        Display.translateY = 0
+        love.graphics.intersectScissor = origInter
+        H.eq(gotClipY, 58, "Display:pushClip applied translateY=8")
+
+        -- 5. tapedeck drawBentRibbon handles seam-edge & dense keyframes without any >200px full-width streak
+        local linesDrawn = {}
+        local origLine = love.graphics.line
+        love.graphics.line = function(...)
+            local pts = type((...)) == "table" and (...) or { ... }
+            linesDrawn[#linesDrawn + 1] = pts
+        end
+        local bendEv = {
+            semis = 0,
+            bend = {
+                { dt = 3720, semis = 2 }, -- dense + right on seam x1
+                { dt = 3730, semis = 5 },
+                { dt = 3840, semis = 7 },
+            },
+        }
+        Chrome:drawBentRibbon(bendEv, 500, 100, 74, 556, 100, { 1, 1, 1 }, true, false, 1, 3840, 482, false, 0, 1)
+        love.graphics.line = origLine
+        H.truthy(#linesDrawn > 0, "drawBentRibbon emitted segments")
+        for _, pts in ipairs(linesDrawn) do
+            for k = 3, #pts, 2 do
+                H.truthy(math.abs(pts[k] - pts[k - 2]) < 200, "no full-width streak across seam (" .. tostring(pts[k - 2]) .. " -> " .. tostring(pts[k]) .. ")")
+            end
+        end
+
+        -- 6. BackendWeb:trigger on one-shot harp does NOT emit a 25 ms CMD_NOTE_OFF
+        local BW = require("src.synth.backend_web")
+        local emitted = {}
+        M.Synth:setBackend(BW, BW.name)
+        BW:init(M.Synth, { emit = function(line) emitted[#emitted + 1] = line end })
+        M.Synth:trigger("harp", 0, 0.8, 1.0, nil, 0.8, L.tracks[2], 0.7)
+        BW:_flush()
+        local batch = emitted[#emitted] or ""
+        H.truthy(batch:find("N,", 1, true) ~= nil, "harp trigger emitted NOTE_ON")
+        H.falsy(batch:find(";F,", 1, true), "one-shot harp trigger did not emit premature 25 ms NOTE_OFF")
+
+        -- 7. Bass/Lead idle big-note follows Harmony:current() when FOLLOW ON
+        local printed = {}
+        local origPrint = love.graphics.print
+        love.graphics.print = function(txt, ...) printed[#printed + 1] = tostring(txt) end
+        -- lane has V chord (G B D) from step 2 above, key is C major
+        local Bass = require("src.instruments.bass")
+        local bassSt = Bass:newState()
+        bassSt.follow = true
+        bassSt.activeDegree = 1
+        Chrome:drawBassView(Bass, bassSt, L.tracks[3], { 1, 1, 1 })
+        H.eq(printed[1], "G", "idle Bass big-note shows G (root of V chord) when FOLLOW ON")
+        printed = {}
+        local Lead = require("src.instruments.lead")
+        local leadSt = Lead:newState()
+        leadSt.follow = true
+        leadSt.activeDegree = 1
+        Chrome:drawLeadView(Lead, leadSt, L.tracks[2], { 1, 1, 1 })
+        love.graphics.print = origPrint
+        H.eq(printed[1], "G", "idle Lead big-note shows G (root of V chord) when FOLLOW ON")
+    end },
+
+    { "WavExport: builds offline tracks inside offline context and rolls Track C SPICE before tick 0", function()
+        local M = H.loadMain()
+        local WavExport = require("src.export.wav")
+        if not WavExport.isAvailable() then return end
+        local L, Session = M.Looper, M.Session
+        local Wobble = require("src.instruments.wobble")
+
+        -- Simulate exporting from v1 (love) backend with a v2-only Wobble patch ("bass_sub" lacks hasBright in v1)
+        local snap = Session.snapshot()
+        snap.tracks[3].instrumentId = "wobble"
+        snap.tracks[3].settings = Wobble:saveState(Wobble:newState())
+        snap.tracks[3].settings.patch = "bass_sub"
+        snap.lane.settings.spice = "WILD"
+        snap.lane.events = {
+            { tick = 0, chord = { root = 0, third = 4, fifth = 7, colour = "TRIAD", dirKey = "NEUTRAL" } },
+            { tick = 1920, chord = { root = 7, third = 11, fifth = 14, colour = "TRIAD", dirKey = "RIGHT" } },
+        }
+        local prevBackendName = M.Synth.backendName
+        M.Synth.backendName = "love"
+        local ctx, err = WavExport.createContext(snap, { seed = 1337 })
+        M.Synth.backendName = prevBackendName
+        H.truthy(ctx, "WavExport.createContext succeeded: " .. tostring(err))
+        H.eq(ctx.looper.tracks[3].state.patch, "bass_sub", "offline Wobble kept v2 patch even when live backend was love")
+
+        -- Tail-mode export rolls Track C SPICE BEFORE tick-0 Looper:stepOffline runs
+        local spiceKeyBeforeTick0
+        local origStep = L.stepOffline
+        L.stepOffline = function(self, ...)
+            if spiceKeyBeforeTick0 == nil then
+                local lane = self.tracks[self.LANE]
+                spiceKeyBeforeTick0 = lane and lane.state and lane.state.spiceKey
+            end
+            return origStep(self, ...)
+        end
+        local job = WavExport.startLoopExport({
+            snapshot = snap, mode = "tail", bitDepth = 16, seed = 42, tailMaxSec = 0.2, writeFile = false,
+        })
+        while job:isRunning() do job:step(1.0) end
+        L.stepOffline = origStep
+        H.eq(job.state, "done", "tail export finished cleanly")
+        H.eq(spiceKeyBeforeTick0, 0, "Track C SPICE rolled (spiceKey=0) before tick-0 stepOffline")
+    end },
 }

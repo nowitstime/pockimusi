@@ -652,7 +652,7 @@ function parseLua(s) {
 
 // ---- serial link ------------------------------------------------------------
 const S = {
-  port: null, reader: null, writer: null, rx: new Uint8Array(0), pendingRead: null, busy: false, busyLabel: "",
+  port: null, reader: null, writer: null, rx: { chunks: [], off: 0, len: 0 }, pendingRead: null, busy: false, busyLabel: "",
   tab: "game",
   hello: null,          // { love: {size, mtime} | null, battery }
   build: null,          // conf/updater-build.json from the device, if it matches the .love
@@ -665,6 +665,48 @@ const S = {
 };
 let verbose = opt.get("verbose", false);
 
+function rxReset() { S.rx = { chunks: [], off: 0, len: 0 }; }
+function rxPush(u8) {
+  if (!u8 || !u8.length) return;
+  S.rx.chunks.push(u8);
+  S.rx.len += u8.length;
+}
+function rxIndexOf(byte) {
+  let pos = 0;
+  for (let ci = 0; ci < S.rx.chunks.length; ci++) {
+    const c = S.rx.chunks[ci];
+    const start = ci === 0 ? S.rx.off : 0;
+    const idx = c.indexOf(byte, start);
+    if (idx >= 0) return pos + (idx - start);
+    pos += c.length - start;
+  }
+  return -1;
+}
+function rxTake(n) {
+  const out = new Uint8Array(n);
+  let w = 0;
+  while (w < n && S.rx.chunks.length) {
+    const c = S.rx.chunks[0];
+    const avail = c.length - S.rx.off;
+    const take = Math.min(avail, n - w);
+    out.set(c.subarray(S.rx.off, S.rx.off + take), w);
+    w += take;
+    S.rx.len -= take;
+    if (take === avail) { S.rx.chunks.shift(); S.rx.off = 0; }
+    else S.rx.off += take;
+  }
+  return out;
+}
+function rxSkip(n) {
+  let rem = n;
+  while (rem > 0 && S.rx.chunks.length) {
+    const c = S.rx.chunks[0];
+    const avail = c.length - S.rx.off;
+    if (rem >= avail) { S.rx.chunks.shift(); S.rx.off = 0; S.rx.len -= avail; rem -= avail; }
+    else { S.rx.off += rem; S.rx.len -= rem; rem = 0; }
+  }
+}
+
 async function pull(timeoutMs) {
   let timer;
   const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("device didn't answer")), timeoutMs); });
@@ -675,17 +717,15 @@ async function pull(timeoutMs) {
     const { value, done } = await Promise.race([S.pendingRead, timeout]);
     S.pendingRead = null;
     if (done) throw new Error("connection closed");
-    const merged = new Uint8Array(S.rx.length + value.length);
-    merged.set(S.rx); merged.set(value, S.rx.length);
-    S.rx = merged;
+    rxPush(value);
   } finally { clearTimeout(timer); }
 }
 async function readLine(timeoutMs = 15000) {
   for (;;) {
-    const i = S.rx.indexOf(10);
+    const i = rxIndexOf(10);
     if (i >= 0) {
-      const line = dec.decode(S.rx.subarray(0, i)).replace(/\r$/, "");
-      S.rx = S.rx.slice(i + 1);
+      const line = dec.decode(rxTake(i)).replace(/\r$/, "");
+      rxSkip(1);
       if (verbose) log(`← ${line}`, "faint");
       return line;
     }
@@ -693,13 +733,11 @@ async function readLine(timeoutMs = 15000) {
   }
 }
 async function readBytes(n, onProgress) {
-  while (S.rx.length < n) {
+  while (S.rx.len < n) {
     await pull(15000);
-    if (onProgress) onProgress(Math.min(S.rx.length, n), n);
+    if (onProgress) onProgress(Math.min(S.rx.len, n), n);
   }
-  const out = S.rx.slice(0, n);
-  S.rx = S.rx.slice(n);
-  return out;
+  return rxTake(n);
 }
 async function send(bytes, onProgress) {
   const CHUNK = 16384;
@@ -744,7 +782,7 @@ async function list(dir) {
   return items.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name));
 }
 async function commit() {
-  const r = await command("COMMIT");
+  const r = await command("COMMIT", 45000);
   log(`Game restarting (${r})`);
 }
 
@@ -811,12 +849,22 @@ async function refresh() {
 function safeParse(text) { try { return parseLua(text); } catch { return null; } }
 
 // ---- pending changes: every write waits here, then one Apply and one restart ----
+// If `path` already belongs to a grouped operation (e.g. a prior move A -> C),
+// unwind that group before overwriting `path` so the prior source slot isn't
+// left orphaned as a stray delete.
+function clearGroupOf(path) {
+  const prev = S.pending.get(path);
+  if (prev && prev.group) {
+    for (const [k, v] of S.pending) if (v.group === prev.group) S.pending.delete(k);
+  }
+}
 function queuePut(path, data, label, why) {
+  clearGroupOf(path);
   const bytes = typeof data === "string" ? enc.encode(data) : data;
   S.pending.set(path, { bytes, label, why });
   renderAllViews();
 }
-function queueDel(path, label, why) { S.pending.set(path, { del: true, label, why }); renderAllViews(); }
+function queueDel(path, label, why) { clearGroupOf(path); S.pending.set(path, { del: true, label, why }); renderAllViews(); }
 // A move is two changes (write the new letter, delete the old): undo both together
 function unqueue(path) {
   const g = S.pending.get(path) && S.pending.get(path).group;
@@ -1127,6 +1175,7 @@ const inLib = (text) => loadLib().some((p) => p.text === text);
 function putPattern(L, text, label) {
   const dev = S.patterns[L];
   if (dev && !inLib(dev.text) && !confirm(`Slot ${L} has a pattern that isn't in your library. Replace it anyway?`)) return;
+  clearGroupOf(patternPath(L));
   const updated = withSlot(text, L);
   const group = `put-${L}`;
   S.pending.set(patternPath(L), { bytes: enc.encode(updated), label: label || `Pattern ${L}`, why: "pattern", group });
@@ -1183,6 +1232,8 @@ function renderSlots() {
         btn("↓", () => download(`pattern_${L.toLowerCase()}.txt`, enc.encode(dev.text)), { cls: "sm", title: "Download", device: false }),
         slotPicker("Move…", (to) => {
           if (slotState(to).text && !confirm(`Replace the pattern in ${to}?`)) return;
+          clearGroupOf(patternPath(to));
+          clearGroupOf(patternPath(L));
           const group = `move-${L}-${to}`;
           const moved = withSlot(dev.text, to);
           S.pending.set(patternPath(to), { bytes: enc.encode(moved), label: `Pattern ${L} → ${to}`, why: "pattern", group });
@@ -1193,6 +1244,7 @@ function renderSlots() {
         }, L),
         btn("✕", () => {
           if (!inLib(dev.text) && confirm(`Pattern ${L} isn't in your browser library yet. Save a copy there before removing it from the device?`)) addToLib(dev.text, L);
+          clearGroupOf(patternPath(L));
           const group = `del-${L}`;
           S.pending.set(patternPath(L), { del: true, label: `Pattern ${L}`, why: "pattern", group });
           syncActiveSessionForSlot(L, null, group, `Pattern ${L}`);
@@ -1613,10 +1665,20 @@ function renderViewer() {
 let followTimer = null;
 function setFollow(on) {
   clearInterval(followTimer); followTimer = null;
-  if (on) followTimer = setInterval(async () => {
+  if (!on) return;
+  followTimer = setInterval(async () => {
     if (!S.port || S.busy || S.tab !== "logs" || !S.logSel || document.hidden) return;
+    const port = S.port, sel = S.logSel;
     S.busy = true;
-    try { S.logText = await getText(`${LOG_DIR}/${S.logSel}`); renderViewer(); } catch {} finally { S.busy = false; }
+    try {
+      const text = await getText(`${LOG_DIR}/${sel}`);
+      if (S.port === port && S.logSel === sel) {
+        S.logText = text;
+        renderViewer();
+      }
+    } catch {} finally {
+      if (S.port === port) S.busy = false;
+    }
   }, 3000);
 }
 
@@ -1679,12 +1741,22 @@ async function loadRefs(force) {
   try {
     if (kind === "branches") {
       const [branches, pulls] = await Promise.all([gh("branches?per_page=100"), gh("pulls?state=open&per_page=50").catch(() => [])]);
-      const prOf = new Map(pulls.map((p) => [p.head.ref, p]));
+      const prOf = new Map(pulls.filter((p) => p.head.repo && p.head.repo.full_name === REPO).map((p) => [p.head.ref, p]));
       GH.lists.branches = branches.map((b) => ({ ref: b.name, sha: b.commit.sha, title: b.name, pr: prOf.get(b.name) }))
         .sort((a, b) => (b.ref === "main") - (a.ref === "main") || a.ref.localeCompare(b.ref));
     } else if (kind === "pulls") {
       const pulls = await gh("pulls?state=open&per_page=50");
-      GH.lists.pulls = pulls.map((p) => ({ ref: p.head.repo && p.head.repo.full_name !== REPO ? p.head.sha : p.head.ref, sha: p.head.sha, title: `#${p.number} ${p.title}`, sub: `${p.head.ref} · ${p.user.login} · updated ${fmtAgo(Date.parse(p.updated_at))}`, fork: p.head.repo && p.head.repo.full_name !== REPO ? p.head.repo.full_name : null, pr: p }));
+      GH.lists.pulls = pulls.map((p) => {
+        const isFork = !p.head.repo || p.head.repo.full_name !== REPO;
+        return {
+          ref: isFork ? p.head.sha : p.head.ref,
+          sha: p.head.sha,
+          title: `#${p.number} ${p.title}`,
+          sub: `${p.head.ref} · ${p.user.login} · updated ${fmtAgo(Date.parse(p.updated_at))}`,
+          fork: isFork ? (p.head.repo ? p.head.repo.full_name : "deleted fork") : null,
+          pr: p,
+        };
+      });
     } else if (kind === "tags") {
       const rels = await gh("releases?per_page=30");
       GH.lists.tags = rels.map((r) => ({ ref: r.tag_name, title: r.name || r.tag_name, sub: `${r.tag_name}${r.prerelease ? " · pre-release" : ""} · ${fmtAgo(Date.parse(r.published_at || r.created_at))}`, release: r }));
@@ -2018,25 +2090,37 @@ function makeZip(files) {
   return new Blob([...parts, ...central, new Uint8Array(e.buffer)]);
 }
 function readZip(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 22) throw new Error("not a zip file");
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let eocd = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--)
     if (v.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   if (eocd < 0) throw new Error("not a zip file");
   const count = v.getUint16(eocd + 10, true);
+  const cdSize = v.getUint32(eocd + 12, true);
   let p = v.getUint32(eocd + 16, true);
+  if (p > bytes.length || cdSize > bytes.length - p) throw new Error("damaged zip");
+  const cdEnd = p + cdSize;
   const out = [];
   for (let k = 0; k < count; k++) {
-    if (v.getUint32(p, true) !== 0x02014b50) throw new Error("damaged zip");
-    const method = v.getUint16(p + 10, true), csize = v.getUint32(p + 20, true);
+    if (p + 46 > cdEnd || v.getUint32(p, true) !== 0x02014b50) throw new Error("damaged zip");
+    const method = v.getUint16(p + 10, true);
+    const wantCrc = v.getUint32(p + 16, true);
+    const csize = v.getUint32(p + 20, true), usize = v.getUint32(p + 24, true);
     const nlen = v.getUint16(p + 28, true), xlen = v.getUint16(p + 30, true), clen = v.getUint16(p + 32, true);
     const local = v.getUint32(p + 42, true);
+    if (p + 46 + nlen + xlen + clen > cdEnd) throw new Error("damaged zip");
     const name = dec.decode(bytes.subarray(p + 46, p + 46 + nlen));
     p += 46 + nlen + xlen + clen;
     if (name.endsWith("/")) continue;
     if (method !== 0) throw new Error(`${name} is compressed; use a backup made by this page`);
+    if (csize !== usize) throw new Error(`damaged zip entry (${name})`);
+    if (local + 30 > bytes.length || v.getUint32(local, true) !== 0x04034b50) throw new Error(`damaged zip entry (${name})`);
     const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
-    out.push({ name, bytes: bytes.slice(start, start + csize) });
+    if (start > bytes.length || csize > bytes.length - start) throw new Error(`truncated zip entry (${name})`);
+    const data = bytes.slice(start, start + csize);
+    if (crc32(data) !== wantCrc) throw new Error(`checksum mismatch in zip (${name})`);
+    out.push({ name, bytes: data });
   }
   return out;
 }
@@ -2107,7 +2191,7 @@ async function connect() {
     S.port = port;
     S.reader = port.readable.getReader();
     S.writer = port.writable.getWriter();
-    S.rx = new Uint8Array(0);
+    rxReset();
     S.pendingRead = null;
     log("Connected", "ok");
     renderAllViews();
@@ -2123,9 +2207,12 @@ async function connect() {
   }
 }
 async function disconnect() {
+  setFollow(false);
+  $("logfollow").checked = false;
   try { if (S.reader) { await S.reader.cancel(); S.reader.releaseLock(); } } catch {}
   try { if (S.writer) S.writer.releaseLock(); } catch {}
   try { if (S.port) await S.port.close(); } catch {}
+  rxReset();
   Object.assign(S, { port: null, reader: null, writer: null, pendingRead: null, busy: false, hello: null, build: null, saves: [], exports: [], confFiles: [], logFiles: [],
     patterns: {}, files: {}, logSel: null, logText: "", logSummary: null, fsDir: "", fsItems: [] });
   S.pending.clear();
@@ -2240,9 +2327,14 @@ $("backupfile").onchange = async (e) => {
     }
   } catch (err) { log(`Import failed: ${err.message}`, "bad"); return; }
   if (!files.length) { log("Nothing to restore in that file", "bad"); return; }
-  await DB.put({ id: `${Date.now()}`, created: Date.now(), label: `Imported ${picked.map((f) => f.name).join(", ")}`.slice(0, 80), auto: false, files });
-  log(`Imported ${files.length} files as a backup`, "ok");
-  loadBackups();
+  try {
+    await DB.put({ id: `${Date.now()}`, created: Date.now(), label: `Imported ${picked.map((f) => f.name).join(", ")}`.slice(0, 80), auto: false, files });
+    log(`Imported ${files.length} files as a backup`, "ok");
+    loadBackups();
+  } catch (err) {
+    log(`Couldn't save backup in this browser: ${err.message}`, "bad");
+    toastMsg(`Couldn't save backup: ${err.message}`, "bad");
+  }
 };
 $("opt-backup-apply").onchange = (e) => opt.set("backupBeforeApply", e.target.checked);
 $("resetsaves").onclick = async () => {
