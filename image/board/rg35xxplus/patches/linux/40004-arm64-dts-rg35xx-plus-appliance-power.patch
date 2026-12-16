@@ -4,9 +4,9 @@ Subject: [PATCH] arm64: dts: allwinner: rg35xx-plus: appliance power optimizatio
 Trim unused handheld peripherals and add lower Mali-G31 GPU OPPs for the
 dedicated Pockimusi appliance image:
 
-- Disable RTL8821CS Wi-Fi SDIO (&mmc1, removing keep-power-in-suspend) and
-  &wifi_pwrseq so the wireless radio rails stay powered off (including during
-  s2idle sleep).
+- Disable RTL8821CS Wi-Fi SDIO (&mmc1, removing keep-power-in-suspend),
+  &wifi_pwrseq, and Bluetooth (&uart1) so the wireless radio rails stay
+  powered off (including during s2idle sleep).
 - Disable HDMI (&hdmi) and the second SD card slot controller (&mmc2) to
   eliminate unused clocks, probing, and card-detect polling (reg_vcc3v3_mmc2
   stays always-on per patch 20159 to avoid back-powering an inserted card).
@@ -53,20 +53,28 @@ dedicated Pockimusi appliance image:
  &mmc2 {
 --- a/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-plus.dts
 +++ b/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-plus.dts
-@@ -33,8 +33,16 @@
- 		reg = <0x51>;
- 		#clock-cells = <0>;
+@@ -23,6 +23,7 @@
+ 		pinctrl-names = "default";
+ 		post-power-on-delay-ms = <200>;
+ 		reset-gpios = <&pio 6 18 GPIO_ACTIVE_LOW>; /* PG18 */
++		status = "disabled";
  	};
  };
  
-+&wifi_pwrseq {
+@@ -51,7 +52,7 @@
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&uart1_pins>, <&uart1_rts_cts_pins>;
+ 	uart-has-rtscts;
+-	status = "okay";
 +	status = "disabled";
-+};
+ 
+ 	bluetooth {
+ 		compatible = "realtek,rtl8821cs-bt", "realtek,rtl8723bs-bt";
+@@ -60,3 +61,7 @@
+ 		host-wake-gpios = <&pio 6 16 GPIO_ACTIVE_HIGH>; /* PG16 */
+ 	};
+ };
 +
 +&mmc2 {
 +	status = "disabled";
 +};
-+
- /* Bluetooth RTL8821CS */
- &uart1 {
- 	pinctrl-names = "default";
