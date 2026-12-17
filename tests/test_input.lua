@@ -90,4 +90,34 @@ return {
         frames(I, 1)
         H.falsy(I:isRecording(), "L2 + R2 = erase, not record")
     end },
+
+    { "digital-only gamepad (axisCount == 0) still reads L2/R2 triggers", function()
+        local I = H.fresh().Input
+        local axes = { triggerleft = 0, triggerright = 0, leftx = 0, lefty = 0 }
+        local pad = {
+            isGamepad = function() return true end,
+            getAxisCount = function() return 0 end,
+            isGamepadDown = function() return false end,
+            getGamepadAxis = function(_, name) return axes[name] or 0 end,
+        }
+        love.joystick = { getJoysticks = function() return { pad } end }
+        I:refreshJoysticks()
+
+        axes.triggerleft = 1.0
+        frames(I, 1)
+        H.truthy(I.pressed.L2, "L2 pressed on digital-only gamepad")
+        H.truthy(I.down.L2, "L2 down on digital-only gamepad")
+        H.truthy(I:isRecording(), "L2 triggers recording on digital-only gamepad")
+
+        axes.triggerright = 1.0
+        frames(I, 1)
+        H.truthy(I.pressed.R2, "R2 pressed on digital-only gamepad")
+        H.truthy(I.down.R2, "R2 down on digital-only gamepad")
+
+        axes.triggerleft = 0
+        axes.triggerright = 0
+        frames(I, 1)
+        H.truthy(I.released.L2, "L2 released")
+        H.truthy(I.released.R2, "R2 released")
+    end },
 }

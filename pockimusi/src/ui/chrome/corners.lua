@@ -78,7 +78,7 @@ end
 -- TEST: TOASTS = QUIET. Toasts that only say what the corners or the floor
 -- show already stay off the floor; the corners answer in their place (the L2
 -- cell flashes on a latch and shows what a take kept; SELECT pulses at boot)
-Chrome.QUIET_TOASTS = { "^%[REC%] RECORD LATCHED", "^COUNT%-IN:", "^RECORD STOPPED", "^READY %- TAP %[SELECT%]" }
+Chrome.QUIET_TOASTS = { "[REC] RECORD LATCHED", "COUNT-IN:", "RECORD STOPPED", "READY - TAP [SELECT]" }
 Chrome.QUIET_FLASH = 0.5        -- seconds the L2 cell flashes after a latch
 Chrome.QUIET_RESULT = 1.5       -- seconds it shows what the take kept
 function Chrome:quietToasts()
@@ -755,9 +755,10 @@ function Chrome:floorSkipsToast()
     local text = Looper.toastText or ""
     if self:readToast(text, Config.COLORS.TEXT) == "track" then return true end
     if self:quietToasts() then
-        local patterns = self.QUIET_TOASTS
-        for i = 1, #patterns do
-            if text:find(patterns[i]) then return true end
+        local prefixes = self.QUIET_TOASTS
+        for i = 1, #prefixes do
+            local p = prefixes[i]
+            if text:sub(1, #p) == p then return true end
         end
     end
     return false

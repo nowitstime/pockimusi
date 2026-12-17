@@ -59,6 +59,11 @@ static _Atomic int g_rt_prio = -1;
  * 2 opened, 3 failed. g_open_ms: how long the open took. */
 static _Atomic int g_open_state = 0;
 static _Atomic int g_open_ms = 0;
+/* Callback progress watchdog (detects stalled ALSA poll/dmix after s2idle). */
+static _Atomic uint64_t g_cb_ticks = 0;
+static uint64_t g_last_cb_ticks = 0;
+static ma_timer g_stall_timer;
+static int g_stall_timer_ready = 0;
 
 #ifdef POCKI_RT_AUDIO
 /* Once per device, from the audio thread itself: ask for SCHED_FIFO so the
@@ -106,6 +111,7 @@ static ma_context *pocki_context(void) {
 static void pocki_ma_callback(ma_device *pDevice, void *pOutput, const void *pInput, ma_uint32 frameCount) {
     (void)pDevice;
     (void)pInput;
+    atomic_fetch_add_explicit(&g_cb_ticks, 1, memory_order_relaxed);
 #ifdef POCKI_RT_AUDIO
     if (atomic_load_explicit(&g_rt_prio, memory_order_relaxed) < 0) pocki_try_realtime();
 #endif
@@ -387,6 +393,7 @@ void pocki_host_stop(void) {
     atomic_store_explicit(&g_stopping, 1, memory_order_release);
     atomic_store_explicit(&g_need_restart, 0, memory_order_release);
     g_retry_countdown = 0u;
+    g_stall_timer_ready = 0;
 #ifdef POCKI_RT_AUDIO
     pocki_snd_watch_close();
 #endif
@@ -422,19 +429,50 @@ int pocki_host_poll(void) {
                 ma_device_uninit(&g_device);
                 atomic_store_explicit(&g_running, 0, memory_order_release);
                 g_retry_countdown = 0u;
+                g_stall_timer_ready = 0;
                 return pocki_host_open(eng, g_sample_rate, g_period_frames);
             }
         }
 #endif
-        if (!atomic_exchange(&g_need_restart, 0)) return 0;
-        /* Try lightweight start first; if rerouted/lost, tear down and reopen */
-        if (ma_device_is_started(&g_device)) return 1;
-        if (ma_device_start(&g_device) == MA_SUCCESS) return 1;
+        /* Watchdog: if the OS audio callback stops firing (e.g. ALSA/dmix
+         * timer stuck in SNDRV_PCM_STATE_SUSPENDED after s2idle), force a
+         * full device teardown and reopen. */
+        uint64_t ticks = atomic_load_explicit(&g_cb_ticks, memory_order_relaxed);
+        int stalled = 0;
+        if (!g_stall_timer_ready || ticks != g_last_cb_ticks) {
+            g_last_cb_ticks = ticks;
+            ma_timer_init(&g_stall_timer);
+            g_stall_timer_ready = 1;
+        } else if (ma_timer_get_time_in_seconds(&g_stall_timer) >= 0.75) {
+            stalled = 1;
+        }
+
+        int need_restart = atomic_exchange(&g_need_restart, 0);
+        const int is_alsa = g_device.pContext && g_device.pContext->backend == ma_backend_alsa;
+        if (!stalled && ma_device_is_started(&g_device)) {
+            if (!need_restart) return 0;
+            /* Desktop backends (CoreAudio, WASAPI, PulseAudio...) reroute in
+             * place and keep running: leave them be, as before, instead of
+             * tearing the device down on every default-device change. */
+            if (!is_alsa) return 1;
+        }
+
+        /* On ALSA (where s2idle leaves PCM handles in SNDRV_PCM_STATE_SUSPENDED
+         * and lightweight ma_device_start() can succeed into a dead poll() loop),
+         * or whenever the callback stalled or ma_worker_thread raced its stopped
+         * notification ahead of state=stopped, always tear down and reopen. */
+        if (!stalled && !is_alsa && !ma_device_is_started(&g_device)) {
+            if (ma_device_start(&g_device) == MA_SUCCESS) {
+                g_stall_timer_ready = 0;
+                return 1;
+            }
+        }
 
         atomic_store_explicit(&g_stopping, 1, memory_order_release);
         ma_device_uninit(&g_device);
         atomic_store_explicit(&g_running, 0, memory_order_release);
         g_retry_countdown = 0u;
+        g_stall_timer_ready = 0;
     }
 
     /* Device is down while host wants audio: retry reopen with short backoff
@@ -444,6 +482,7 @@ int pocki_host_poll(void) {
         return 0;
     }
     if (pocki_host_open(eng, g_sample_rate, g_period_frames)) {
+        g_stall_timer_ready = 0;
         return 1;
     }
     g_retry_countdown = 15u;
