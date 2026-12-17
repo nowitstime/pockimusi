@@ -448,16 +448,20 @@ int pocki_host_poll(void) {
         }
 
         int need_restart = atomic_exchange(&g_need_restart, 0);
-        if (!need_restart && !stalled && ma_device_is_started(&g_device)) {
-            return 0;
+        const int is_alsa = g_device.pContext && g_device.pContext->backend == ma_backend_alsa;
+        if (!stalled && ma_device_is_started(&g_device)) {
+            if (!need_restart) return 0;
+            /* Desktop backends (CoreAudio, WASAPI, PulseAudio...) reroute in
+             * place and keep running: leave them be, as before, instead of
+             * tearing the device down on every default-device change. */
+            if (!is_alsa) return 1;
         }
 
         /* On ALSA (where s2idle leaves PCM handles in SNDRV_PCM_STATE_SUSPENDED
          * and lightweight ma_device_start() can succeed into a dead poll() loop),
          * or whenever the callback stalled or ma_worker_thread raced its stopped
          * notification ahead of state=stopped, always tear down and reopen. */
-        if (!stalled && !ma_device_is_started(&g_device) &&
-            g_device.pContext && g_device.pContext->backend != ma_backend_alsa) {
+        if (!stalled && !is_alsa && !ma_device_is_started(&g_device)) {
             if (ma_device_start(&g_device) == MA_SUCCESS) {
                 g_stall_timer_ready = 0;
                 return 1;
