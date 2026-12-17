@@ -324,6 +324,31 @@ static void set_speaker_enabled(int enabled)
 		snd_mixer_selem_set_playback_switch_all(e, enabled ? 1 : 0);
 }
 
+static void set_switch(const char *name, int on)
+{
+	snd_mixer_elem_t *e = mixer_elem(name);
+	if (e && snd_mixer_selem_has_playback_switch(e))
+		snd_mixer_selem_set_playback_switch_all(e, on ? 1 : 0);
+}
+
+static int read_headphones_inserted(int fd);
+
+/* Mute (1) the whole codec path for sleep, or (0) put it back as it was:
+ * DAC on, Line Out on unless the volume is 0, Speaker off while headphones
+ * are in. */
+static void set_codec_muted(int muted)
+{
+	if (muted) {
+		set_switch("DAC", 0);
+		set_switch(VOL_CTL, 0);
+		set_switch(SPK_CTL, 0);
+		return;
+	}
+	set_switch("DAC", 1);
+	apply_volume();
+	set_speaker_enabled(!read_headphones_inserted(hp_fd));
+}
+
 /* Headphones in: turn the "Speaker" pin off. The codec then drops the
  * amplifier's PA GPIO and the sound goes to the jack (kernel patch 40003
  * keeps the jack's supply, cldo1, on; without it the jack went silent). */
@@ -611,14 +636,19 @@ static void enter_sleep(void)
 		fprintf(stderr, "pocki-powerd: updater busy, skipping sleep\n");
 		return;
 	}
+	/* Screen off and sound muted first, before anything that can take time
+	 * (the sync below, then the kernel freezing tasks). Once the audio thread
+	 * is frozen the codec's DMA keeps replaying the last buffer until the
+	 * device suspends, which was a loud buzz for about half a second, and the
+	 * app's frozen last frame stayed on screen meanwhile. Muting the DAC and
+	 * Line Out silences the jack too, not only the speaker. */
+	apply_brightness_level(0);
+	set_codec_muted(1);
 	fprintf(stderr, "pocki-powerd: entering s2idle sleep\n");
 	fflush(stderr);
 	save_settings();
 	copy_live_logs();   /* a hang in sleep or resume still leaves these */
 	sync();
-
-	apply_brightness_level(0);
-	set_speaker_enabled(0); /* mute speaker amp cleanly before suspend */
 	write_str("/sys/power/pm_async", "0\n");
 
 	for (;;) {
@@ -663,7 +693,7 @@ static void enter_sleep(void)
 	last_activity_ms = now_ms();
 	woke_at_ms = last_activity_ms;
 	apply_brightness();
-	set_speaker_enabled(!read_headphones_inserted(hp_fd));
+	set_codec_muted(0);
 	check_usb_card();
 }
 
