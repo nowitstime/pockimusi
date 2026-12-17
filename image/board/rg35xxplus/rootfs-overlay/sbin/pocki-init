@@ -87,6 +87,13 @@ else
   PERSIST_LOGDIR=$DATA/logs
 fi
 mkdir -p "$LOGDIR" "$PERSIST_LOGDIR" "$DATA/conf"
+# Keep the last run's logs as previous-*.txt: pocki-powerd copies the live logs
+# to the card every minute, which would otherwise overwrite the logs of a run
+# that ended in a freeze or a hard power-off before anyone could read them.
+for lf in "$PERSIST_LOGDIR"/*.txt; do
+  case "${lf##*/}" in previous-*) continue ;; esac
+  [ -f "$lf" ] && mv -f "$lf" "$PERSIST_LOGDIR/previous-${lf##*/}" 2>/dev/null
+done
 LOG=$LOGDIR/boot.txt
 [ -f /tmp/fsck.txt ] && cp /tmp/fsck.txt "$PERSIST_LOGDIR/fsck.txt"
 flush_logs() {

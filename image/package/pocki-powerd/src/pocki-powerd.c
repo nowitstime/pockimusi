@@ -48,6 +48,7 @@
 #include <string.h>
 #include <sys/inotify.h>
 #include <sys/mount.h>
+#include <sys/stat.h>
 #include <sys/reboot.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -65,6 +66,7 @@
 #define IDLE_DIM_BRIGHTNESS 10      /* percent while dimmed */
 #define SLEEP_AUTO_OFF_SEC 1800LL   /* auto-poweroff after 30 min in s2idle */
 #define BATTERY_POLL_MS 30000LL     /* battery check cadence */
+#define LOG_PERSIST_MS 60000LL      /* copy changed live logs to the card */
 #define SAVE_DEBOUNCE_MS 3000LL     /* coalesce rapid vol/brightness writes */
 #define USB_SETTLE_MS 1000LL        /* follow-up scan after /dev/snd event */
 
@@ -94,6 +96,7 @@ static long long last_activity_ms;   /* last key/input event (for 60 s auto-dim)
 static long long woke_at_ms;         /* last s2idle resume (debounce bouncy power wake) */
 static long long last_change_ms;     /* last vol/brightness change (for save debounce) */
 static long long last_battery_ms;    /* last battery check */
+static long long last_log_copy_ms;   /* last copy of /run/logs to the card */
 static long long usb_settle_at;      /* deferred USB card re-check, or 0 */
 
 static long long now_ms(void)
@@ -427,9 +430,10 @@ static pid_t find_love(void)
 	return find_proc("love");
 }
 
-/* Live logs sit in tmpfs (/run/logs, see pocki-init); when we power off
- * without PID 1 (no LÖVE to wait on), copy them to the data partition first
- * so they survive like on a normal shutdown. Best effort. */
+/* Live logs sit in tmpfs (/run/logs, see pocki-init). Copy them to the data
+ * partition (only the files that changed since the last copy) and fsync them,
+ * so a hard freeze or a hang in sleep still leaves the last minute of logs on
+ * the card instead of losing the whole session. Best effort. */
 static void copy_live_logs(void)
 {
 	char src[320], dst[320], buf[4096];
@@ -441,12 +445,18 @@ static void copy_live_logs(void)
 		return;
 	}
 	while ((e = readdir(d))) {
+		struct stat ss, ds;
 		int in, out;
 		ssize_t r;
 		if (e->d_name[0] == '.')
 			continue;
 		snprintf(src, sizeof(src), "/run/logs/%s", e->d_name);
 		snprintf(dst, sizeof(dst), "%s/logs/%s", data_dir, e->d_name);
+		if (stat(src, &ss) != 0 || !S_ISREG(ss.st_mode))
+			continue;
+		if (stat(dst, &ds) == 0 && ds.st_size == ss.st_size &&
+		    ds.st_mtime >= ss.st_mtime)
+			continue;   /* unchanged since the last copy */
 		in = open(src, O_RDONLY | O_CLOEXEC);
 		if (in < 0)
 			continue;
@@ -455,6 +465,7 @@ static void copy_live_logs(void)
 			while ((r = read(in, buf, sizeof(buf))) > 0)
 				if (write(out, buf, (size_t)r) != r)
 					break;
+			fsync(out);
 			close(out);
 		}
 		close(in);
@@ -603,6 +614,7 @@ static void enter_sleep(void)
 	fprintf(stderr, "pocki-powerd: entering s2idle sleep\n");
 	fflush(stderr);
 	save_settings();
+	copy_live_logs();   /* a hang in sleep or resume still leaves these */
 	sync();
 
 	apply_brightness_level(0);
@@ -643,6 +655,7 @@ static void enter_sleep(void)
 
 	fprintf(stderr, "pocki-powerd: woke after %lld s\n", t_after - t_before);
 	fflush(stderr);
+	last_log_copy_ms = 0;   /* copy on the next loop, with the wake line */
 	dimmed = 0;
 	sleep_requested = 0;
 	power_down_at = 0;
@@ -734,6 +747,8 @@ static int next_timeout(void)
 		due = last_change_ms + SAVE_DEBOUNCE_MS;
 	if (!dimmed && brightness > IDLE_DIM_BRIGHTNESS && last_activity_ms + IDLE_DIM_MS < due)
 		due = last_activity_ms + IDLE_DIM_MS;
+	if (last_log_copy_ms + LOG_PERSIST_MS < due)
+		due = last_log_copy_ms + LOG_PERSIST_MS;
 	if (snd_inotify_fd < 0 && now + 1000 < due)
 		due = now + 1000; /* fallback if /dev/snd inotify unavailable */
 	return due > now ? (int)(due - now) : 0;
@@ -766,6 +781,10 @@ static void run_timers(void)
 	if ((now - last_battery_ms) >= BATTERY_POLL_MS) {
 		last_battery_ms = now;
 		check_battery();
+	}
+	if ((now - last_log_copy_ms) >= LOG_PERSIST_MS) {
+		last_log_copy_ms = now;
+		copy_live_logs();
 	}
 }
 
@@ -840,6 +859,8 @@ int main(int argc, char **argv)
 
 	last_activity_ms = now_ms();
 	last_battery_ms = last_activity_ms - BATTERY_POLL_MS;
+	/* first copy 20 s in, once pocki-init has written boot.txt */
+	last_log_copy_ms = last_activity_ms - LOG_PERSIST_MS + 20000;
 	init_codec_mixer();
 	load_settings();
 	apply_volume();
