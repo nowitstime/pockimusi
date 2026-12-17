@@ -165,17 +165,16 @@ apply_timezone() {
 apply_governor() {
   GOV=schedutil
   [ -f "$DATA/conf/governor.txt" ] && GOV=$(tr -d ' \r\n' < "$DATA/conf/governor.txt")
-  # With CONFIG_UCLAMP_TASK=y, cap RT audio thread's minimum schedutil clamp to
-  # ~31% (320/1024) instead of 1024 so ALSA callbacks don't pin all cores to 1.5 GHz
-  [ "$GOV" = schedutil ] && echo 320 > /proc/sys/kernel/sched_util_clamp_min_rt_default 2>/dev/null
   for p in /sys/devices/system/cpu/cpufreq/policy*; do
     echo "$GOV" > "$p/scaling_governor" 2>/dev/null
-    # Allow scaling down to H700's 480 MHz floor under schedutil for battery life
-    if [ "$GOV" = schedutil ]; then
-      for f in $(cat "$p/scaling_available_frequencies" 2>/dev/null); do
-        [ "$f" -ge 480000 ] && { echo "$f" > "$p/scaling_min_freq"; break; }
-      done
-    fi
+    # A floor of about 1 GHz under schedutil, so the UI thread never crawls
+    # (the audio thread is real-time, which schedutil already runs at max).
+    # Don't lower it: with a 480 MHz floor (and the RT util clamp at 320) the
+    # handheld went to a black screen and hung 15-60 s after launch, right
+    # after this runs and the CPUs can step down through the low OPPs.
+    [ "$GOV" = schedutil ] && for f in $(cat "$p/scaling_available_frequencies" 2>/dev/null); do
+      [ "$f" -ge 1000000 ] && { echo "$f" > "$p/scaling_min_freq"; break; }
+    done
   done
   # Keep all 4 CPUs online: dynamically offlining cpu3 via PSCI CPU_OFF on H700
   # without Crust SCP can destabilize subsequent s2idle sleep/wake cycles.
