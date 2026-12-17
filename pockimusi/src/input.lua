@@ -149,21 +149,22 @@ function Input:update(dt)
     local list = self.BUTTON_LIST
     local dtEff = dt or 0.016
 
-    -- Sample analog axes at most once per joystick per frame (and skip entirely
-    -- on digital-only handheld gamepads like RG35XX Plus where axisCount == 0).
+    -- Sample analog sticks only on gamepads with axes, but always poll triggers:
+    -- digital-only handhelds (like RG35XX Plus, axisCount == 0) map L2/R2 to
+    -- SDL GameController lefttrigger/righttrigger buttons read via getGamepadAxis.
     local axLeft, axRight, axUp, axDown, axL2, axR2 = false, false, false, false, false, false
     if pads then
         for p = 1, #pads do
             local entry = pads[p]
+            local js = entry.js
             if entry.hasAxes then
-                local js = entry.js
                 local lx = js:getGamepadAxis("leftx")
                 if lx < -0.45 then axLeft = true elseif lx > 0.45 then axRight = true end
                 local ly = js:getGamepadAxis("lefty")
                 if ly < -0.45 then axUp = true elseif ly > 0.45 then axDown = true end
-                if js:getGamepadAxis("triggerleft") > 0.45 then axL2 = true end
-                if js:getGamepadAxis("triggerright") > 0.45 then axR2 = true end
             end
+            if js:getGamepadAxis("triggerleft") > 0.45 then axL2 = true end
+            if js:getGamepadAxis("triggerright") > 0.45 then axR2 = true end
         end
     end
 

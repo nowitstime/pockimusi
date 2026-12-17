@@ -91,6 +91,7 @@ static long long held_next;          /* when the next software repeat is due */
 static int kernel_repeats;           /* the kernel sent value=2: no software repeat */
 static long long power_down_at;      /* when the power key went down, or 0 */
 static long long last_activity_ms;   /* last key/input event (for 60 s auto-dim) */
+static long long woke_at_ms;         /* last s2idle resume (debounce bouncy power wake) */
 static long long last_change_ms;     /* last vol/brightness change (for save debounce) */
 static long long last_battery_ms;    /* last battery check */
 static long long usb_settle_at;      /* deferred USB card re-check, or 0 */
@@ -313,15 +314,20 @@ static void check_usb_card(void)
 	apply_usb_volume();
 }
 
+static void set_speaker_enabled(int enabled)
+{
+	snd_mixer_elem_t *e = mixer_elem(SPK_CTL);
+	if (e && snd_mixer_selem_has_playback_switch(e))
+		snd_mixer_selem_set_playback_switch_all(e, enabled ? 1 : 0);
+}
+
 /* Headphones in: turn the "Speaker" pin off. The codec then drops the
  * amplifier's PA GPIO and the sound goes to the jack (kernel patch 40003
  * keeps the jack's supply, cldo1, on; without it the jack went silent). */
 static void apply_speaker(int headphones)
 {
-	snd_mixer_elem_t *e = mixer_elem(SPK_CTL);
 	fprintf(stderr, "pocki-powerd: headphones %s\n", headphones ? "in" : "out");
-	if (e && snd_mixer_selem_has_playback_switch(e))
-		snd_mixer_selem_set_playback_switch_all(e, !headphones);
+	set_speaker_enabled(!headphones);
 }
 
 /* Pockimusi polls this to show its volume/brightness pop-up */
@@ -595,11 +601,12 @@ static void enter_sleep(void)
 		return;
 	}
 	fprintf(stderr, "pocki-powerd: entering s2idle sleep\n");
+	fflush(stderr);
 	save_settings();
 	sync();
 
 	apply_brightness_level(0);
-	apply_speaker(1); /* mute speaker amp cleanly before suspend */
+	set_speaker_enabled(0); /* mute speaker amp cleanly before suspend */
 	write_str("/sys/power/pm_async", "0\n");
 
 	for (;;) {
@@ -635,12 +642,15 @@ static void enter_sleep(void)
 	}
 
 	fprintf(stderr, "pocki-powerd: woke after %lld s\n", t_after - t_before);
+	fflush(stderr);
 	dimmed = 0;
+	sleep_requested = 0;
 	power_down_at = 0;
 	held_key = 0;
 	last_activity_ms = now_ms();
-	apply_speaker(read_headphones_inserted(hp_fd));
+	woke_at_ms = last_activity_ms;
 	apply_brightness();
+	set_speaker_enabled(!read_headphones_inserted(hp_fd));
 	check_usb_card();
 }
 
@@ -687,7 +697,9 @@ static void on_key(int code, int value)
 		if (value == 1) {
 			power_down_at = now_ms();
 		} else if (value == 0) {
-			if (power_down_at && (now_ms() - power_down_at) < POWER_HOLD_MS)
+			long long now = now_ms();
+			if (power_down_at && (now - power_down_at) < POWER_HOLD_MS &&
+			    (!woke_at_ms || (now - woke_at_ms) >= 500))
 				sleep_requested = 1;
 			power_down_at = 0;
 		}

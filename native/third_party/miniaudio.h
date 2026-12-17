@@ -28359,6 +28359,9 @@ static ma_result ma_device_wait__alsa(ma_device* pDevice, ma_snd_pcm_t* pPCM, st
             } else if (state == MA_SND_PCM_STATE_DISCONNECTED) {
                 /* Pockimusi: the card is gone (USB unplugged); don't spin on it. */
                 return MA_NO_DEVICE;
+            } else if (state == MA_SND_PCM_STATE_SUSPENDED) {
+                /* Pockimusi: ALSA suspended across s2idle/sleep; exit loop so host reopens cleanly. */
+                return MA_ERROR;
             } else {
                 ma_log_postf(ma_device_get_log(pDevice), MA_LOG_LEVEL_WARNING, "[ALSA] POLLERR detected. status = %d\n", ((ma_snd_pcm_state_proc)pDevice->pContext->alsa.snd_pcm_state)(pPCM));
             }
@@ -42587,6 +42590,11 @@ MA_API void ma_device_uninit(ma_device* pDevice)
 
     /* Wake up the worker thread and wait for it to properly terminate. */
     if (!ma_context_is_backend_asynchronous(pDevice->pContext)) {
+        /* Pockimusi: wake any synchronous backend blocked in poll() (e.g. ALSA
+           after s2idle) before joining the worker thread, or uninit deadlocks. */
+        if (pDevice->pContext->callbacks.onDeviceDataLoopWakeup != NULL) {
+            pDevice->pContext->callbacks.onDeviceDataLoopWakeup(pDevice);
+        }
         ma_event_signal(&pDevice->wakeupEvent);
         ma_thread_wait(&pDevice->thread);
     }

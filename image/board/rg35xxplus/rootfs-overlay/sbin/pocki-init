@@ -12,7 +12,6 @@ mount -t tmpfs tmp /tmp
 mount -t tmpfs run /run
 T0=$(cut -d' ' -f1 /proc/uptime)
 # Batch SD card dirty writebacks to reduce flash wakeups and wear
-echo 5 > /proc/sys/vm/laptop_mode 2>/dev/null
 echo 3000 > /proc/sys/vm/dirty_writeback_centisecs 2>/dev/null
 echo 6000 > /proc/sys/vm/dirty_expire_centisecs 2>/dev/null
 echo performance > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null
@@ -20,8 +19,9 @@ echo performance > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/
 # init carries on (sequential reads beat page faults from squashfs)
 cat /usr/lib/libgallium-*.so /usr/lib/liblove-11.5.so /usr/lib/libSDL2-2.0.so.0* \
     /usr/lib/libluajit-5.1.so.2* /usr/lib/libstdc++.so.6* /usr/bin/love > /dev/null 2>&1 &
-# GPU: at most 600 MHz, like ROCKNIX on the H700 (the 648 MHz point is an
-# overclock there)
+# GPU: stay in ROCKNIX's proven 420-600 MHz range (the 648 MHz point is an
+# overclock, and lower 216/312 MHz OPPs can destabilize Panfrost devfreq)
+echo 420000000 > /sys/class/devfreq/1800000.gpu/min_freq 2>/dev/null
 echo 600000000 > /sys/class/devfreq/1800000.gpu/max_freq 2>/dev/null
 
 # ---- Data partition (POCKIMUSI) ----------------------------------------------
@@ -170,13 +170,8 @@ apply_governor() {
       done
     fi
   done
-  # Offline cpu3 post-boot under schedutil (3 Cortex-A53 cores comfortably run
-  # audio + UI + OS with lower idle leakage); keep all 4 cores under performance
-  if [ "$GOV" = schedutil ]; then
-    echo 0 > /sys/devices/system/cpu/cpu3/online 2>/dev/null
-  else
-    echo 1 > /sys/devices/system/cpu/cpu3/online 2>/dev/null
-  fi
+  # Keep all 4 CPUs online: dynamically offlining cpu3 via PSCI CPU_OFF on H700
+  # without Crust SCP can destabilize subsequent s2idle sleep/wake cycles.
   # Turn off the chassis status LED once boot completes
   for led in /sys/class/leds/*/brightness; do
     [ -w "$led" ] && echo 0 > "$led" 2>/dev/null
