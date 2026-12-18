@@ -75,6 +75,15 @@ function Prefs.read(validStyles)
     return out
 end
 
+-- A hand-written setting's value in display.txt now (a string), or nil
+function Prefs.readHand(key)
+    local fs = love and love.filesystem
+    if not (fs and fs.getInfo and fs.read and fs.getInfo(Prefs.FILE)) then return nil end
+    local ok, text = pcall(fs.read, Prefs.FILE)
+    if not ok or type(text) ~= "string" then return nil end
+    return text:match(key .. "=(%d+)")
+end
+
 function Prefs.write(state)
     local fs = love and love.filesystem
     if not (fs and fs.write) then return false end
@@ -94,14 +103,17 @@ function Prefs.write(state)
     end
     -- Settings written by hand, not from the menu, are kept as they were:
     -- msaa=N (conf.lua reads it before the window opens) and audio_block=N
+    -- state.hand[key] sets one of them (a number) or takes it out (false)
+    local hand = state.hand or {}
+    local old
     if fs.getInfo and fs.read and fs.getInfo(Prefs.FILE) then
-        local okOld, old = pcall(fs.read, Prefs.FILE)
-        if okOld and type(old) == "string" then
-            for _, key in ipairs(Prefs.HAND_KEYS) do
-                local v = old:match(key .. "=(%d+)")
-                if v then text = text .. key .. "=" .. v .. "\n" end
-            end
-        end
+        local okOld, o = pcall(fs.read, Prefs.FILE)
+        if okOld and type(o) == "string" then old = o end
+    end
+    for _, key in ipairs(Prefs.HAND_KEYS) do
+        local v = hand[key]
+        if v == nil then v = old and old:match(key .. "=(%d+)") end
+        if v then text = text .. key .. "=" .. v .. "\n" end
     end
     local ok, written = pcall(fs.write, Prefs.FILE, text)
     return ok and written and true or false

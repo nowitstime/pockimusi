@@ -12,6 +12,7 @@ local Instruments = require("src.instruments")
 local Modes       = require("src.modes")
 local Harmony     = require("src.harmony")
 local Display     = require("src.ui.display")
+local PanelCache  = require("src.ui.panelcache")
 
 local clamp      = Config.clamp
 local math_floor = math.floor
@@ -31,6 +32,9 @@ local Chrome = {
 }
 
 local Fonts = require("src.ui.fonts")
+
+-- Still panels kept as pictures (src/ui/panelcache.lua)
+Chrome.panelCache = PanelCache
 
 Chrome.sizeOf = setmetatable({}, { __mode = "k" })   -- font -> its role's size
 
@@ -203,7 +207,7 @@ function Chrome:drawScreen()
         return self:drawOsd()
     end
     local floor = self:geom().floor
-    if floor then self:drawCornersTopBar() else self:drawTopBar() end
+    PanelCache:run("topbar", floor and self.drawCornersTopBar or self.drawTopBar, self)
     if self:menuCovering() then
         self:drawMenu()
         self:drawStats()
@@ -231,7 +235,7 @@ function Chrome:drawScreen()
     if not self:deckCovered() then self:drawTapeDeck() end
     self:drawStarRackShelf()
     self:drawPickerShelf()
-    if floor then self:drawFloor() end
+    if floor then PanelCache:run("floor", self.drawFloor, self) end
     self:drawMenu()
     self:drawStats()
     if self.drawBoot then self:drawBoot() end

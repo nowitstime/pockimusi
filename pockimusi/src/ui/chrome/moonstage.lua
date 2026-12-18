@@ -406,6 +406,7 @@ local KEY_N = 23
 -- GPU may have dropped them)
 function Chrome:invalidateStageCache()
     stageCache.gen = stageCache.gen + 1
+    if self.panelCache then self.panelCache:invalidate() end
 end
 
 local function sameKey(a, b)
