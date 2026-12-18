@@ -10,12 +10,16 @@ dedicated Pockimusi appliance image:
 - Disable HDMI (&hdmi) and the second SD card slot controller (&mmc2) to
   eliminate unused clocks, probing, and card-detect polling (reg_vcc3v3_mmc2
   stays always-on per patch 20159 to avoid back-powering an inserted card).
+- Keep aldo4 ("avcc", 1.8 V) always on. Its only consumers were Wi-Fi
+  (mmc1 vqmmc) and the PG pins of Wi-Fi/Bluetooth (vcc-pg); with those
+  disabled, regulator late cleanup switched it off about 30 s after boot
+  and the handheld went to a black screen and hung, also in USB-drive mode.
 - Add 216 MHz and 312 MHz @ 0.90 V OPPs to gpu_opp_table so Panfrost devfreq
   can clock down below 420 MHz when idle or throttled.
 ---
 --- a/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-2024.dts
 +++ b/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-2024.dts
-@@ -224,6 +224,14 @@
+@@ -252,6 +252,14 @@
  	gpu_opp_table: opp-table-1 {
  		compatible = "operating-points-v2";
  
@@ -30,7 +34,7 @@ dedicated Pockimusi appliance image:
  		opp-420000000 {
  			opp-hz = /bits/ 64 <420000000>;
  			opp-microvolt = <900000>;
-@@ -270,7 +278,7 @@
+@@ -330,7 +338,7 @@
  
  &hdmi {
  	// hvcc-supply = <&reg_aldo1>;
@@ -39,7 +43,7 @@ dedicated Pockimusi appliance image:
  };
  
  &hdmi_out {
-@@ -335,10 +343,9 @@
+@@ -351,10 +359,9 @@
  &mmc1 {
  	vmmc-supply = <&reg_cldo4>;
  	vqmmc-supply = <&reg_aldo4>;
@@ -51,6 +55,14 @@ dedicated Pockimusi appliance image:
  };
  
  &mmc2 {
+@@ -455,6 +462,7 @@
+ 			};
+ 
+ 			reg_aldo4: aldo4 {
++				regulator-always-on;
+ 				regulator-min-microvolt = <1800000>;
+ 				regulator-max-microvolt = <1800000>;
+ 				regulator-name = "avcc";
 --- a/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-plus.dts
 +++ b/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-plus.dts
 @@ -23,6 +23,7 @@
