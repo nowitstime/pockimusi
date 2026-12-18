@@ -46,7 +46,7 @@ local Menu = {
         { id = "FONTS",      label = "FONTS",           hint = "LEFT / RIGHT TO CHANGE" },
         { id = "OPT", key = "MOTION", label = "MOTION",      hint = "PAGE TRANSITIONS, RIPPLES AND BEAT PULSE" },
         { id = "OPT", key = "BOOT",   label = "BOOT SCREEN", hint = "SHOW CONSTELLATION INTRO ON LAUNCH" },
-        { id = "OPT", key = "STATS",  label = "PERF METER",  hint = "FPS, CPU AND BATTERY IN THE CORNER" },
+        { id = "OPT", key = "STATS",  label = "PERF METER",  hint = "ON: FPS, CPU AND BATTERY IN THE CORNER; FULL: FRAME COST, CACHE, CLOCKS AND POWER" },
         { id = "HELP",       label = "HELP",            hint = "EVERY CONTROL, AND WHAT THIS DEVICE HAS FOUND" },
         { id = "MY_STATS",   label = "MY STATS",        hint = "NOTES, JAMS AND FAVOURITES SO FAR" },
         { id = "TESTING",    label = "TESTING",         hint = "VISUAL & AUDIO TEST OPTIONS" },
@@ -84,6 +84,9 @@ local Menu = {
         { id = "OPT", key = "CHSTARS",  label = "CHORDS: STARS",  hint = "TRACK C: THE LANE'S CHORDS DRAWN AS A CONSTELLATION ON THE D-PAD" },
         { id = "OPT", key = "CHFIT",    label = "CHORDS: FIT",    hint = "TRACK C: THE D-PAD LIGHTS THE CHORDS THAT FIT WHERE B WRITES" },
         { id = "OPT", key = "CHDPAD",   label = "CHORDS: D-PAD",  hint = "TRACK C: THE D-PAD SHOWS CHORD NAMES OR NUMERALS" },
+        { id = "OPT", key = "CACHE",    label = "PANEL CACHE",    hint = "KEEP STILL PARTS OF THE SCREEN AS PICTURES; OFF DRAWS EVERYTHING EVERY FRAME" },
+        { id = "PERF_BENCH",            label = "PERF BENCH",     hint = "MEASURE FRAME COST AND POWER, PANEL CACHE ON VS OFF (~45 S)" },
+        { id = "MSAA",                  label = "SMOOTHING",      hint = "EDGE SMOOTHING (MSAA): AUTO, OFF, 2X OR 4X ON NEXT BOOT" },
         { id = "AUDIO_BENCH",           label = "AUDIO BENCH",    hint = "V2 C99 DSP BENCHMARK & DIAGNOSTICS" },
         { id = "SOUND_CHECK",           label = "SOUND CHECK",    hint = "A/B EVERY SOUND, V1 VS V2" },
         { id = "AUDIO_ENGINE",          label = "AUDIO ENGINE",   hint = "V2 (DEFAULT) OR V1 ON NEXT BOOT" },
@@ -341,6 +344,9 @@ local function updateTesting(menu)
     if item.id == "AUDIO_SHIM" and (Input.pressed.LEFT or Input.pressed.RIGHT) then
         menu:say(require("src.ui.display"):cycleAudioShim())
     end
+    if item.id == "MSAA" and (Input.pressed.LEFT or Input.pressed.RIGHT) then
+        menu:say(require("src.ui.display"):cycleMSAA(Input.pressed.LEFT and -1 or 1))
+    end
 
     if Input.pressed.A then
         menu.page, menu.confirm = "ROOT", nil
@@ -355,6 +361,11 @@ local function updateTesting(menu)
         menu:say(require("src.ui.display"):cycleAudioEngine())
     elseif item.id == "AUDIO_SHIM" then
         menu:say(require("src.ui.display"):cycleAudioShim())
+    elseif item.id == "MSAA" then
+        menu:say(require("src.ui.display"):cycleMSAA(1))
+    elseif item.id == "PERF_BENCH" then
+        require("src.perfbench"):start()
+        return menu:close()
     elseif item.id == "BOOT_PREVIEW" then
         local Chrome = require("src.ui.chrome")
         Chrome.bootPreview = true

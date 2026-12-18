@@ -380,23 +380,146 @@ end
 
 -- ----------------------------------------------------------------------------
 -- Main Tape Deck renderer
+--
+-- Drawn as two panels (src/ui/panelcache.lua): the chord strip, and the deck.
+-- What stays still (frame, grid, headers, lanes, hits, and held notes while
+-- stopped) is kept as a picture; what moves every frame while playing is
+-- drawn on top through PanelCache:live(): the playhead, the meters, the LIFE
+-- flares, and held notes on a playing track (they light and fill as the
+-- playhead crosses them).
 -- ----------------------------------------------------------------------------
-function Chrome:drawTapeDeck()
-    local C = Config.COLORS
-    local o = self.mockOpt or {}
-    local g = self:deckGeom()
-    local lx, lw = g.lx, g.lw
-    local ink = o.INK or "STAR-RIBBON"
-    local life = (o.LIFE or "ON") ~= "OFF"
-    local totalSixteenths = Looper:getTotalSixteenths()
-    local loopTicks = Looper:getLoopTicks()
-    local laneW = lw - 4
-    local SongM = package.loaded["src.song"]
-    local isRec = (Modes.current == "REC_LATCH" or Modes.current == "REC_HOLD") or (SongM and SongM.recording)
-    local playCol = isRec and C.RED or C.TEXT
 
-    -- Chord Strip above the deck + CHAMFER frame
-    self:drawLaneStrip(lx, lw, { hdr = g.div })
+-- Per-frame values the event drawers share (no per-frame allocation)
+local F = { lanes = { {}, {}, {}, {} } }
+
+-- One event, as the deck shows it
+local function drawDeckEvent(self, t, ev)
+    local C = Config.COLORS
+    local o, Lc = F.o, F.lanes[t]
+    local lx, laneW, loopTicks = F.lx, F.laneW, F.loopTicks
+    local track, def, col, s, spread = Lc.track, Lc.def, Lc.col, Lc.s, Lc.spread
+    local x = lx + Looper:evPhase(ev) * laneW
+    local len = ev.len or 0
+    if ev.open then
+        local raw = (Looper.tick - ev.tick) % loopTicks
+        len = (ev.skipOnce and raw > loopTicks * 0.5) and 0 or raw
+    end
+    local ey = Lc.cy + self:eventRow(def, ev) * spread
+    if len > 0 or ev.open then
+        local lit = track.sounding[ev] or ev.open
+        local w = len / loopTicks * laneW
+        local age
+        if Looper.playing and not track.muted then
+            local a = (Looper.tick - ev.tick) % loopTicks
+            if a < len then age = a end
+        end
+        local ink = F.ink
+        local bentLine = ev.bend and o.BEND == "LINE"
+        local isThread = (ink == "STAR-THREAD")
+        if bentLine then
+            self:drawBentRibbon(ev, x, w, lx, lx + laneW, ey, col, lit, ev.open, s, loopTicks, laneW,
+                isThread, age, spread)
+        elseif isThread then
+            self:drawThread(x, w, lx, lx + laneW, ey, col, lit, ev.open, s)
+        else
+            self:drawRibbon(x, w, lx, lx + laneW, ey, col, lit, ev.open, math_max(3, 5 * s))
+        end
+        if not isThread or bentLine then
+            if lit then
+                self:setColor(col, 0.3)
+                love.graphics.circle("fill", x, ey, 3.8 * s)
+            end
+            self:drawStarGlint(x, ey, (isThread and 3.6 or 3.8) * s, lit and C.TEXT or col, 1.0)
+        end
+        if ev.bend and not bentLine then
+            self:drawBendMarks(ev, x, lx + laneW, laneW, ey, col, s, loopTicks, o.BEND, age, len)
+        end
+    else
+        self:drawHitStar(x, ey, ev.vel or 0.85, col, s, ev.chance, track.muted)
+    end
+end
+
+-- The LIFE flare of an event the playhead just passed (f: 1 -> 0)
+local function drawDeckLife(self, t, ev, f)
+    local C = Config.COLORS
+    local o, Lc = F.o, F.lanes[t]
+    local col, s, L = Lc.col, Lc.s, Lc.L
+    local x = F.lx + Looper:evPhase(ev) * F.laneW
+    local ey = Lc.cy + self:eventRow(Lc.def, ev) * Lc.spread
+    if o.LIFE == "RING" then
+        self:setColor(col, 0.9 * f)
+        love.graphics.setLineWidth(1.2)
+        love.graphics.circle("line", x, ey, (3 + 9 * (1 - f)) * s)
+        love.graphics.setLineWidth(1)
+        self:setColor(C.TEXT, 0.9 * f)
+        love.graphics.circle("fill", x, ey, 1.6 * s)
+    elseif o.LIFE == "GLOW" then
+        self:setColor(col, 0.16 * f)
+        love.graphics.rectangle("fill", x - 7, L.y + 1, 14, L.h - 2, 3, 3)
+        self:setColor(col, 0.3 * f)
+        love.graphics.rectangle("fill", x - 3, L.y + 1, 6, L.h - 2, 2, 2)
+        self:setColor(C.TEXT, 0.95 * f)
+        love.graphics.circle("fill", x, ey, 1.8 * s)
+    else
+        self:setColor(col, 0.22 * f)
+        love.graphics.circle("fill", x, ey, (3 + 3 * f) * s)
+        self:drawStarGlint(x, ey, (4 + 4 * f) * s, C.TEXT, 0.8 * f)
+    end
+end
+
+-- A track's level meter in the header divider
+local function drawDeckMeter(self, t)
+    local g, Lc = F.g, F.lanes[t]
+    local L = Lc.L
+    local meter = Synth.meters[t]
+    local peak = math_min(1.0, meter and meter.level or 0)
+    local top, bot = L.y + 2, L.y + L.h - 2
+    local mh = math_floor((bot - top) * peak)
+    if mh > 0 then
+        self:setColor(Lc.col)
+        love.graphics.setLineWidth(2)
+        love.graphics.line(g.div, bot - mh, g.div, bot)
+        love.graphics.setLineWidth(1)
+        self:drawDiamond(g.div, bot - mh, 2.0, Lc.col)
+    end
+end
+
+-- The BAR playhead and its wake
+local function drawDeckPlayhead(self)
+    local C = Config.COLORS
+    local g, lx, lw = F.g, F.lx, F.lw
+    local playCol = F.playCol
+    local px = lx + Looper.phase * lw
+    local y0 = 380 + g.dy
+    local wakeW = math_min(14, px - lx)
+    if wakeW > 1 then
+        self:setColor(playCol, 0.08)
+        love.graphics.rectangle("fill", px - wakeW, g.top, wakeW, g.bot - g.top)
+        self:setColor(playCol, 0.14)
+        love.graphics.rectangle("fill", px - wakeW * 0.45, g.top, wakeW * 0.45, g.bot - g.top)
+    end
+    self:setColor(playCol)
+    love.graphics.setLineWidth(1.5)
+    love.graphics.line(px, y0, px, 471 + g.dy)
+    love.graphics.setLineWidth(1)
+    self:drawStarGlint(px, y0, 6.0, playCol, 1.0)
+    self:drawStarGlint(px, 471 + g.dy, 5.0, playCol, 0.9)
+    self:drawDiamond(px, y0, 2.5, C.TEXT)
+end
+
+-- The deck panel: everything that holds still, the rest handed to live()
+local function drawDeckPanel(self)
+    local C = Config.COLORS
+    local Panels = self.panelCache
+    local o, g = F.o, F.g
+    local lx, lw = F.lx, F.lw
+    local life = F.life
+    local totalSixteenths = F.totalSixteenths
+    local loopTicks = F.loopTicks
+    local SongM = F.SongM
+    local isRec = F.isRec
+
+    -- CHAMFER frame
     self:setColor(C.PANEL)
     love.graphics.polygon("fill", self.mockChamfer(8, 376 + g.dy, 624, 98, 7))
     self:setColor(C.GRID)
@@ -421,14 +544,17 @@ function Chrome:drawTapeDeck()
         end
     end
 
-    -- Loop wrap shimmer
+    -- Loop wrap shimmer (a few frames a loop: the panel is drawn directly then)
     if life and Looper.playing and Looper.phase < 0.05 then
         local a = 1 - Looper.phase / 0.05
         self:setColor(C.TEXT, 0.05 * a)
         love.graphics.rectangle("fill", lx, g.top, lw, g.bot - g.top)
     end
 
+    local playing = Looper.playing
+    local lifeSpan = Looper.PPQN * ((o.LIFE == "RING") and 0.75 or 0.5)
     for t = 1, 4 do
+        local Lc = F.lanes[t]
         local L = g.lanes[t]
         local cy = L.cy
         local isSel = (Looper.activeTrack == t)
@@ -437,8 +563,9 @@ function Chrome:drawTapeDeck()
         local grid = Looper:getTrackGrid(t)
         deckColors[t] = tColor
         deckGrids[t] = grid
-        local meter = Synth.meters[t]
-        local peak = math_min(1.0, meter and meter.level or 0)
+        local col = track.muted and C.DIM or tColor
+        Lc.L, Lc.cy, Lc.track, Lc.col, Lc.s, Lc.spread = L, cy, track, col, L.size, L.spread
+        Lc.def = Instruments:getDefinition(track.instrumentId)
 
         drawDeckHeaderShapes(self, t, L, g, isSel, tColor, track, SongM)
 
@@ -451,7 +578,6 @@ function Chrome:drawTapeDeck()
                 love.graphics.rectangle("line", lx - 2, L.y + 1, lw + 4, L.h - 2, 3, 3)
             end
         end
-        local col = track.muted and C.DIM or tColor
         if o.ROWS == "BUTTON" and L.spread >= 2 then
             for _, r in ipairs(self.LANE_ROW) do
                 self:setColor(Config.shade(tColor, 0.32))
@@ -465,110 +591,58 @@ function Chrome:drawTapeDeck()
         self:drawDiamond(lx, cy, endR, tColor)
         self:drawDiamond(lx + lw, cy, endR, tColor)
 
-        -- Events
-        local def = Instruments:getDefinition(track.instrumentId)
-        local s = L.size
-        for _, ev in ipairs(track.events) do
-            local x = lx + Looper:evPhase(ev) * laneW
-            local len = ev.len or 0
-            if ev.open then
-                local raw = (Looper.tick - ev.tick) % loopTicks
-                len = (ev.skipOnce and raw > loopTicks * 0.5) and 0 or raw
-            end
-            local ey = cy + self:eventRow(def, ev) * L.spread
-            if len > 0 or ev.open then
-                local lit = track.sounding[ev] or ev.open
-                local w = len / loopTicks * laneW
-                local age
-                if Looper.playing and not track.muted then
-                    local a = (Looper.tick - ev.tick) % loopTicks
-                    if a < len then age = a end
-                end
-                local bentLine = ev.bend and o.BEND == "LINE"
-                local isThread = (ink == "STAR-THREAD")
-                if bentLine then
-                    self:drawBentRibbon(ev, x, w, lx, lx + laneW, ey, col, lit, ev.open, s, loopTicks, laneW,
-                        isThread, age, L.spread)
-                elseif isThread then
-                    self:drawThread(x, w, lx, lx + laneW, ey, col, lit, ev.open, s)
-                else
-                    self:drawRibbon(x, w, lx, lx + laneW, ey, col, lit, ev.open, math_max(3, 5 * s))
-                end
-                if not isThread or bentLine then
-                    if lit then
-                        self:setColor(col, 0.3)
-                        love.graphics.circle("fill", x, ey, 3.8 * s)
-                    end
-                    self:drawStarGlint(x, ey, (isThread and 3.6 or 3.8) * s, lit and C.TEXT or col, 1.0)
-                end
-                if ev.bend and not bentLine then
-                    self:drawBendMarks(ev, x, lx + laneW, laneW, ey, col, s, loopTicks, o.BEND, age, len)
-                end
+        -- Events: hits stay in the picture; held notes too, unless the
+        -- track is playing (then they light and fill as the playhead passes)
+        local heldLive = playing and not track.muted
+        local events = track.events
+        for i = 1, #events do
+            local ev = events[i]
+            if ev.open or (heldLive and (ev.len or 0) > 0) then
+                Panels:live(drawDeckEvent, self, t, ev)
             else
-                self:drawHitStar(x, ey, ev.vel or 0.85, col, s, ev.chance, track.muted)
+                drawDeckEvent(self, t, ev)
             end
-
-            -- LIFE animation as playhead passes
-            if life and Looper.playing and not track.muted and not ev.open then
+            -- LIFE animation as the playhead passes
+            if life and playing and not track.muted and not ev.open then
                 local age = (Looper.tick - ev.tick) % loopTicks
-                local span = Looper.PPQN * ((o.LIFE == "RING") and 0.75 or 0.5)
-                if age < span then
-                    local f = 1 - age / span
-                    if o.LIFE == "RING" then
-                        self:setColor(col, 0.9 * f)
-                        love.graphics.setLineWidth(1.2)
-                        love.graphics.circle("line", x, ey, (3 + 9 * (1 - f)) * s)
-                        love.graphics.setLineWidth(1)
-                        self:setColor(C.TEXT, 0.9 * f)
-                        love.graphics.circle("fill", x, ey, 1.6 * s)
-                    elseif o.LIFE == "GLOW" then
-                        self:setColor(col, 0.16 * f)
-                        love.graphics.rectangle("fill", x - 7, L.y + 1, 14, L.h - 2, 3, 3)
-                        self:setColor(col, 0.3 * f)
-                        love.graphics.rectangle("fill", x - 3, L.y + 1, 6, L.h - 2, 2, 2)
-                        self:setColor(C.TEXT, 0.95 * f)
-                        love.graphics.circle("fill", x, ey, 1.8 * s)
-                    else
-                        self:setColor(col, 0.22 * f)
-                        love.graphics.circle("fill", x, ey, (3 + 3 * f) * s)
-                        self:drawStarGlint(x, ey, (4 + 4 * f) * s, C.TEXT, 0.8 * f)
-                    end
+                if age < lifeSpan then
+                    Panels:live(drawDeckLife, self, t, ev, 1 - age / lifeSpan)
                 end
             end
         end
 
-        -- Level meter in the header divider
-        local top, bot = L.y + 2, L.y + L.h - 2
-        local mh = math_floor((bot - top) * peak)
-        if mh > 0 then
-            self:setColor(col)
-            love.graphics.setLineWidth(2)
-            love.graphics.line(g.div, bot - mh, g.div, bot)
-            love.graphics.setLineWidth(1)
-            self:drawDiamond(g.div, bot - mh, 2.0, col)
-        end
+        Panels:live(drawDeckMeter, self, t)
     end
 
-    -- BAR playhead
-    local px = lx + Looper.phase * lw
-    local y0 = 380 + g.dy
-    local wakeW = math_min(14, px - lx)
-    if wakeW > 1 then
-        self:setColor(playCol, 0.08)
-        love.graphics.rectangle("fill", px - wakeW, g.top, wakeW, g.bot - g.top)
-        self:setColor(playCol, 0.14)
-        love.graphics.rectangle("fill", px - wakeW * 0.45, g.top, wakeW * 0.45, g.bot - g.top)
-    end
-    self:setColor(playCol)
-    love.graphics.setLineWidth(1.5)
-    love.graphics.line(px, y0, px, 471 + g.dy)
-    love.graphics.setLineWidth(1)
-    self:drawStarGlint(px, y0, 6.0, playCol, 1.0)
-    self:drawStarGlint(px, 471 + g.dy, 5.0, playCol, 0.9)
-    self:drawDiamond(px, y0, 2.5, C.TEXT)
+    Panels:live(drawDeckPlayhead, self)
 
     -- Pass 2: batched header text (fontSmall then fontTiny)
     drawDeckHeaderText(self, g, SongM)
+end
+
+local function drawStripPanel(self, lx, lw, hdr)
+    self:drawLaneStrip(lx, lw, hdr)
+end
+
+function Chrome:drawTapeDeck()
+    local C = Config.COLORS
+    local o = self.mockOpt or {}
+    local g = self:deckGeom()
+    local SongM = package.loaded["src.song"]
+    local isRec = (Modes.current == "REC_LATCH" or Modes.current == "REC_HOLD") or (SongM and SongM.recording)
+    F.o, F.g, F.lx, F.lw = o, g, g.lx, g.lw
+    F.laneW = g.lw - 4
+    F.ink = o.INK or "STAR-RIBBON"
+    F.life = (o.LIFE or "ON") ~= "OFF"
+    F.totalSixteenths = Looper:getTotalSixteenths()
+    F.loopTicks = Looper:getLoopTicks()
+    F.SongM, F.isRec = SongM, isRec
+    F.playCol = isRec and C.RED or C.TEXT
+
+    -- Chord Strip above the deck, then the deck
+    local Panels = self.panelCache
+    Panels:run("strip", drawStripPanel, self, g.lx, g.lw, g.div)
+    Panels:run("deck", drawDeckPanel, self)
 
     -- Dim the deck while a settings page has focus
     local mode = self:stageMode(Modes.current or "NORMAL")
@@ -584,10 +658,20 @@ end
 -- ============================================================================
 local _laneMuted = { 0, 0, 0, 1 }
 
-function Chrome:drawLaneStrip(lx, lw, opt)
+-- The strip's playhead (drawn on top of the kept strip: src/ui/panelcache.lua)
+local function drawStripPlayhead(self, px, y, h)
+    self:setColor(Config.COLORS.TEXT)
+    love.graphics.setLineWidth(1.5)
+    love.graphics.line(px, y + 1, px, y + h - 1)
+    love.graphics.setLineWidth(1)
+end
+
+-- hdr: where the header ends (a number, or an old-style { hdr = n })
+function Chrome:drawLaneStrip(lx, lw, hdr)
     local Song = package.loaded["src.song"]
     if Song and Song:isOn() then return self:drawSongStrip(lx, lw) end
-    local hdr = opt and opt.hdr or 124
+    if type(hdr) == "table" then hdr = hdr.hdr end
+    hdr = hdr or 124
     local lane = Looper:getLane()
     if not lane then return end
     local C = Config.COLORS
@@ -697,11 +781,7 @@ function Chrome:drawLaneStrip(lx, lw, opt)
     end
 
     if #spans > 0 then
-        local px = lx + nowPos * lw
-        self:setColor(C.TEXT)
-        love.graphics.setLineWidth(1.5)
-        love.graphics.line(px, y + 1, px, y + h - 1)
-        love.graphics.setLineWidth(1)
+        self.panelCache:live(drawStripPlayhead, self, lx + nowPos * lw, y, h)
     end
 end
 

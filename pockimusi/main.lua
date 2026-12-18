@@ -37,6 +37,8 @@ local Song        = require("src.song")
 local Migrate     = require("src.migrate")
 local Osd         = require("src.osd")
 local PerfLog     = require("src.perflog")
+local Perf        = require("src.perf")
+local PerfBench   = require("src.perfbench")
 local FileWriter  = require("src.filewriter")
 
 local math_min = math.min
@@ -108,6 +110,7 @@ function love.joystickadded() Input:refreshJoysticks() end
 function love.joystickremoved() Input:refreshJoysticks() end
 
 function love.update(dt)
+    Perf:beginFrame(dt)        -- STATS FULL / PERF BENCH: the frame's parts
     PerfLog:frame(dt, Synth)   -- handheld: a smoothness line in the log every 5 s
     PerfLog:beginUpdate()
     dt = math_min(dt, 0.05)
@@ -150,7 +153,9 @@ function love.update(dt)
     PerfLog:mark("stats")
     FileWriter:update()        -- saves finished on the writer thread
     Osd:update(dt)
+    PerfBench:update(dt)       -- TESTING -> PERF BENCH, while it runs
     PerfLog:endUpdate()
+    Perf:markUpdate()
 end
 
 function love.draw()
@@ -159,6 +164,7 @@ function love.draw()
     Chrome:draw()
     Instruments:endDrawMemo()
     PerfLog:endDraw()
+    Perf:markDraw()
     if not BootTime.reported then
         if not BootTime.t.frame then BootTime.mark("frame") end
         -- the app takes input once the boot screen (if on) is over
@@ -219,6 +225,7 @@ end
 -- ============================================================================
 local function desiredIdleSleep(now)
     if Chrome.bootActive and Chrome:bootActive() then return 0 end
+    if PerfBench.active then return 0 end
     local lastIn = love._pockiLastInput or now
     local sinceIn = now - lastIn
     if sinceIn < 0.5 then return 0 end
@@ -318,6 +325,7 @@ function love.run()
             love.graphics.origin()
             if love.draw then love.draw() end
             love.graphics.present()
+            Perf:endFrame()
         end
 
         if love.timer and not isWeb then
@@ -325,7 +333,8 @@ function love.run()
             if extra > 0 then
                 local quit = idleWait(extra)
                 if quit then return quit end
-            else
+            elseif not PerfBench.uncapped then
+                -- (PERF BENCH's uncapped runs measure the frame itself)
                 love.timer.sleep(0.001)
             end
         end
