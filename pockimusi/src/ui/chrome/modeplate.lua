@@ -88,6 +88,11 @@ Chrome.mockOpt = {
     CHVIEW = "ORBIT", CHX = "LIST", CHSTARS = "ON", CHFIT = "ON", CHDPAD = "NAMES",
 }
 
+-- The defaults, kept for the perf log's session line (src/perflog.lua), which
+-- names the settings that differ from them
+Chrome.MOCK_OPT_DEFAULTS = {}
+for k, v in pairs(Chrome.mockOpt) do Chrome.MOCK_OPT_DEFAULTS[k] = v end
+
 Chrome.MOCK_WING_QUIET = { 0.54, 0.58, 0.66, 1.0 }
 Chrome.MOCK_PAGES  = { TRANSPORT = true, MIX = true, FX = true, ERASE = true, NEW = true }
 Chrome.MOCK_BADGES = { TRANSPORT = true, MIX = true, FX = true, ERASE = true, NEW = true, MENU = true, MENU_HOLD = true }
