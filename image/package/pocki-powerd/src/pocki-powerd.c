@@ -5,8 +5,9 @@
  *   (< 0.5 s)               30 min RTC wakealarm cleanly powers off if idle)
  *   Power key, held         save and turn off: SIGTERM to LÖVE (Pockimusi
  *   for 0.5 s               saves on quit), wait up to 5 s, then PID 1 powers off
- *   Volume +/-              speaker/headphone level (ALSA "Line Out"), and
- *                           a USB sound card's level when one is plugged in
+ *   Volume +/-              the level of whatever is playing: the speaker,
+ *                           3.5 mm headphones (both ALSA "Line Out") or a USB
+ *                           sound card. Each output keeps its own level.
  *   Menu + volume +/-       screen brightness (5% steps <=30%, 10% above)
  *   60 s idle               auto-dim screen to 10% (restores on any key)
  *   Battery <= 3 %, not     same as the power key
@@ -17,9 +18,18 @@
  *
  * Volume and brightness repeat while held (in software if the kernel doesn't
  * auto-repeat), and every change is written to /run/pocki-osd for Pockimusi's
- * on-screen pop-up: seq, kind (volume|brightness), value, max, muted.
+ * on-screen pop-up: seq, kind (volume|brightness), value, max, muted, output
+ * (speaker|headphones|usb). Plugging headphones in or out pops up the new level.
  *
- * Levels are kept in <data>/conf/system.txt and restored at start.
+ * Levels are kept in <data>/conf/system.txt and restored at start:
+ *   volume=22                    speaker
+ *   volume_headphones=12         3.5 mm jack (the jack can't tell headphones
+ *                                apart: it only reports in/out)
+ *   volume_usb_0d8c_0014=15      one line per USB sound card, by USB vendor
+ *                                and product ID, most recently used first
+ *   brightness=45
+ * Headphones that have no saved level yet start at HEADPHONE_FIRST_VOL, so a
+ * loud speaker setting never goes straight into someone's ears.
  * Reads the input devices without grabbing them, so Pockimusi still sees
  * every button. Usage: pocki-powerd <data dir>
  *
@@ -69,9 +79,24 @@
 #define LOG_PERSIST_MS 60000LL      /* copy changed live logs to the card */
 #define SAVE_DEBOUNCE_MS 3000LL     /* coalesce rapid vol/brightness writes */
 #define USB_SETTLE_MS 1000LL        /* follow-up scan after /dev/snd event */
+#define HEADPHONE_FIRST_VOL 12      /* new headphones: -28.5 dB, shown as 39% */
+#define MAX_USB_LEVELS 16           /* USB sound cards remembered */
 
 static const char *data_dir = "/mnt/POCKIMUSI";
-static int volume = 24;      /* 0..VOL_MAX */
+/* Volume per output, 0..VOL_MAX. The level the keys change is the one of
+ * the output that is playing: a USB card if one is plugged in (Pockimusi
+ * plays through it), else the jack if headphones are in, else the speaker. */
+static int vol_speaker = 24;
+static int vol_jack = HEADPHONE_FIRST_VOL;
+struct usb_level {
+	char id[16];   /* "0d8c_0014": USB vendor_product, from /proc/asound/cardN/usbid */
+	int vol;
+};
+static struct usb_level usb_levels[MAX_USB_LEVELS];  /* most recent first; [0] is
+                                                       * the plugged-in card's */
+static int n_usb_levels;
+static int headphones_in;    /* 3.5 mm jack switch */
+static int started;          /* past start-up: output changes show the pop-up */
 static int brightness = 45;  /* percent (default 45% for handheld battery) */
 static int menu_down;
 static int dirty;
@@ -201,6 +226,7 @@ static snd_mixer_elem_t *mixer_elem(const char *name)
 }
 
 static void apply_usb_volume(void);
+static void announce_output(void);
 
 /* Unmute DAC / Speaker / Line Out and set DAC to 100% directly via libasound,
  * avoiding 4 boot-time amixer forks in pocki-init. */
@@ -222,15 +248,82 @@ static void init_codec_mixer(void)
 	}
 }
 
+/* "Line Out" drives both the speaker amp and the jack, so the codec gets the
+ * level of whichever of those two is in use */
+static int codec_level(void)
+{
+	return headphones_in ? vol_jack : vol_speaker;
+}
+
+/* The level of the output that is playing (what the keys change) */
+static int *active_level(void)
+{
+	if (usb_card >= 0 && n_usb_levels > 0)
+		return &usb_levels[0].vol;
+	return headphones_in ? &vol_jack : &vol_speaker;
+}
+
+static const char *active_output(void)
+{
+	if (usb_card >= 0)
+		return "usb";
+	return headphones_in ? "headphones" : "speaker";
+}
+
 static void apply_volume(void)
 {
 	snd_mixer_elem_t *e = mixer_elem(VOL_CTL);
-	if (!e)
-		return;
-	snd_mixer_selem_set_playback_volume_all(e, volume);
-	if (snd_mixer_selem_has_playback_switch(e))
-		snd_mixer_selem_set_playback_switch_all(e, volume > 0);
+	int v = codec_level();
+	if (e) {
+		snd_mixer_selem_set_playback_volume_all(e, v);
+		if (snd_mixer_selem_has_playback_switch(e))
+			snd_mixer_selem_set_playback_switch_all(e, v > 0);
+	}
 	apply_usb_volume();
+}
+
+/* Make id the most recent USB card (usb_levels[0]), adding it at
+ * HEADPHONE_FIRST_VOL the first time it is seen; the oldest drops off */
+static void use_usb_level(const char *id, int vol_if_new)
+{
+	struct usb_level found;
+	int i;
+	for (i = 0; i < n_usb_levels; i++)
+		if (strcmp(usb_levels[i].id, id) == 0)
+			break;
+	if (i < n_usb_levels) {
+		found = usb_levels[i];
+	} else {
+		snprintf(found.id, sizeof(found.id), "%s", id);
+		found.vol = vol_if_new;
+		if (n_usb_levels < MAX_USB_LEVELS)
+			n_usb_levels++;
+		i = n_usb_levels - 1;
+	}
+	memmove(&usb_levels[1], &usb_levels[0], (size_t)i * sizeof(usb_levels[0]));
+	usb_levels[0] = found;
+}
+
+/* "0d8c:0014" from /proc/asound/cardN/usbid -> "0d8c_0014" (a key the
+ * settings file and the updater page both accept) */
+static void read_usb_id(int card, char *out, size_t len)
+{
+	char path[64], raw[32];
+	size_t i, o = 0;
+	snprintf(path, sizeof(path), "/proc/asound/card%d/usbid", card);
+	read_str(path, raw, sizeof(raw));
+	for (i = 0; raw[i] && o + 1 < len; i++) {
+		char ch = raw[i];
+		if (ch >= 'A' && ch <= 'F')
+			ch = (char)(ch - 'A' + 'a');
+		if ((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))
+			out[o++] = ch;
+		else if (ch == ':')
+			out[o++] = '_';
+	}
+	out[o] = 0;
+	if (!o)
+		snprintf(out, len, "unknown");
 }
 
 /* The first USB sound card (USB-C headphones/adapter), or -1. Pockimusi
@@ -270,9 +363,10 @@ static void apply_usb_volume(void)
 {
 	snd_mixer_elem_t *e = usb_volume_elem();
 	long lo, hi;
-	int has_sw;
-	if (!e)
+	int has_sw, volume;
+	if (!e || n_usb_levels == 0)
 		return;
+	volume = usb_levels[0].vol;
 	has_sw = snd_mixer_selem_has_playback_switch(e);
 	if (volume == 0 && !has_sw &&
 	    snd_mixer_selem_get_playback_volume_range(e, &lo, &hi) == 0) {
@@ -288,7 +382,7 @@ static void apply_usb_volume(void)
 /* Called often: notices a USB card coming and going, and sets its level */
 static void check_usb_card(void)
 {
-	char name[16];
+	char name[16], id[16];
 	int c = find_usb_card();
 	if (c == usb_card)
 		return;
@@ -299,7 +393,14 @@ static void check_usb_card(void)
 	usb_card = c;
 	if (c < 0) {
 		fprintf(stderr, "pocki-powerd: USB sound card gone\n");
+		announce_output();
 		return;
+	}
+	read_usb_id(c, id, sizeof(id));
+	if (n_usb_levels == 0 || strcmp(usb_levels[0].id, id) != 0) {
+		use_usb_level(id, HEADPHONE_FIRST_VOL);
+		dirty = 1;              /* remember it, most recent first */
+		last_change_ms = now_ms();
 	}
 	snprintf(name, sizeof(name), "hw:%d", c);
 	if (snd_mixer_open(&usb_mixer, 0) < 0)
@@ -312,9 +413,10 @@ static void check_usb_card(void)
 		usb_card = -1;   /* try again next time (the card may still be settling) */
 		return;
 	}
-	fprintf(stderr, "pocki-powerd: USB sound card %d, volume control '%s'\n", c,
+	fprintf(stderr, "pocki-powerd: USB sound card %d (%s), volume control '%s'\n", c, id,
 		usb_volume_elem() ? snd_mixer_selem_get_name(usb_volume_elem()) : "(none)");
 	apply_usb_volume();
+	announce_output();
 }
 
 static void set_speaker_enabled(int enabled)
@@ -345,32 +447,52 @@ static void set_codec_muted(int muted)
 		return;
 	}
 	set_switch("DAC", 1);
+	headphones_in = read_headphones_inserted(hp_fd);   /* may have changed asleep */
 	apply_volume();
-	set_speaker_enabled(!read_headphones_inserted(hp_fd));
+	set_speaker_enabled(!headphones_in);
 }
 
 /* Headphones in: turn the "Speaker" pin off. The codec then drops the
  * amplifier's PA GPIO and the sound goes to the jack (kernel patch 40003
- * keeps the jack's supply, cldo1, on; without it the jack went silent). */
+ * keeps the jack's supply, cldo1, on; without it the jack went silent).
+ * Line Out moves to the jack's own level first, so the speaker's level
+ * never reaches the headphones. */
 static void apply_speaker(int headphones)
 {
+	int changed = headphones != headphones_in;
 	fprintf(stderr, "pocki-powerd: headphones %s\n", headphones ? "in" : "out");
+	headphones_in = headphones;
+	apply_volume();
 	set_speaker_enabled(!headphones);
+	if (changed && usb_card < 0)
+		announce_output();
 }
 
 /* Pockimusi polls this to show its volume/brightness pop-up */
 static void write_osd(const char *kind, int value, int max, int muted)
 {
-	char buf[128];
+	char buf[160];
 	int fd, n;
-	n = snprintf(buf, sizeof(buf), "seq=%u\nkind=%s\nvalue=%d\nmax=%d\nmuted=%d\n",
-		     osd_seq, kind, value, max, muted);
+	n = snprintf(buf, sizeof(buf), "seq=%u\nkind=%s\nvalue=%d\nmax=%d\nmuted=%d\noutput=%s\n",
+		     osd_seq, kind, value, max, muted, active_output());
 	fd = open("/run/pocki-osd.tmp", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 	if (fd < 0)
 		return;
 	if (write(fd, buf, n) != n) { /* the next change writes it again */ }
 	close(fd);
 	rename("/run/pocki-osd.tmp", "/run/pocki-osd");
+}
+
+/* The output changed (headphones or a USB card in or out): log it and, once
+ * running, pop up its level so the change of loudness is no surprise */
+static void announce_output(void)
+{
+	int v = *active_level();
+	fprintf(stderr, "pocki-powerd: output %s, volume %d/%d\n", active_output(), v, VOL_MAX);
+	if (!started)
+		return;
+	osd_seq++;
+	write_osd("volume", v, VOL_MAX, v == 0);
 }
 
 static void apply_brightness_level(int pct)
@@ -399,10 +521,18 @@ static void load_settings(void)
 	if (!f)
 		return;
 	while (fgets(line, sizeof(line), f)) {
+		char id[16];
 		int v;
 		if (sscanf(line, "volume=%d", &v) == 1 && v >= 0 && v <= VOL_MAX)
-			volume = v;
-		else if (sscanf(line, "brightness=%d", &v) == 1 && v >= 5 && v <= 100)
+			vol_speaker = v;
+		else if (sscanf(line, "volume_headphones=%d", &v) == 1 && v >= 0 && v <= VOL_MAX)
+			vol_jack = v;
+		else if (sscanf(line, "volume_usb_%15[0-9a-z_]=%d", id, &v) == 2 &&
+			 v >= 0 && v <= VOL_MAX && n_usb_levels < MAX_USB_LEVELS) {
+			snprintf(usb_levels[n_usb_levels].id, sizeof(usb_levels[0].id), "%s", id);
+			usb_levels[n_usb_levels].vol = v;
+			n_usb_levels++;
+		} else if (sscanf(line, "brightness=%d", &v) == 1 && v >= 5 && v <= 100)
 			brightness = v;
 	}
 	fclose(f);
@@ -412,6 +542,7 @@ static void save_settings(void)
 {
 	char path[512], tmp[520];
 	FILE *f;
+	int i;
 	if (!dirty)
 		return;
 	settings_path(path, sizeof(path));
@@ -419,7 +550,10 @@ static void save_settings(void)
 	f = fopen(tmp, "w");
 	if (!f)
 		return;
-	fprintf(f, "volume=%d\nbrightness=%d\n", volume, brightness);
+	fprintf(f, "volume=%d\nvolume_headphones=%d\n", vol_speaker, vol_jack);
+	for (i = 0; i < n_usb_levels; i++)
+		fprintf(f, "volume_usb_%s=%d\n", usb_levels[i].id, usb_levels[i].vol);
+	fprintf(f, "brightness=%d\n", brightness);
 	fflush(f);
 	fsync(fileno(f));
 	fclose(f);
@@ -718,11 +852,12 @@ static void step_volume_or_brightness(int up)
 		apply_brightness();
 		write_osd("brightness", brightness, 100, 0);
 	} else {
-		volume += up ? 1 : -1;
-		if (volume < 0) volume = 0;
-		if (volume > VOL_MAX) volume = VOL_MAX;
+		int *volume = active_level();
+		*volume += up ? 1 : -1;
+		if (*volume < 0) *volume = 0;
+		if (*volume > VOL_MAX) *volume = VOL_MAX;
 		apply_volume();
-		write_osd("volume", volume, VOL_MAX, volume == 0);
+		write_osd("volume", *volume, VOL_MAX, *volume == 0);
 	}
 	dirty = 1;
 	last_change_ms = now_ms();
@@ -936,6 +1071,7 @@ int main(int argc, char **argv)
 		}
 	}
 	check_usb_card();
+	started = 1;
 
 	for (;;) {
 		int r = poll(fds, n, next_timeout());
