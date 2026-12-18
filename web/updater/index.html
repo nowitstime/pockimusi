@@ -1469,7 +1469,7 @@ const FRIENDLY = {
   "stats.txt": ["Play stats", "Counters for the MY STATS page"],
   "song.txt": ["Song", "The song made from patterns"],
   "soundcheck.txt": ["Sound check", "Result of the first-run sound check"],
-  "system.txt": ["Volume and brightness", "Saved by the system keys"],
+  "system.txt": ["Volume (per output) and brightness", "Saved by the system keys"],
   "timezone.txt": ["Time zone", "POSIX TZ string"],
   "governor.txt": ["CPU governor", "Override for the CPU speed policy"],
   "debug.txt": ["Debug switches", "\"strace\" traces the game's start"],
@@ -2006,7 +2006,8 @@ function renderDevSettings() {
     };
     return el("label", { className: "check" }, label, i);
   };
-  line("Volume and brightness", "Used from the next power-on (volume 0–31, brightness 5–100%).", el("div", { className: "row" }, num("volume", 0, 31, "Vol"), num("brightness", 5, 100, "Light")));
+  const usbVols = [...sys.keys()].filter((k) => k.startsWith("volume_usb_")).length;
+  line("Volume and brightness", `Used from the next power-on (volume 0–31, brightness 5–100%). Speaker and 3.5 mm headphones each keep their own volume${usbVols ? `; ${usbVols} USB headphone${usbVols > 1 ? "s" : ""} remembered too` : ""}.`, el("div", { className: "row" }, num("volume", 0, 31, "Speaker"), num("volume_headphones", 0, 31, "Phones"), num("brightness", 5, 100, "Light")));
   box.append(...rows);
 }
 
