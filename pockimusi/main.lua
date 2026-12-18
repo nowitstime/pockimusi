@@ -90,6 +90,7 @@ function love.quit()
     Autosave:saveNow()
     Stats:save()
     if Song:hasSong() then Song:save() end
+    PerfLog:finish(Synth)      -- perf log on: this session's summary line
     Synth:shutdown()
     FileWriter:flush(5.0)      -- the saves above are on the card before LÖVE exits
     return false
@@ -323,6 +324,7 @@ function love.run()
         if love.timer and not isWeb then
             local extra = desiredIdleSleep(love.timer.getTime())
             if extra > 0 then
+                PerfLog:idled()   -- the next frame's time is rest, not work
                 local quit = idleWait(extra)
                 if quit then return quit end
             else

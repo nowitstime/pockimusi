@@ -233,8 +233,32 @@ GOV_PID=$!
   fi ) &
 USBD=$!
 
+# ---- Perf log: "perf" in POCKIMUSI/conf/debug.txt turns it on ----------------
+# The game then writes a perf line to pockimusi.txt every 5 s, a live sample a
+# second to /run/logs/perf-live.txt (RAM; the web updater graphs it) and one
+# summary line per session to logs/perf-sessions.txt on the card. Read before
+# every start, so the web updater can switch it with a restart.
+perf_env() {
+  if grep -qs perf "$DATA/conf/debug.txt" 2>/dev/null; then
+    export POCKIMUSI_PERFLOG=1
+    export POCKIMUSI_PERFLIVE=$LOGDIR/perf-live.txt
+    export POCKIMUSI_PERFSUMMARY=$PERSIST_LOGDIR/perf-sessions.txt
+    rm -f "$LOGDIR/perf-live.txt" "$LOGDIR/perf-live-prev.txt"
+  else
+    unset POCKIMUSI_PERFLOG POCKIMUSI_PERFLIVE POCKIMUSI_PERFSUMMARY
+  fi
+  # Which build, for the summary line: the .love's size:mtime, as HELLO says it
+  if [ -f "$GAME" ]; then
+    POCKIMUSI_BUILD=$(stat -c %s:%Y "$GAME" 2>/dev/null) || POCKIMUSI_BUILD=$(wc -c < "$GAME")
+  else
+    POCKIMUSI_BUILD=builtin
+  fi
+  export POCKIMUSI_BUILD
+}
+
 printf '\033[?25l\033[2J' > /dev/tty1
 while true; do
+  perf_env
   # Debugging: "strace" in POCKIMUSI/conf/debug.txt traces startup to logs/strace.txt
   if grep -qs strace "$DATA/conf/debug.txt"; then
     strace -f -tt -o "$LOGDIR/strace.txt" love "$GAME" > "$LOGDIR/pockimusi.txt" 2>&1

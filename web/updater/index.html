@@ -189,6 +189,19 @@
                border-radius: 10px; margin: 0; padding: 10px 12px; height: 460px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   pre.viewer mark { background: #4a3d00; color: #ffe9a6; border-radius: 2px; }
   pre.viewer .perf { color: #9fe3c0; } pre.viewer .err { color: #ff9b9b; }
+  .pcharts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; margin-top: 12px; }
+  .pchart { position: relative; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px 4px; }
+  .pchart .ph { display: flex; justify-content: space-between; font-size: 12px; color: var(--dim); }
+  .pchart .pv { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 600; }
+  .pchart canvas { width: 100%; height: 120px; display: block; }
+  .pchart .ptip { position: absolute; top: 26px; background: var(--raise); border: 1px solid var(--line2); border-radius: 6px; padding: 2px 7px;
+                  font-size: 11.5px; pointer-events: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .tablewrap { overflow-x: auto; }
+  table.sess th { font-size: 11.5px; color: var(--dim); font-weight: 600; text-align: left; padding: 4px 6px; white-space: nowrap; }
+  table.sess td { padding: 6px; font-variant-numeric: tabular-nums; vertical-align: top; }
+  table.sess td.num, table.sess th.num { text-align: right; }
+  table.sess tr.base td { background: var(--accent-bg); }
+  table.sess .delta { font-size: 11px; } .nowrap { white-space: nowrap; }
 
   /* ---- developer ---- */
   .gh { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: 14px; }
@@ -383,6 +396,21 @@
 
   <!-- ===================================================================== LOGS -->
   <section class="view" id="view-logs">
+    <div class="card" id="perfcard">
+      <div class="card-h">
+        <div class="t"><h2>Live performance</h2><p>A sample a second from the game while its perf log is on. It stays in the device's memory: nothing goes to the card until the game quits.</p></div>
+        <div class="row"><button id="perfonoff" class="sm" disabled>Turn on</button><button id="perflive" class="primary sm" disabled>Watch live</button></div>
+      </div>
+      <div id="perfnow"></div>
+      <div id="perfcharts" class="pcharts"></div>
+    </div>
+    <div class="card">
+      <div class="card-h">
+        <div class="t"><h2>Sessions</h2><p>One line per play session, from <code>logs/perf-sessions.txt</code>. Pick a baseline to compare builds and settings with it.</p></div>
+        <div class="row"><button id="perfsessrefresh" class="ghost sm" disabled>Refresh</button><button id="perfsessdl" class="ghost sm" disabled>Download</button></div>
+      </div>
+      <div id="perfsessions"></div>
+    </div>
     <div class="card">
       <div class="card-h">
         <div class="t"><h2>Health check</h2><p>From the last boot's logs.</p></div>
@@ -1472,7 +1500,7 @@ const FRIENDLY = {
   "system.txt": ["Volume and brightness", "Saved by the system keys"],
   "timezone.txt": ["Time zone", "POSIX TZ string"],
   "governor.txt": ["CPU governor", "Override for the CPU speed policy"],
-  "debug.txt": ["Debug switches", "\"strace\" traces the game's start"],
+  "debug.txt": ["Debug switches", "\"perf\" turns on the perf log, \"strace\" traces the game's start"],
 };
 function friendly(path) {
   const n = baseName(path);
@@ -1579,6 +1607,7 @@ async function loadLogs() {
   if (!S.logSel && S.logFiles.some((f) => f.name === "pockimusi.txt")) S.logSel = "pockimusi.txt";
   if (!S.logSel && S.logFiles.length) S.logSel = S.logFiles[0].name;
   if (S.logSel && S.logFiles.some((f) => f.name === S.logSel)) S.logText = text[S.logSel] ?? await getText(`${LOG_DIR}/${S.logSel}`);
+  await loadPerfSessions();
 }
 function summarizeLogs(boot, app) {
   const out = {};
@@ -1624,7 +1653,7 @@ function renderLogs() {
       [s.crash ? "yes" : "no", "crash log", s.crash ? "poor" : "good"],
     ];
     sum.append(el("div", { className: "stats" }, cards.map(([v, k, g]) => el("div", { className: `stat ${g}` }, el("div", { className: "v", textContent: v }), el("div", { className: "k", textContent: k })))));
-    if (!s.perfCount) sum.append(el("div", { className: "note", textContent: "No perf lines yet: they appear in pockimusi.txt every 5 s while the game runs." }));
+    if (!s.perfCount) sum.append(el("div", { className: "note", textContent: perfOnDevice() ? "No perf lines yet: they appear in pockimusi.txt every 5 s while the game runs." : "No perf lines: turn on the perf log (Live performance, above) to get them." }));
   }
   const ll = $("loglist"); ll.textContent = "";
   if (!S.port) ll.append(el("div", { className: "empty-note", textContent: "Not connected." }));
@@ -1638,6 +1667,7 @@ function renderLogs() {
     ll.append(b);
   }
   renderViewer();
+  renderPerf();
 }
 function renderViewer() {
   const v = $("viewer");
@@ -1680,6 +1710,242 @@ function setFollow(on) {
       if (S.port === port) S.busy = false;
     }
   }, 3000);
+}
+
+// ---- performance: live samples and session lines (src/perflog.lua) ------------------------
+// The game writes a sample a second to logs/perf-live.txt (in RAM on the device) and one line
+// a session to logs/perf-sessions.txt, while "perf" is in conf/debug.txt.
+const PERF_LIVE = `${LOG_DIR}/perf-live.txt`, PERF_PREV = `${LOG_DIR}/perf-live-prev.txt`, PERF_SESSIONS = `${LOG_DIR}/perf-sessions.txt`;
+const PERF = { samples: [], timer: null, polling: false, sessions: null, baseline: opt.get("perfBaseline", null), lastSeen: 0 };
+const debugWords = () => confText("debug.txt").split(/\s+/).filter(Boolean);
+function setDebugWord(word, on, label) {
+  const w = new Set(debugWords());
+  if (on) w.add(word); else w.delete(word);
+  setConf("debug.txt", w.size ? [...w].join("\n") + "\n" : "", label);
+}
+const perfOnDevice = () => /perf/.test(S.files["conf/debug.txt"] || "");
+function parseWords(line) {
+  const o = {};
+  for (const w of line.trim().split(/\s+/)) { const i = w.indexOf("="); if (i > 0) o[w.slice(0, i)] = w.slice(i + 1); }
+  return o;
+}
+function parseLive(text) {
+  return text.split("\n").filter((l) => l.startsWith("t=")).map((l) => {
+    const o = parseWords(l), r = {};
+    for (const [k, v] of Object.entries(o)) r[k] = k === "st" ? v : +v;
+    return r;
+  });
+}
+function mergeLive(list) {
+  for (const s of list) {
+    const last = PERF.samples[PERF.samples.length - 1];
+    if (last && s.t < last.t - 5) PERF.samples = [];        // the game started again
+    if (!last || s.t > (PERF.samples[PERF.samples.length - 1] || { t: -1 }).t) PERF.samples.push(s);
+  }
+  if (PERF.samples.length > 900) PERF.samples = PERF.samples.slice(-900);   // 15 minutes
+}
+async function pollLive(first) {
+  if (!S.port || S.busy || PERF.polling) return;
+  const port = S.port;
+  PERF.polling = true; S.busy = true;
+  try {
+    if (first) {
+      PERF.samples = [];
+      const prev = await getText(PERF_PREV).catch(() => "");
+      mergeLive(parseLive(prev));
+    }
+    const text = await getText(PERF_LIVE).catch(() => "");
+    if (S.port !== port) return;
+    const before = PERF.samples.length && PERF.samples[PERF.samples.length - 1].t;
+    mergeLive(parseLive(text));
+    const after = PERF.samples.length && PERF.samples[PERF.samples.length - 1].t;
+    if (after !== before) PERF.lastSeen = Date.now();
+  } finally {
+    PERF.polling = false;
+    if (S.port === port) S.busy = false;
+    if (S.tab === "logs") renderPerf();
+  }
+}
+function setLive(on) {
+  clearInterval(PERF.timer); PERF.timer = null;
+  if (on) {
+    PERF.lastSeen = Date.now();
+    pollLive(true);
+    PERF.timer = setInterval(() => { if (!document.hidden && S.tab === "logs") pollLive(false); }, 2000);
+  }
+  renderPerf();
+}
+async function loadPerfSessions() {
+  const has = S.logFiles.some((f) => f.name === "perf-sessions.txt");
+  const text = has ? await getText(PERF_SESSIONS).catch(() => "") : "";
+  PERF.sessions = text.split("\n").filter((l) => l.trim() && !l.startsWith("#")).map((l, i) => ({ i, raw: l, ...parseWords(l) })).reverse();
+}
+
+// Which build a session ran: the .love's size from the line, against installs from this browser
+function buildName(b) {
+  if (!b || b === "builtin") return "built-in";
+  if (b === "dev") return "dev";
+  const size = +b.split(":")[0];
+  const it = (S.build && S.build.size === size && S.build) || opt.get("history", []).find((h) => h.size === size);
+  return it ? it.label : `${(size / 1048576).toFixed(2)} MB .love`;
+}
+
+// A small line chart: one series, one axis, a crosshair and value on hover
+function lineChart(title, unit, pts, opts = {}) {
+  const wrap = el("div", { className: "pchart" });
+  const head = el("div", { className: "ph" }, el("span", { textContent: title }), el("span", { className: "pv" }));
+  const cv = el("canvas", { height: 120 });
+  const tip = el("div", { className: "ptip hidden" });
+  wrap.append(head, cv, tip);
+  const last = pts.length ? pts[pts.length - 1] : null;
+  head.lastChild.textContent = last ? `${opts.fmt ? opts.fmt(last.y) : last.y}${unit}` : "–";
+  const draw = (hx) => {
+    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth || 300, h = 120;
+    cv.width = w * dpr; cv.height = h * dpr;
+    const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    const L = 38, R = 8, T = 8, B = 18, pw = w - L - R, ph = h - T - B;
+    if (pts.length < 2) { g.fillStyle = "#6c6e82"; g.font = "12px system-ui"; g.fillText("Waiting for samples…", L, T + ph / 2); return; }
+    const x0 = pts[0].x, x1 = pts[pts.length - 1].x;
+    let lo = opts.min ?? Math.min(...pts.map((p) => p.y)), hi = Math.max(...pts.map((p) => p.y), opts.floorMax ?? -Infinity);
+    if (hi - lo < (opts.span || 1)) { const m = (hi + lo) / 2; lo = Math.min(lo, m - (opts.span || 1) / 2); hi = lo + (opts.span || 1); }
+    const X = (x) => L + (x - x0) / Math.max(1e-9, x1 - x0) * pw, Y = (y) => T + ph - (y - lo) / (hi - lo) * ph;
+    g.strokeStyle = "#2a2839"; g.lineWidth = 1; g.fillStyle = "#9799ad"; g.font = "11px system-ui"; g.textAlign = "right";
+    for (const v of [lo, (lo + hi) / 2, hi]) {
+      const y = Math.round(Y(v)) + 0.5; g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke();
+      g.fillText(opts.fmt ? opts.fmt(v) : Math.round(v), L - 5, y + 4);
+    }
+    g.textAlign = "left"; g.fillText(`${Math.round((x1 - x0) / 60 * 10) / 10} min`, L, h - 4);
+    g.strokeStyle = "#8f7bff"; g.lineWidth = 2; g.lineJoin = "round"; g.beginPath();
+    pts.forEach((p, i) => (i ? g.lineTo(X(p.x), Y(p.y)) : g.moveTo(X(p.x), Y(p.y)))); g.stroke();
+    if (hx != null) {
+      let best = pts[0]; for (const p of pts) if (Math.abs(X(p.x) - hx) < Math.abs(X(best.x) - hx)) best = p;
+      const cx = X(best.x), cy = Y(best.y);
+      g.strokeStyle = "#6c6e82"; g.lineWidth = 1; g.beginPath(); g.moveTo(Math.round(cx) + 0.5, T); g.lineTo(Math.round(cx) + 0.5, T + ph); g.stroke();
+      g.fillStyle = "#8f7bff"; g.strokeStyle = "#13121b"; g.lineWidth = 2; g.beginPath(); g.arc(cx, cy, 4, 0, 7); g.fill(); g.stroke();
+      tip.textContent = `${opts.fmt ? opts.fmt(best.y) : best.y}${unit} · ${fmtDur(Math.round(best.x - x1)).replace(/^-?/, "")} ago`;
+      if (best === pts[pts.length - 1]) tip.textContent = `${opts.fmt ? opts.fmt(best.y) : best.y}${unit} · now`;
+      tip.classList.remove("hidden");
+      tip.style.left = `${Math.min(Math.max(cx - 50, 0), w - 120)}px`;
+    } else tip.classList.add("hidden");
+  };
+  cv.addEventListener("mousemove", (e) => draw(e.offsetX));
+  cv.addEventListener("mouseleave", () => draw(null));
+  requestAnimationFrame(() => draw(null));
+  return wrap;
+}
+
+function renderPerf() {
+  const now = $("perfnow"), charts = $("perfcharts");
+  if (!now) return;
+  now.textContent = ""; charts.textContent = "";
+  const on = !!S.port && perfOnDevice();
+  const queued = /perf/.test(confText("debug.txt")) !== perfOnDevice();
+  const tog = $("perfonoff");
+  tog.disabled = !S.port || S.busy && !PERF.timer;
+  tog.textContent = /perf/.test(confText("debug.txt")) ? "Turn off" : "Turn on";
+  $("perflive").disabled = !on;
+  $("perflive").textContent = PERF.timer ? "Stop" : "Watch live";
+  if (!on && PERF.timer) { setLive(false); return; }
+  if (!S.port) { now.append(el("div", { className: "empty-note", textContent: "Connect to see the game's performance." })); renderPerfSessions(); return; }
+  if (!perfOnDevice()) {
+    now.append(el("div", { className: "note", textContent: queued
+      ? "Turning the perf log on waits in the changes bar. Apply it and the game restarts with it on."
+      : "The perf log is off, so it costs the game nothing. Turn it on to get live numbers here, a line every 5 s in pockimusi.txt and one summary line per session." }));
+    renderPerfSessions(); return;
+  }
+  const s = PERF.samples[PERF.samples.length - 1];
+  if (!PERF.timer) now.append(el("div", { className: "empty-note", textContent: "Perf log is on. Press Watch live to follow it." }));
+  else if (!s) now.append(el("div", { className: "empty-note", textContent: "Waiting for the first samples… (the game writes one a second)" }));
+  else {
+    const stale = Date.now() - PERF.lastSeen > 8000;
+    const grade = (v, good, meh, lower = true) => v == null || isNaN(v) ? "" : (lower ? v <= good : v >= good) ? "good" : (lower ? v <= meh : v >= meh) ? "meh" : "poor";
+    const v = (x, f = (y) => y) => x == null || isNaN(x) ? "–" : f(x);
+    const cards = [
+      [v(s.fps, (x) => x.toFixed(1)), "fps", grade(s.fps, 58, 45, false)],
+      [v(s.worst, (x) => `${x} ms`), "worst frame", grade(s.worst, 25, 50)],
+      [v(s.cpu, (x) => `${x}%`), "game CPU (one core)", grade(s.cpu, 60, 85)],
+      [v(s.sys, (x) => `${x}%`), "all cores busy", ""],
+      [v(s.mhz, (x) => `${x} MHz`), "CPU clock", ""],
+      [v(s.gpu, (x) => `${x} MHz`), "GPU clock", ""],
+      [v(s.temp, (x) => `${x.toFixed(1)} °C`), "hottest sensor", grade(s.temp, 55, 70)],
+      [s.bat != null ? `${s.bat}%${s.mv ? ` · ${(s.mv / 1000).toFixed(2)} V` : ""}` : "–", s.st === "C" ? "battery (charging)" : "battery", ""],
+      [v(s.drain, (x) => `${x.toFixed(1)}%/h`), s.drain ? `battery use · ~${(100 / s.drain).toFixed(1)} h full` : "battery use (after ~10 min)", ""],
+      [v(s.xr), "audio dropouts", grade(s.xr, 0, 3)],
+      [v(s.lua, (x) => `${x.toFixed(1)} MB`), "Lua memory", ""],
+    ];
+    now.append(el("div", { className: "stats" }, cards.map(([val, k, g]) => el("div", { className: `stat ${g}` }, el("div", { className: "v", textContent: val }), el("div", { className: "k", textContent: k })))));
+    if (stale) now.append(el("div", { className: "note", style: "margin-top:8px", textContent: "No new samples for a few seconds: the game may be asleep, in USB mode or restarting." }));
+    const P = PERF.samples, pts = (k, f = (x) => x) => P.filter((p) => p[k] != null && !isNaN(p[k])).map((p) => ({ x: p.t, y: f(p[k]) }));
+    charts.append(
+      lineChart("Frames per second", "", pts("fps"), { min: 0, floorMax: 60, fmt: (x) => x.toFixed(0) }),
+      lineChart("Worst frame each second", " ms", pts("worst"), { min: 0, floorMax: 40, fmt: (x) => x.toFixed(0) }),
+      lineChart("Game CPU (one core)", "%", pts("cpu"), { min: 0, floorMax: 100, fmt: (x) => x.toFixed(0) }),
+      lineChart("CPU clock", " MHz", pts("mhz"), { min: 0, floorMax: 1500, fmt: (x) => x.toFixed(0) }),
+      lineChart("Hottest sensor", " °C", pts("temp"), { span: 10, fmt: (x) => x.toFixed(1) }),
+      lineChart("Battery voltage", " V", pts("mv", (x) => x / 1000), { span: 0.05, fmt: (x) => x.toFixed(2) }),
+    );
+  }
+  renderPerfSessions();
+}
+
+// Session lines, newest first; one of them can be the baseline the others are compared with
+const SESS_COLS = [
+  // key, heading, format, better: -1 lower is better, 1 higher is better, 0 neither
+  ["min", "Min", (v) => (+v).toFixed(0), 0],
+  ["fps", "FPS", (v) => (+v).toFixed(1), 1],
+  ["p95", "p95 ms", (v) => v, -1],
+  ["p99", "p99 ms", (v) => v, -1],
+  ["worst", "Worst", (v) => v, -1],
+  ["xruns", "Drops", (v) => v, -1],
+  ["cpu", "CPU", (v) => v, -1],
+  ["mhz", "Clock", (v) => v, -1],
+  ["temp", "°C avg/max", (v) => v, -1],
+  ["drain", "Battery", (v) => v, -1],
+  ["life", "Full lasts", (v) => v, 1],
+];
+const sessNum = (s, k) => { const v = s[k]; return v == null ? null : parseFloat(String(v)); };
+function renderPerfSessions() {
+  const box = $("perfsessions");
+  if (!box) return;
+  box.textContent = "";
+  $("perfsessrefresh").disabled = !S.port || S.busy;
+  $("perfsessdl").disabled = !S.port || S.busy || !(PERF.sessions && PERF.sessions.length);
+  if (!S.port) { box.append(el("div", { className: "empty-note", textContent: "Not connected." })); return; }
+  const list = PERF.sessions || [];
+  if (!list.length) {
+    box.append(el("div", { className: "empty-note", textContent: "No sessions yet. With the perf log on, each session adds a line when the game quits (power key, Quit, or an install from this page), once it ran for 30 s." }));
+    return;
+  }
+  const base = list.find((s) => s.raw === PERF.baseline);
+  const thead = el("tr", {}, el("th", { textContent: "Base" }), el("th", { textContent: "When" }), el("th", { textContent: "Build" }),
+    ...SESS_COLS.map(([, h]) => el("th", { className: "num", textContent: h })), el("th", { textContent: "Settings" }));
+  const tb = el("tbody");
+  for (const s of list) {
+    const isBase = base && s.raw === base.raw;
+    const r = el("input", { type: "radio", name: "perfbase", checked: isBase, title: "Compare the others with this one" });
+    r.onchange = () => { PERF.baseline = s.raw; opt.set("perfBaseline", s.raw); renderPerfSessions(); };
+    const when = s.when ? new Date(s.when).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "–";
+    const tr = el("tr", { className: isBase ? "base" : "" }, el("td", {}, r), el("td", { className: "nowrap", textContent: when }),
+      el("td", { className: "nowrap", textContent: buildName(s.build), title: s.build || "" }));
+    for (const [k, , f, better] of SESS_COLS) {
+      const td = el("td", { className: "num", textContent: s[k] != null ? f(s[k]) : "–" });
+      const a = sessNum(s, k), b = base && sessNum(base, k);
+      if (base && !isBase && better && a != null && b) {
+        const pct = (a - b) / Math.abs(b) * 100;
+        if (Math.abs(pct) >= 2) {
+          const good = Math.sign(pct) === better;
+          td.append(el("div", { className: `delta ${good ? "ok" : "bad"}`, textContent: `${pct > 0 ? "▲" : "▼"} ${Math.abs(pct).toFixed(0)}%`, title: good ? "better than the baseline" : "worse than the baseline" }));
+        }
+      }
+      tr.append(td);
+    }
+    const tags = [s.opts && s.opts !== "default" ? s.opts.replace(/,/g, ", ") : null, s.style, s.audio && `${s.audio}${s.block ? `/${s.block}` : ""}`,
+      s.sleeps && `${s.sleeps} sleep${s.sleeps === "1" ? "" : "s"}`, s.charging && "charged"].filter(Boolean).join(" · ");
+    tr.append(el("td", { className: "fdesc", textContent: tags }));
+    tb.append(tr);
+  }
+  box.append(el("div", { className: "tablewrap" }, el("table", { className: "sess" }, el("thead", {}, thead), tb)),
+    el("div", { className: "fdesc", style: "margin-top:8px", textContent: "Battery is % per hour while awake on battery (sleep and charging left out); a ~ means it's still a rough figure (under 2 gauge steps). Clock is the CPU's average speed: the lower, the less power. p95/p99: 95% / 99% of busy frames were quicker than this." }));
 }
 
 async function logsText(files) {
@@ -1980,9 +2246,11 @@ function renderDevSettings() {
   g.onchange = () => setConf("governor.txt", g.value ? `${g.value}\n` : "", "CPU governor");
   line("CPU governor", "15 s after launch. Default has a ~1 GHz floor.", g);
 
-  const dbg = /strace/.test(confText("debug.txt"));
-  const cb = el("input", { type: "checkbox", checked: dbg, disabled: S.busy });
-  cb.onchange = () => setConf("debug.txt", cb.checked ? "strace\n" : "", "Debug: strace");
+  const pf = el("input", { type: "checkbox", checked: debugWords().includes("perf"), disabled: S.busy });
+  pf.onchange = () => setDebugWord("perf", pf.checked, "Debug: perf log");
+  line("Perf log", "Frame times, CPU clock, heat and battery use: live on the Logs tab, one line per session in logs/perf-sessions.txt", pf);
+  const cb = el("input", { type: "checkbox", checked: debugWords().includes("strace"), disabled: S.busy });
+  cb.onchange = () => setDebugWord("strace", cb.checked, "Debug: strace");
   line("Trace startup", "strace the game's start to logs/strace.txt (slow)", cb);
 
   const tzCur = confText("timezone.txt").trim();
@@ -2208,6 +2476,8 @@ async function connect() {
 }
 async function disconnect() {
   setFollow(false);
+  setLive(false);
+  PERF.sessions = null; PERF.samples = [];
   $("logfollow").checked = false;
   try { if (S.reader) { await S.reader.cancel(); S.reader.releaseLock(); } } catch {}
   try { if (S.writer) S.writer.releaseLock(); } catch {}
@@ -2356,6 +2626,10 @@ $("clearlogs").onclick = () => { for (const f of S.logFiles) S.pending.set(`${LO
 $("logsummaryrefresh").onclick = () => run("Read logs", async () => { S.logFiles = sortLogs(await list(LOG_DIR)); await loadLogs(); });
 $("logfilter").oninput = renderViewer;
 $("logfollow").onchange = (e) => setFollow(e.target.checked);
+$("perflive").onclick = () => setLive(!PERF.timer);
+$("perfonoff").onclick = () => { setDebugWord("perf", !/perf/.test(confText("debug.txt")), "Debug: perf log"); renderPerf(); };
+$("perfsessrefresh").onclick = () => run("Read sessions", async () => { S.logFiles = sortLogs(await list(LOG_DIR)); await loadPerfSessions(); });
+$("perfsessdl").onclick = () => run("Download", async () => download("perf-sessions.txt", await getFile(PERF_SESSIONS)));
 $("logcopy").onclick = () => navigator.clipboard.writeText(S.logText)
   .then(() => toastMsg(`Copied ${S.logSel}.`, "ok"))
   .catch((e) => toastMsg(`Couldn't copy: ${e.message}. Use Download instead.`, "bad"));
