@@ -348,6 +348,10 @@ function Perf:readPower()
     local uw = readNum(dir .. "power_now")
     local status = readFile(dir .. "status") or ""
     local v = uv and uv / 1e6
+    -- some gauges (the AXP717's mainline driver) only report current while
+    -- charging and read 0 otherwise: that's "unknown", not 0 mA
+    if ua == 0 and status ~= "Charging" then ua = nil end
+    if uw == 0 and status ~= "Charging" then uw = nil end
     local a = ua and math.abs(ua) / 1e6
     local w = uw and math.abs(uw) / 1e6 or ((v and a) and v * a or nil)
     local charge = readNum(dir .. "charge_now")
