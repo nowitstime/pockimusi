@@ -67,6 +67,17 @@ return {
         H.near(w, 1.95, "watts = V x A", 1e-9)
         H.near(ah, 2.4, "charge left from capacity", 1e-9)
         H.eq(status, "Discharging", "status")
+
+        -- unplugging on an AXP717-style gauge (current_now=0 while Discharging)
+        -- must clear stale charging amps/watts and hoursLeft
+        put("status", "Charging"); put("current_now", "800000")
+        P:detailUpdate(1.0)
+        H.truthy(P.detail.amps and P.detail.watts, "charging reports amps and watts")
+        put("status", "Discharging"); put("current_now", "0")
+        P:detailUpdate(1.0)
+        H.eq(P.detail.amps, nil, "stale charging amps cleared on unplug")
+        H.eq(P.detail.watts, nil, "stale charging watts cleared on unplug")
+        H.eq(P.detail.hoursLeft, nil, "no bogus hoursLeft from stale charging current")
         os.execute("rm -rf '" .. dir .. "'")
     end },
 }

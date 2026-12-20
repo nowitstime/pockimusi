@@ -384,8 +384,13 @@ static void check_usb_card(void)
 {
 	char name[16], id[16];
 	int c = find_usb_card();
-	if (c == usb_card)
+	if (c >= 0) {
+		read_usb_id(c, id, sizeof(id));
+		if (c == usb_card && n_usb_levels > 0 && strcmp(usb_levels[0].id, id) == 0)
+			return;
+	} else if (c == usb_card) {
 		return;
+	}
 	if (usb_mixer) {
 		snd_mixer_close(usb_mixer);
 		usb_mixer = NULL;
@@ -396,15 +401,11 @@ static void check_usb_card(void)
 		announce_output();
 		return;
 	}
-	read_usb_id(c, id, sizeof(id));
-	if (n_usb_levels == 0 || strcmp(usb_levels[0].id, id) != 0) {
-		use_usb_level(id, HEADPHONE_FIRST_VOL);
-		dirty = 1;              /* remember it, most recent first */
-		last_change_ms = now_ms();
-	}
 	snprintf(name, sizeof(name), "hw:%d", c);
-	if (snd_mixer_open(&usb_mixer, 0) < 0)
+	if (snd_mixer_open(&usb_mixer, 0) < 0) {
+		usb_card = -1;
 		return;
+	}
 	if (snd_mixer_attach(usb_mixer, name) < 0 ||
 	    snd_mixer_selem_register(usb_mixer, NULL, NULL) < 0 ||
 	    snd_mixer_load(usb_mixer) < 0) {
@@ -412,6 +413,11 @@ static void check_usb_card(void)
 		usb_mixer = NULL;
 		usb_card = -1;   /* try again next time (the card may still be settling) */
 		return;
+	}
+	if (n_usb_levels == 0 || strcmp(usb_levels[0].id, id) != 0) {
+		use_usb_level(id, HEADPHONE_FIRST_VOL);
+		dirty = 1;              /* remember it, most recent first */
+		last_change_ms = now_ms();
 	}
 	fprintf(stderr, "pocki-powerd: USB sound card %d (%s), volume control '%s'\n", c, id,
 		usb_volume_elem() ? snd_mixer_selem_get_name(usb_volume_elem()) : "(none)");
@@ -607,7 +613,9 @@ static void copy_live_logs(void)
 		struct stat ss, ds;
 		int in, out;
 		ssize_t r;
-		if (e->d_name[0] == '.')
+		if (e->d_name[0] == '.' ||
+		    strcmp(e->d_name, "perf-live.txt") == 0 ||
+		    strcmp(e->d_name, "perf-live-prev.txt") == 0)
 			continue;
 		snprintf(src, sizeof(src), "/run/logs/%s", e->d_name);
 		snprintf(dst, sizeof(dst), "%s/logs/%s", data_dir, e->d_name);
@@ -1028,7 +1036,6 @@ int main(int argc, char **argv)
 	last_log_copy_ms = last_activity_ms - LOG_PERSIST_MS + 20000;
 	init_codec_mixer();
 	load_settings();
-	apply_volume();
 	apply_brightness();
 
 	d = opendir("/dev/input");
@@ -1056,6 +1063,8 @@ int main(int argc, char **argv)
 	}
 	if (d)
 		closedir(d);
+	if (hp_fd < 0)
+		apply_volume();
 
 	/* Watch /dev/snd via inotify for event-driven USB audio card hotplug */
 	snd_inotify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);

@@ -89,7 +89,7 @@ return function(Chrome)
             return
         end
         -- the card: a row per part, the last run's numbers beside them
-        local font = self.fontTiny
+        local font = self.fontTiny or g.getFont()
         local cx, cy, cw = 16, 58, 608
         local cols = { 0, 104, 150, 196, 242, 288, 330, 380, 436, 492, 548 }
         local head = { "PART", "FPS", "MS", "P95", "UPD", "DRAW", "CALLS", "CPU", "CPU MHZ", "GPU MHZ", "WATTS" }

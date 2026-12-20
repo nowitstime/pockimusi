@@ -22,7 +22,8 @@
 -- update times (the app's own CPU work) still compare.
 -- ============================================================================
 
-local Perf = require("src.perf")
+local Perf     = require("src.perf")
+local DevStats = require("src.devstats")
 
 local PerfBench = {
     FILE = "perfbench.txt",
@@ -58,14 +59,6 @@ local function windowMSAA()
     return type(flags) == "table" and flags.msaa or nil
 end
 
-local function readNum(path)
-    local f = io and io.open and io.open(path, "r")
-    if not f then return nil end
-    local v = tonumber(f:read("*l") or "")
-    f:close()
-    return v
-end
-
 -- ---------------------------------------------------------------------------
 -- Running
 -- ---------------------------------------------------------------------------
@@ -99,7 +92,7 @@ function PerfBench:nextPhase()
     self._sampleT = 0
     self.cur = { name = p.name, cache = p.cache, vsync = p.vsync, frames = 0, dts = {},
                  upd = 0, draw = 0, wait = 0, calls = 0,
-                 nSample = 0, cpuMHz = 0, gpuMHz = 0, nPower = 0, watts = 0, amps = 0 }
+                 nCpuMHz = 0, cpuMHz = 0, nGpuMHz = 0, gpuMHz = 0, nPower = 0, watts = 0, amps = 0 }
     self._measuring = false
 end
 
@@ -114,15 +107,10 @@ end
 
 function PerfBench:sample()
     local c = self.cur
-    local s = Perf:findSensors()
-    c.nSample = c.nSample + 1
-    local cf = s.cpuFreq and readNum(s.cpuFreq)
-    local gf = s.gpuFreq and readNum(s.gpuFreq)
-    if cf and cf <= 0 then cf = nil end
-    if gf and gf <= 0 then gf = nil end
-    c.cpuMHz = c.cpuMHz + (cf and cf / 1000 or 0)
-    c.gpuMHz = c.gpuMHz + (gf and gf / 1e6 or 0)
-    c.hasCpuMHz, c.hasGpuMHz = c.hasCpuMHz or cf ~= nil, c.hasGpuMHz or gf ~= nil
+    local cm = DevStats:cpuMHz()
+    if cm and cm > 0 then c.nCpuMHz, c.cpuMHz = c.nCpuMHz + 1, c.cpuMHz + cm end
+    local gm = DevStats:gpuMHz()
+    if gm and gm > 0 then c.nGpuMHz, c.gpuMHz = c.nGpuMHz + 1, c.gpuMHz + gm end
     local _, amps, watts = Perf:readPower()
     if watts then
         c.nPower = c.nPower + 1
@@ -130,17 +118,24 @@ function PerfBench:sample()
     end
 end
 
--- Once a frame from love.update
+-- Once a frame from love.update. Returns true when consuming a press that
+-- stopped or dismissed the bench (so the play screen doesn't also act on it).
 function PerfBench:update(dt)
     if not self.active then
         -- the result card goes at the next press
-        if self.result and self:anyPress() then self.result = nil end
-        return
+        if self.result and self:anyPress() then
+            self.result = nil
+            return true
+        end
+        return false
     end
     Perf.timing = true
     -- (the press that started it from the menu isn't a stop)
     self._age = (self._age or 0) + dt
-    if self._age > 0.6 and self:anyPress() then return self:stop(true) end
+    if self._age > 0.6 and self:anyPress() then
+        self:stop(true)
+        return true
+    end
     local p = self.PHASES[self.phase]
     self.t = self.t + dt
     if not self._measuring then
@@ -148,8 +143,9 @@ function PerfBench:update(dt)
             self._measuring = true
             self.cur.cpu0 = Perf:cpuSeconds()
             self.cur.wall0 = love.timer.getTime()
+            self.cur.tis0 = DevStats:cpuTimeInState()
         end
-        return
+        return false
     end
     self._sampleT = self._sampleT + dt
     if self._sampleT >= self.SAMPLE_EVERY then
@@ -160,6 +156,7 @@ function PerfBench:update(dt)
         self:endPhase()
         self:nextPhase()
     end
+    return false
 end
 
 function PerfBench:anyPress()
@@ -183,14 +180,15 @@ function PerfBench:endPhase()
     local wall = love.timer.getTime() - (c.wall0 or love.timer.getTime())
     local n = math.max(1, c.frames)
     local cpu1 = Perf:cpuSeconds()
+    local avgCpu = DevStats.avgMHz(c.tis0, (DevStats:cpuTimeInState()))
     local r = {
         name = c.name, cache = c.cache, vsync = c.vsync,
         fps = wall > 0 and c.frames / wall or 0,
         frameMs = 0, p95 = percentile(c.dts, c.frames, 0.95),
         upd = c.upd / n, draw = c.draw / n, wait = c.wait / n, calls = c.calls / n,
         cpu = (cpu1 and c.cpu0 and wall > 0) and (cpu1 - c.cpu0) / wall or nil,
-        cpuMHz = (c.hasCpuMHz and c.nSample > 0) and c.cpuMHz / c.nSample or nil,
-        gpuMHz = (c.hasGpuMHz and c.nSample > 0) and c.gpuMHz / c.nSample or nil,
+        cpuMHz = avgCpu or (c.nCpuMHz > 0 and c.cpuMHz / c.nCpuMHz or nil),
+        gpuMHz = c.nGpuMHz > 0 and c.gpuMHz / c.nGpuMHz or nil,
         watts = c.nPower > 0 and c.watts / c.nPower or nil,
         amps = c.nPower > 0 and c.amps / c.nPower or nil,
     }

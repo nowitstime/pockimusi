@@ -135,7 +135,8 @@ function love.update(dt)
         love._pockiLastInput = love.timer.getTime()
     end
     local bootBlocked = Chrome.updateBoot and Chrome:updateBoot()
-    local controlsBlocked = bootBlocked or Modes:update(dt)
+    local benchBlocked = PerfBench:update(dt) -- TESTING -> PERF BENCH, while it runs
+    local controlsBlocked = bootBlocked or benchBlocked or Modes:update(dt)
     if Chrome.motionUpdate then Chrome:motionUpdate() end
     PerfLog:mark("input/modes")
 
@@ -154,7 +155,6 @@ function love.update(dt)
     PerfLog:mark("stats")
     FileWriter:update()        -- saves finished on the writer thread
     Osd:update(dt)
-    PerfBench:update(dt)       -- TESTING -> PERF BENCH, while it runs
     PerfLog:endUpdate()
     Perf:markUpdate()
 end

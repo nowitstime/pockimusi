@@ -187,11 +187,14 @@ local function recPoints(id, mode, a1, ...)
     end
 end
 
--- The common line: one segment (grid lines, guides), without varargs
+-- The common line: one segment (grid lines, guides), fast path without vararg
+-- packing; multi-segment polylines and table args go through recPoints.
 local ID_LINE = ID.line
-RECORDERS.line = function(a1, a2, a3, a4, a5)
-    if a5 ~= nil or type(a1) ~= "number" or a4 == nil then
-        return recPoints(ID_LINE, nil, a1, a2, a3, a4, a5)
+RECORDERS.line = function(a1, a2, a3, a4, a5, ...)
+    if a5 ~= nil then
+        return recPoints(ID_LINE, nil, a1, a2, a3, a4, a5, ...)
+    elseif type(a1) ~= "number" or a4 == nil then
+        return recPoints(ID_LINE, nil, a1)
     end
     uses(true, false, false)
     begin(ID_LINE, 4)
@@ -201,12 +204,14 @@ RECORDERS.line = function(a1, a2, a3, a4, a5)
 end
 RECORDERS.points = function(a1, ...) recPoints(ID.points, nil, a1, ...) end
 
--- The common polygon: 3 or 4 points (glints, diamonds, kites), without
--- varargs so LuaJIT keeps it compiled; anything else goes the long way
+-- The common polygon: 3 or 4 points (glints, diamonds, kites); 5+ points and
+-- table args go through recPoints without dropping trailing coordinates.
 local ID_POLYGON = ID.polygon
-RECORDERS.polygon = function(mode, a1, a2, a3, a4, a5, a6, a7, a8, a9)
-    if a9 ~= nil or type(a1) ~= "number" or a6 == nil then
-        return recPoints(ID_POLYGON, mode, a1, a2, a3, a4, a5, a6, a7, a8, a9)
+RECORDERS.polygon = function(mode, a1, a2, a3, a4, a5, a6, a7, a8, a9, ...)
+    if a9 ~= nil then
+        return recPoints(ID_POLYGON, mode, a1, a2, a3, a4, a5, a6, a7, a8, a9, ...)
+    elseif type(a1) ~= "number" or a6 == nil then
+        return recPoints(ID_POLYGON, mode, a1)
     end
     local lineish = mode ~= "fill"
     uses(lineish, false, false)
@@ -398,10 +403,11 @@ RECORDERS.push = function(stack)
     mstack[k + 1], mstack[k + 2], mstack[k + 3], mstack[k + 4] = mtx, mty, msx, msy
     msp = msp + 1
     -- push("all"): a pop brings back state that may be the picked-up one
-    local j = fsp * 9
+    local j = fsp * 11
     fStack[j + 1] = (stack == "all")
     fStack[j + 2], fStack[j + 3], fStack[j + 4], fStack[j + 5] = fC, fF, fW, fS
     fStack[j + 6], fStack[j + 7], fStack[j + 8], fStack[j + 9] = fJ, fB, fX, fP
+    fStack[j + 10], fStack[j + 11] = rfont, lineW
     fsp = fsp + 1
     REAL.push(stack)
 end
@@ -413,12 +419,13 @@ RECORDERS.pop = function()
         local k = msp * 4
         mtx, mty, msx, msy = mstack[k + 1], mstack[k + 2], mstack[k + 3], mstack[k + 4]
         fsp = fsp - 1
-        local j = fsp * 9
+        local j = fsp * 11
         if fStack[j + 1] then
             -- what was picked up before the push is written down already;
             -- what the panel set inside it is gone again
             fC, fF, fW, fS = fC and fStack[j + 2], fF and fStack[j + 3], fW and fStack[j + 4], fS and fStack[j + 5]
             fJ, fB, fX, fP = fJ and fStack[j + 6], fB and fStack[j + 7], fX and fStack[j + 8], fP and fStack[j + 9]
+            rfont, lineW = fStack[j + 10], fStack[j + 11]
         end
     else
         tsafe = false
@@ -766,6 +773,7 @@ local function blit(g, slot)
     local mode, alphaMode = g.getBlendMode()
     g.push()
     g.origin()
+    g.setScissor()
     g.setColor(1, 1, 1, 1)
     g.setBlendMode("alpha", "premultiplied")
     if slot.flip then

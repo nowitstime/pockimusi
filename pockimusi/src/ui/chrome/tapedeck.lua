@@ -507,6 +507,12 @@ local function drawDeckPlayhead(self)
     self:drawDiamond(px, y0, 2.5, C.TEXT)
 end
 
+-- Loop wrap shimmer: brief full-lane flash when the playhead wraps
+local function drawDeckShimmer(self, lx, top, lw, h, a)
+    self:setColor(Config.COLORS.TEXT, 0.05 * a)
+    love.graphics.rectangle("fill", lx, top, lw, h)
+end
+
 -- The deck panel: everything that holds still, the rest handed to live()
 local function drawDeckPanel(self)
     local C = Config.COLORS
@@ -544,11 +550,10 @@ local function drawDeckPanel(self)
         end
     end
 
-    -- Loop wrap shimmer (a few frames a loop: the panel is drawn directly then)
+    -- Loop wrap shimmer: drawn on top so loop wraps don't rebuild the deck canvas
     if life and Looper.playing and Looper.phase < 0.05 then
         local a = 1 - Looper.phase / 0.05
-        self:setColor(C.TEXT, 0.05 * a)
-        love.graphics.rectangle("fill", lx, g.top, lw, g.bot - g.top)
+        Panels:live(drawDeckShimmer, self, lx, g.top, lw, g.bot - g.top, a)
     end
 
     local playing = Looper.playing

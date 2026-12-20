@@ -76,10 +76,40 @@ function DevStats:battery()
     }
 end
 
+-- Battery voltage (V), current (A, magnitude), power (W), charge left (Ah)
+-- and raw status string. Optional dir overrides batteryDir (used by Perf tests).
+function DevStats:power(dir)
+    dir = dir or batteryDir(self)
+    if not dir then return nil end
+    local uv = readNum(dir .. "voltage_now")
+    local ua = readNum(dir .. "current_now")
+    local uw = readNum(dir .. "power_now")
+    local status = readLine(dir .. "status") or ""
+    local v = uv and uv / 1e6
+    -- some gauges (the AXP717's mainline driver) only report current while
+    -- charging and read 0 otherwise: that's "unknown", not 0 mA
+    if ua == 0 and status ~= "Charging" then ua = nil end
+    if uw == 0 and status ~= "Charging" then uw = nil end
+    local a = ua and math.abs(ua) / 1e6
+    local w = uw and math.abs(uw) / 1e6 or ((v and a) and v * a or nil)
+    local charge = readNum(dir .. "charge_now")
+    local full = readNum(dir .. "charge_full") or readNum(dir .. "charge_full_design")
+    local cap = readNum(dir .. "capacity")
+    if not charge and full and cap then charge = full * cap / 100 end
+    return v, a, w, charge and charge / 1e6, status
+end
+
 -- CPU clock now, MHz
 function DevStats:cpuMHz()
     local khz = readNum(self.ROOT .. self.CPU .. "scaling_cur_freq")
+        or readNum(self.ROOT .. "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq")
     return khz and math.floor(khz / 1000 + 0.5) or nil
+end
+
+-- CPU frequency governor name, or nil
+function DevStats:cpuGovernor()
+    return readLine(self.ROOT .. self.CPU .. "scaling_governor")
+        or readLine(self.ROOT .. "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
 end
 
 -- cpufreq time_in_state: { [kHz] = seconds } and the total seconds, or nil

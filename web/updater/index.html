@@ -1822,7 +1822,7 @@ function lineChart(title, unit, pts, opts = {}) {
       const cx = X(best.x), cy = Y(best.y);
       g.strokeStyle = "#6c6e82"; g.lineWidth = 1; g.beginPath(); g.moveTo(Math.round(cx) + 0.5, T); g.lineTo(Math.round(cx) + 0.5, T + ph); g.stroke();
       g.fillStyle = "#8f7bff"; g.strokeStyle = "#13121b"; g.lineWidth = 2; g.beginPath(); g.arc(cx, cy, 4, 0, 7); g.fill(); g.stroke();
-      tip.textContent = `${opts.fmt ? opts.fmt(best.y) : best.y}${unit} · ${fmtDur(Math.round(best.x - x1)).replace(/^-?/, "")} ago`;
+      tip.textContent = `${opts.fmt ? opts.fmt(best.y) : best.y}${unit} · ${fmtDur(Math.round(x1 - best.x))} ago`;
       if (best === pts[pts.length - 1]) tip.textContent = `${opts.fmt ? opts.fmt(best.y) : best.y}${unit} · now`;
       tip.classList.remove("hidden");
       tip.style.left = `${Math.min(Math.max(cx - 50, 0), w - 120)}px`;

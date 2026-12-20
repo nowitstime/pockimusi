@@ -29,6 +29,8 @@
 --   LUA      memory and how fast it grows (the garbage collector's work)
 -- ============================================================================
 
+local DevStats = require("src.devstats")
+
 local Perf = {
     CPU_EVERY = 0.5,          -- seconds between CPU samples
     BATTERY_EVERY = 5.0,      -- seconds between battery reads
@@ -277,88 +279,14 @@ function Perf:endFrame()
 end
 
 -- ---------------------------------------------------------------------------
--- Clocks, temperature and power (Linux sysfs; nil where there are none)
+-- Clocks, temperature and power (via src/devstats.lua; nil where absent)
 -- ---------------------------------------------------------------------------
-local function readNum(path)
-    local v = readFile(path)
-    return v and tonumber(v)
-end
-
-local function firstExisting(paths)
-    for _, p in ipairs(paths) do
-        if readFile(p) then return p end
-    end
-    return false
-end
-
-local function listDir(dir)
-    local out = {}
-    if not (io and io.popen) then return out end
-    local ok, p = pcall(io.popen, "ls " .. dir .. " 2>/dev/null")
-    if ok and p then
-        for name in p:lines() do out[#out + 1] = name end
-        p:close()
-    end
-    return out
-end
-
--- Where each number lives, found once
-function Perf:findSensors()
-    if self._sensors then return self._sensors end
-    local s = {}
-    s.cpuFreq = firstExisting({
-        "/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq",
-        "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq",
-    })
-    s.cpuGov = firstExisting({
-        "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor",
-        "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor",
-    })
-    s.gpuFreq = false
-    for _, name in ipairs(listDir("/sys/class/devfreq/")) do
-        local path = "/sys/class/devfreq/" .. name .. "/cur_freq"
-        if name:lower():find("gpu") and readFile(path) then s.gpuFreq = path break end
-    end
-    s.temp = false
-    local zones = listDir("/sys/class/thermal/")
-    for _, name in ipairs(zones) do
-        if name:match("^thermal_zone") then
-            local kind = (readFile("/sys/class/thermal/" .. name .. "/type") or ""):lower()
-            if kind:find("cpu") or kind:find("soc") then
-                s.temp = "/sys/class/thermal/" .. name .. "/temp"
-                break
-            end
-        end
-    end
-    if not s.temp then s.temp = firstExisting({ "/sys/class/thermal/thermal_zone0/temp" }) end
-    if self._sysBattery == nil then self._sysBattery = findSysBattery(self.SYS) end
-    s.bat = self._sysBattery
-    self._sensors = s
-    return s
-end
-
 -- The battery's voltage (V), current (A, positive while discharging),
 -- power (W) and charge left (Ah), each nil where the kernel doesn't say
 function Perf:readPower()
-    local s = self:findSensors()
-    local dir = s.bat
-    if not dir then return nil end
-    local uv = readNum(dir .. "voltage_now")
-    local ua = readNum(dir .. "current_now")
-    local uw = readNum(dir .. "power_now")
-    local status = readFile(dir .. "status") or ""
-    local v = uv and uv / 1e6
-    -- some gauges (the AXP717's mainline driver) only report current while
-    -- charging and read 0 otherwise: that's "unknown", not 0 mA
-    if ua == 0 and status ~= "Charging" then ua = nil end
-    if uw == 0 and status ~= "Charging" then uw = nil end
-    local a = ua and math.abs(ua) / 1e6
-    local w = uw and math.abs(uw) / 1e6 or ((v and a) and v * a or nil)
-    local charge = readNum(dir .. "charge_now")
-    local full = readNum(dir .. "charge_full") or readNum(dir .. "charge_full_design")
-    local cap = readNum(dir .. "capacity")
-    if not charge and full and cap then charge = full * cap / 100 end
-    return v, a, w, charge and charge / 1e6, status
+    if self._sysBattery == nil then self._sysBattery = findSysBattery(self.SYS) end
+    if not self._sysBattery then return nil end
+    return DevStats:power(self._sysBattery)
 end
 
 -- Once a second while detailed: clocks, power, memory, and the frame sums
@@ -368,7 +296,6 @@ function Perf:detailUpdate(dt)
     local wall = self._detTimer
     self._detTimer = 0
     local d = self.detail
-    local s = self:findSensors()
     local a = self._acc or freshAcc()
     self._acc = freshAcc()
     local n = math.max(1, a.frames)
@@ -390,22 +317,25 @@ function Perf:detailUpdate(dt)
         d.panels = st.panels
     end
 
-    d.cpuMHz = s.cpuFreq and (readNum(s.cpuFreq) or 0) / 1000 or nil
-    d.governor = s.cpuGov and readFile(s.cpuGov) or nil
-    local gf = s.gpuFreq and readNum(s.gpuFreq)
-    d.gpuMHz = gf and gf / 1e6 or nil
-    local tc = s.temp and readNum(s.temp)
-    d.tempC = tc and (tc > 1000 and tc / 1000 or tc) or nil
+    local tis1 = DevStats:cpuTimeInState()
+    d.cpuMHz = DevStats.avgMHz(self._tis0, tis1) or DevStats:cpuMHz()
+    self._tis0 = tis1
+    d.governor = DevStats:cpuGovernor()
+    d.gpuMHz = DevStats:gpuMHz()
+    d.tempC = DevStats:tempC()
 
     local mem = collectgarbage("count") / 1024
     d.luaMBs = d.luaMB and (mem - d.luaMB) / wall or 0
     d.luaMB = mem
 
-    -- power: smoothed over ~10 s (the kernel's current jumps around)
+    -- power: smoothed over ~10 s (the kernel's current jumps around); cleared
+    -- immediately when charging state flips or the gauge stops reporting current
     local v, amps, w, ah, status = self:readPower()
-    d.volts, d.charging = v, (status == "Charging" or status == "Full")
-    if amps then d.amps = d.amps and (d.amps * 0.8 + amps * 0.2) or amps end
-    if w then d.watts = d.watts and (d.watts * 0.8 + w * 0.2) or w end
+    local charging = (status == "Charging" or status == "Full")
+    if charging ~= d.charging then d.amps, d.watts = nil, nil end
+    d.volts, d.charging = v, charging
+    if amps then d.amps = d.amps and (d.amps * 0.8 + amps * 0.2) or amps else d.amps = nil end
+    if w then d.watts = d.watts and (d.watts * 0.8 + w * 0.2) or w else d.watts = nil end
     d.chargeAh = ah
     -- time left at this current
     d.hoursLeft = (not d.charging and ah and d.amps and d.amps > 0.01) and ah / d.amps or nil
@@ -503,6 +433,7 @@ function Perf:reset()
     self._lastCpu, self._lastWall = nil, nil
     self._frames, self._frameSum = 0, 0
     self.cpu = nil
+    self._tis0 = DevStats:cpuTimeInState()
 end
 
 return Perf

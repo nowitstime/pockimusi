@@ -168,11 +168,13 @@ function PerfLog:_battery(b, now)
     if b.ma and b.ma ~= 0 then s.maSum, s.maN = s.maSum + math.abs(b.ma), s.maN + 1 end
     local g = s.seg
     if not g then
-        s.seg = { t0 = now, pct0 = b.pct, mv0 = b.mv, t = now, pct = b.pct, mv = b.mv }
+        s.seg = { t0 = now, pct0 = b.pct, minPct = b.pct, mv0 = b.mv, t = now, pct = b.pct, mv = b.mv }
         return
     end
-    if b.pct < g.pct then
-        -- the gauge stepped down: time step to step is the clean measure
+    if b.pct < g.minPct then
+        -- the gauge reached a new low: time step to step is the clean measure
+        -- (ignoring +1% / -1% fuel-gauge bounce)
+        g.minPct = b.pct
         if not g.tStep then g.tStep, g.pctStep = now, b.pct
         else g.tLastStep, g.pctLastStep = now, b.pct end
     end

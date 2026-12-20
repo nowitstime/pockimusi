@@ -99,6 +99,9 @@ LOG=$LOGDIR/boot.txt
 flush_logs() {
   [ -d "$PERSIST_LOGDIR" ] || return 0
   for lf in "$LOGDIR"/*; do
+    case "$(basename "$lf")" in
+      perf-live.txt|perf-live-prev.txt) continue ;;
+    esac
     [ -f "$lf" ] && cp "$lf" "$PERSIST_LOGDIR/" 2>/dev/null
   done
 }
@@ -256,7 +259,7 @@ perf_env() {
   fi
   # Which build, for the summary line: the .love's size:mtime, as HELLO says it
   if [ -f "$GAME" ]; then
-    POCKIMUSI_BUILD=$(stat -c %s:%Y "$GAME" 2>/dev/null) || POCKIMUSI_BUILD=$(wc -c < "$GAME")
+    POCKIMUSI_BUILD=$(stat -c %s:%Y "$GAME" 2>/dev/null) || POCKIMUSI_BUILD=$(wc -c < "$GAME" | tr -d ' \t\n')
   else
     POCKIMUSI_BUILD=builtin
   fi

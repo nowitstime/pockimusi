@@ -47,7 +47,7 @@
   put("conf/debug.txt", "perf\n", 86400);
   const sess = (ago, build, o) => `when=${new Date((now - ago) * 1000).toISOString().slice(0, 16)} build=${build} ${o}`;
   put("logs/perf-sessions.txt", ["# Pockimusi perf sessions: one line a session (src/perflog.lua)",
-    sess(3 * 86400, "2391204:1765700000", "min=41.2 fps=57.9 p50=16.6 p95=19.8 p99=34.5 worst=96 slow=0.61% idle=38% upd=2.31 draw=7.90 calls=212 cpu=58% sys=24% mhz=744 gpu=420 temp=48.3/53.1 lua=10.4 voices=9 xruns=1 bat=96-87 mv=4152-4071 drain=13.1%/h life=7.6h mvh=-118 style=CRISP audio=native block=256 opts=default"),
+    sess(3 * 86400, "2391204:1765700000", "min=41.2 fps=57.9 p50=16.6 p95=19.8 p99=34.5 worst=96 slow=0.61% idle=38% upd=2.31 draw=7.90 calls=212 cpu=58% sys=24% mhz=744 gpu=420 temp=48.3/53.1 lua=10.4 voices=9 xruns=1 bat=96-87 mv=4152-4071 drain=13.1%/h life=7.6h mvh=118 style=CRISP audio=native block=256 opts=default"),
     sess(2 * 86400, "2398811:1765800000", "min=33.0 fps=58.6 p50=16.6 p95=18.1 p99=24.9 worst=71 slow=0.22% idle=41% upd=2.12 draw=6.60 calls=188 cpu=52% sys=21% mhz=690 gpu=420 temp=47.0/51.6 lua=9.9 voices=8 xruns=0 bat=87-81 mv=4071-4020 drain=11.8%/h life=8.5h style=CRISP audio=native block=256 opts=default"),
     sess(5400, "2400000:" + (now - 5400), "min=27.5 fps=59.4 p50=16.6 p95=17.2 p99=19.0 worst=44 slow=0.05% idle=44% upd=1.71 draw=3.10 calls=96 cpu=41% sys=17% mhz=588 gpu=420 temp=45.2/48.9 lua=9.6 voices=8 xruns=0 bat=81-77 mv=4020-3988 drain=9.4%/h~ life=10.6h style=CRISP audio=native block=256 opts=STATS:ON"),
   ].join("\n") + "\n", 5400);

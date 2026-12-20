@@ -258,4 +258,25 @@ return {
         restore(); dev.cleanup()
         if not ok then error(err, 0) end
     end },
+
+    { "perflog: fuel-gauge bounce does not corrupt drainPerHour", function()
+        local dev = fakeDevice()
+        local P, D, clock, restore = fresh(dev, { POCKIMUSI_PERFLOG = "1" })
+        local ok, err = pcall(function()
+            dev.battery(80, 3950, "Discharging")
+            H.truthy(P:enabled(), "on")
+            -- 80 -> 79 (t=360) -> bounce 80 (t=400) -> 79 (t=420) -> 78 (t=720) -> 77 (t=1080)
+            P:_battery({ pct = 80, mv = 3950, status = "D" }, 0)
+            P:_battery({ pct = 79, mv = 3940, status = "D" }, 360)
+            P:_battery({ pct = 80, mv = 3945, status = "D" }, 400)
+            P:_battery({ pct = 79, mv = 3940, status = "D" }, 420)
+            P:_battery({ pct = 78, mv = 3930, status = "D" }, 720)
+            P:_battery({ pct = 77, mv = 3920, status = "D" }, 1080)
+            local drain, clean = P:drainPerHour()
+            H.truthy(clean, "2 real steps recorded")
+            H.near(drain, 10.0, "79->77 over 720 s is 10%/h despite bounce", 0.01)
+        end)
+        restore(); dev.cleanup()
+        if not ok then error(err, 0) end
+    end },
 }

@@ -223,4 +223,74 @@ return {
             H.truthy(what and what:find("^print"), "print changed: " .. tostring(what))
         end)
     end },
+
+    { "multi-point line and 5+ vertex polygon preserve every coordinate", function()
+        local PC = freshCache()
+        withFake(function(G)
+            local gotLines, gotPolys = {}, {}
+            G.line = function(...)
+                gotLines[#gotLines + 1] = { ... }
+                G.log[#G.log + 1] = "line@" .. (G.canvas and "canvas" or "screen")
+            end
+            G.polygon = function(...)
+                gotPolys[#gotPolys + 1] = { ... }
+                G.log[#G.log + 1] = "polygon@" .. (G.canvas and "canvas" or "screen")
+            end
+            local function shapes()
+                local g = love.graphics
+                g.setColor(1, 1, 1, 1)
+                g.line(1, 2, 3, 4, 5, 6)                                         -- 6 args (polyline)
+                g.line(10, 20, 30, 40, 50, 60, 70, 80)                           -- 8 args
+                g.polygon("fill", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)                 -- 10 coords (pentagon)
+                g.polygon("line", 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24)    -- 12 coords (hexagon)
+                g.line(0, 0, 10, 10)
+                g.polygon("fill", 0, 0, 5, 0, 5, 5)
+            end
+            -- Frame 1: direct replay; Frame 2: build into canvas
+            PC:run("poly", shapes)
+            H.eq(#gotLines, 3, "3 lines replayed")
+            H.eq(#gotLines[1], 6, "6-arg polyline kept all coords")
+            H.eq(gotLines[1][6], 6, "last coord of 6-arg line")
+            H.eq(#gotLines[2], 8, "8-arg polyline kept all coords")
+            H.eq(gotLines[2][8], 80, "last coord of 8-arg line")
+            H.eq(#gotPolys, 3, "3 polygons replayed")
+            H.eq(#gotPolys[1], 11, "pentagon kept mode + 10 coords")
+            H.eq(gotPolys[1][11], 10, "last coord of pentagon")
+            H.eq(#gotPolys[2], 13, "hexagon kept mode + 12 coords")
+            H.eq(gotPolys[2][13], 24, "last coord of hexagon")
+
+            gotLines, gotPolys = {}, {}
+            PC:run("poly", shapes)
+            H.eq(#gotLines[1], 6, "6-arg polyline into canvas")
+            H.eq(#gotPolys[1], 11, "pentagon into canvas")
+            H.eq(#gotPolys[2], 13, "hexagon into canvas")
+            H.eq(PC.slots.poly.last, "B", "cached cleanly")
+        end)
+    end },
+
+    { "blit clears scissor so a panel's trailing scissor never clips cache hits", function()
+        local PC = freshCache()
+        withFake(function(G)
+            local scissor = nil
+            local blitScissor = nil
+            G.setScissor = function(x, y, w, h) scissor = x and { x, y, w, h } or nil end
+            G.getScissor = function() if scissor then return scissor[1], scissor[2], scissor[3], scissor[4] end end
+            local origDraw = G.draw
+            G.draw = function(d, ...)
+                if d == G.lastCanvas then blitScissor = scissor end
+                return origDraw(d, ...)
+            end
+            local function clipped()
+                panel(0)
+                love.graphics.setScissor(10, 10, 20, 20)
+            end
+            for _ = 1, 3 do
+                G.setScissor()
+                PC:run("clip", clipped)
+            end
+            H.eq(PC.slots.clip.last, "C", "cache hit")
+            H.eq(blitScissor, nil, "scissor cleared while blitting")
+            H.truthy(scissor and scissor[1] == 10, "endState scissor restored after blit")
+        end)
+    end },
 }
