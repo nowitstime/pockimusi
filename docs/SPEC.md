@@ -606,7 +606,7 @@ pockimusi/
       └── src/
            config.lua  theory.lua  input.lua  looper.lua  harmony.lua  modes.lua  track_fx.lua  toast.lua
            session.lua  autosave.lua  filewriter.lua  filewriter_thread.lua  save.lua  prefs.lua  migrate.lua
-           menu.lua  patterns.lua  soundcheck.lua  stats.lua  osd.lua  bytecode.lua  boottime.lua  perf.lua  perflog.lua
+           menu.lua  patterns.lua  soundcheck.lua  stats.lua  osd.lua  bytecode.lua  boottime.lua  perf.lua  perflog.lua  devstats.lua
            breaks.lua  chordkit.lua
            export/wav.lua
            song/{init,page,tape}.lua

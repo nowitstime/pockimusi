@@ -116,6 +116,11 @@ Status 2026-12-10: everything except 4.3 (two-stage CI) is in the step5b image, 
 - `POCKIMUSI` is mounted **without** `flush` (every write waited for the card, suspected cause of the lag); `fsck.fat -a` runs only when the FAT32 dirty flag (boot sector byte 0x41) is set, i.e. after a power cut. `PARTUUID` lookup is not done yet (label only).
 - Kernel: own patch `40002` cuts `sun4i-codec`'s 700 ms speaker power-up sleep to 20 ms (it blocked the first audio start, most of "audio 1.02s"); CE TRNG seeds the RNG early; LZ4 kernel with plain fallback (`pocki.kernel=` in `/proc/cmdline`).
 - Debugging: `logs/perf.txt` (CPU/GPU freq, temperature, top at 10 s and 30 s after launch) and `strace` in `POCKIMUSI/conf/debug.txt` → `logs/strace.txt`.
+- Perf log: `perf` in `POCKIMUSI/conf/debug.txt` (or the Perf log switch on the web updater's Developer tab) also turns on the game's perf log (`src/perflog.lua`, `src/devstats.lua`). Off, it costs nothing. On, the game writes:
+  - a line every 5 s in `logs/pockimusi.txt`: fps, worst frame, update/draw/wait ms, app CPU, Lua memory, voices, xruns, average CPU clock (cpufreq `time_in_state`), GPU clock, hottest thermal zone, all-cores busy %, battery % and voltage;
+  - a sample a second to `/run/logs/perf-live.txt` (RAM, 120 lines, then `perf-live-prev.txt`), which the updater's Logs tab graphs live;
+  - one summary line per session to `logs/perf-sessions.txt` when the game quits (after 30 s awake): frame-time p50/p95/p99, slow %, idle %, CPU %, average clock, heat, xruns, and battery used per hour while awake on battery (sleep and charging left out). The updater's Sessions table compares the lines against a chosen baseline.
+  - Battery use comes from the AXP717 fuel gauge (% steps over time) and voltage: the mainline driver's `current_now` reports the charge current only.
 
 #### 4.1 Volume & brightness OSD pop-up
 - [x] **Emit atomic OSD state from `pocki-powerd`:** on every volume or brightness key event (including clamped `0` / `max` taps), atomically write `/run/pocki-osd.tmp` → `rename` `/run/pocki-osd` (`seq`, `kind`, `value`, `max`, `muted`). Start at `seq=0` on boot restore so startup doesn't flash a pop-up. Export `POCKIMUSI_OSD_FILE=/run/pocki-osd` in `pocki-init`.
