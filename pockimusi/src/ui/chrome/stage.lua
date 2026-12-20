@@ -185,11 +185,14 @@ function Chrome:drawCenterStage()
         faceLabels = { B = "UNQUEUE", A = "", Y = "", X = "EMPTY Q" }
         activeMap = {}
     end
+    -- the D-pad and face ring are kept as pictures while they rest
+    -- (src/ui/panelcache.lua)
+    local Panels = self.panelCache
     if mockD then
-        self:mockDpad(102, 188, dpadLabels, instCol, false)
+        Panels:run("dpadPlate", self.mockDpad, self, 102, 188, dpadLabels, instCol, false)
     else
     local deco = playMode and def.isLane and not songPage and self:laneCompassDeco(def, state, track) or nil
-    self:drawStarDpad(102, 188, dpadLabels, accent, activeDir, guideDir, deco)
+    Panels:run("dpad", self.drawStarDpad, self, 102, 188, dpadLabels, accent, activeDir, guideDir, deco)
     end
     -- a PLATE page leaves out a face ring with nothing on it (Fresh)
     local faceEmpty = true
@@ -197,7 +200,7 @@ function Chrome:drawCenterStage()
         if faceLabels[b] and faceLabels[b] ~= "" then faceEmpty = false end
     end
     if not (mockD and faceEmpty) then
-        self:drawCircleFaceButtons(538, 188, faceLabels, accent, flashMap, activeMap)
+        Panels:run("face", self.drawCircleFaceButtons, self, 538, 188, faceLabels, accent, flashMap, activeMap)
     end
 
     -- Option 3 Astrolabe Engraving subtitles (omitted on Track and Fresh pages)
