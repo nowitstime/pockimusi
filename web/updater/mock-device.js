@@ -43,6 +43,26 @@
   put("conf/love/pockimusi/exports/pockimusi_B_20261211-2214.wav", wav(4, 124, 220), 3600 * 20);
   put("conf/love/pockimusi/exports/pockimusi_F_20261212-0931.wav", wav(3.4, 140, 330), 3600 * 4);
 
+  // The perf log is on: past sessions, and a live sample a second like the game writes
+  put("conf/debug.txt", "perf\n", 86400);
+  const sess = (ago, build, o) => `when=${new Date((now - ago) * 1000).toISOString().slice(0, 16)} build=${build} ${o}`;
+  put("logs/perf-sessions.txt", ["# Pockimusi perf sessions: one line a session (src/perflog.lua)",
+    sess(3 * 86400, "2391204:1765700000", "min=41.2 fps=57.9 p50=16.6 p95=19.8 p99=34.5 worst=96 slow=0.61% idle=38% upd=2.31 draw=7.90 calls=212 cpu=58% sys=24% mhz=744 gpu=420 temp=48.3/53.1 lua=10.4 voices=9 xruns=1 bat=96-87 mv=4152-4071 drain=13.1%/h life=7.6h mvh=118 style=CRISP audio=native block=256 opts=default"),
+    sess(2 * 86400, "2398811:1765800000", "min=33.0 fps=58.6 p50=16.6 p95=18.1 p99=24.9 worst=71 slow=0.22% idle=41% upd=2.12 draw=6.60 calls=188 cpu=52% sys=21% mhz=690 gpu=420 temp=47.0/51.6 lua=9.9 voices=8 xruns=0 bat=87-81 mv=4071-4020 drain=11.8%/h life=8.5h style=CRISP audio=native block=256 opts=default"),
+    sess(5400, "2400000:" + (now - 5400), "min=27.5 fps=59.4 p50=16.6 p95=17.2 p99=19.0 worst=44 slow=0.05% idle=44% upd=1.71 draw=3.10 calls=96 cpu=41% sys=17% mhz=588 gpu=420 temp=45.2/48.9 lua=9.6 voices=8 xruns=0 bat=81-77 mv=4020-3988 drain=9.4%/h~ life=10.6h style=CRISP audio=native block=256 opts=STATS:ON"),
+  ].join("\n") + "\n", 5400);
+  let liveT = 0, liveLines = [], bat = 77, mv = 3988;
+  setInterval(() => {
+    liveT += 1;
+    const busy = Math.sin(liveT / 20) > 0.3;
+    const fps = busy ? 59 + Math.random() : 30 + Math.random() * 2;
+    if (liveT % 400 === 0) bat -= 1;
+    mv -= Math.random() < 0.1 ? 1 : 0;
+    liveLines.push(`t=${liveT.toFixed(1)} fps=${fps.toFixed(1)} ft=${(1000 / fps).toFixed(1)} worst=${Math.round(busy ? 18 + Math.random() * 6 + (Math.random() < 0.05 ? 30 : 0) : 34)} slow=0 upd=${(busy ? 1.8 : 0.9).toFixed(1)} draw=${(busy ? 3.2 : 2.1).toFixed(1)} cpu=${Math.round(busy ? 44 + Math.random() * 8 : 18 + Math.random() * 4)} sys=${Math.round(busy ? 18 : 8)} mhz=${busy ? (Math.random() < 0.3 ? 1008 : 720) : 480} gpu=420 temp=${(45 + Math.sin(liveT / 90) * 1.5).toFixed(1)} lua=${(9.4 + (liveT % 30) / 100).toFixed(1)} voices=${busy ? 7 : 0} xr=0 bat=${bat} mv=${mv} ma=0 st=D${liveT > 600 ? " drain=9.6" : ""}`);
+    if (liveLines.length > 120) { put("logs/perf-live-prev.txt", liveLines.slice(0, 120).join("\n") + "\n"); liveLines = liveLines.slice(120); }
+    put("logs/perf-live.txt", liveLines.join("\n") + "\n");
+  }, 1000);
+
   // ---- protocol ----------------------------------------------------------------
   const safe = (p) => {
     if (!p || p.startsWith("/") || p.endsWith("/") || p.length > 200) return false;

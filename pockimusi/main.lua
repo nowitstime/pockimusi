@@ -37,6 +37,8 @@ local Song        = require("src.song")
 local Migrate     = require("src.migrate")
 local Osd         = require("src.osd")
 local PerfLog     = require("src.perflog")
+local Perf        = require("src.perf")
+local PerfBench   = require("src.perfbench")
 local FileWriter  = require("src.filewriter")
 
 local math_min = math.min
@@ -90,6 +92,7 @@ function love.quit()
     Autosave:saveNow()
     Stats:save()
     if Song:hasSong() then Song:save() end
+    PerfLog:finish(Synth)      -- perf log on: this session's summary line
     Synth:shutdown()
     FileWriter:flush(5.0)      -- the saves above are on the card before LÖVE exits
     return false
@@ -108,6 +111,7 @@ function love.joystickadded() Input:refreshJoysticks() end
 function love.joystickremoved() Input:refreshJoysticks() end
 
 function love.update(dt)
+    Perf:beginFrame(dt)        -- STATS FULL / PERF BENCH: the frame's parts
     PerfLog:frame(dt, Synth)   -- handheld: a smoothness line in the log every 5 s
     PerfLog:beginUpdate()
     dt = math_min(dt, 0.05)
@@ -131,7 +135,8 @@ function love.update(dt)
         love._pockiLastInput = love.timer.getTime()
     end
     local bootBlocked = Chrome.updateBoot and Chrome:updateBoot()
-    local controlsBlocked = bootBlocked or Modes:update(dt)
+    local benchBlocked = PerfBench:update(dt) -- TESTING -> PERF BENCH, while it runs
+    local controlsBlocked = bootBlocked or benchBlocked or Modes:update(dt)
     if Chrome.motionUpdate then Chrome:motionUpdate() end
     PerfLog:mark("input/modes")
 
@@ -151,6 +156,7 @@ function love.update(dt)
     FileWriter:update()        -- saves finished on the writer thread
     Osd:update(dt)
     PerfLog:endUpdate()
+    Perf:markUpdate()
 end
 
 function love.draw()
@@ -159,6 +165,7 @@ function love.draw()
     Chrome:draw()
     Instruments:endDrawMemo()
     PerfLog:endDraw()
+    Perf:markDraw()
     if not BootTime.reported then
         if not BootTime.t.frame then BootTime.mark("frame") end
         -- the app takes input once the boot screen (if on) is over
@@ -219,6 +226,7 @@ end
 -- ============================================================================
 local function desiredIdleSleep(now)
     if Chrome.bootActive and Chrome:bootActive() then return 0 end
+    if PerfBench.active then return 0 end
     local lastIn = love._pockiLastInput or now
     local sinceIn = now - lastIn
     if sinceIn < 0.5 then return 0 end
@@ -318,14 +326,17 @@ function love.run()
             love.graphics.origin()
             if love.draw then love.draw() end
             love.graphics.present()
+            Perf:endFrame()
         end
 
         if love.timer and not isWeb then
             local extra = desiredIdleSleep(love.timer.getTime())
             if extra > 0 then
+                PerfLog:idled()   -- the next frame's time is rest, not work
                 local quit = idleWait(extra)
                 if quit then return quit end
-            else
+            elseif not PerfBench.uncapped then
+                -- (PERF BENCH's uncapped runs measure the frame itself)
                 love.timer.sleep(0.001)
             end
         end

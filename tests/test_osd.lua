@@ -39,6 +39,22 @@ return {
         H.eq(Osd.parse(nil), nil)
     end },
 
+    { "osd: says which output the volume is for (speaker by default)", function()
+        local Osd = fresh()
+        H.eq(Osd.parse("seq=1\nkind=volume\nvalue=12\nmax=31\nmuted=0\n").output, "speaker", "older daemon")
+        H.eq(Osd.parse("seq=1\nkind=volume\nvalue=12\nmax=31\nmuted=0\noutput=headphones\n").output, "headphones")
+        H.eq(Osd.parse("seq=1\nkind=volume\nvalue=12\nmax=31\nmuted=0\noutput=usb\n").output, "usb")
+        H.eq(Osd.parse("seq=1\nkind=volume\nvalue=12\nmax=31\nmuted=0\noutput=hdmi\n").output, "speaker", "unknown")
+        local file = { "seq=0\nkind=volume\nvalue=22\nmax=31\nmuted=0\noutput=speaker\n" }
+        withFile(file, function()
+            Osd:init("/run/pocki-osd")
+            Osd:update(0.016)
+            file[1] = "seq=1\nkind=volume\nvalue=12\nmax=31\nmuted=0\noutput=headphones\n"
+            Osd:update(0.05)
+            H.eq(Osd.output, "headphones"); H.eq(Osd.value, 12); H.eq(Osd:alpha(), 1, "plugging in pops up")
+        end)
+    end },
+
     { "osd: the state at boot doesn't pop up; a change does, holds, then fades", function()
         local Osd = fresh()
         local file = { "seq=0\nkind=volume\nvalue=24\nmax=31\nmuted=0\n" }

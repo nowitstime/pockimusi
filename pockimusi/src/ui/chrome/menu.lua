@@ -151,6 +151,7 @@ local TEST_SECTIONS = {
     TOASTS = "ONBOARDING", TRACKC = "ONBOARDING", TOPBAR = "ONBOARDING",
     STAR = "ONBOARDING", LINE = "ONBOARDING", CLOCKHINT = "ONBOARDING", UNDOHINT = "ONBOARDING",
     CHVIEW = "TRACK C", CHX = "TRACK C", CHSTARS = "TRACK C", CHFIT = "TRACK C", CHDPAD = "TRACK C",
+    CACHE = "PERFORMANCE", PERF_BENCH = "PERFORMANCE", MSAA = "PERFORMANCE",
     AUDIO_BENCH = "AUDIO", SOUND_CHECK = "AUDIO", AUDIO_ENGINE = "AUDIO", AUDIO_SHIM = "AUDIO",
 }
 
@@ -158,6 +159,11 @@ local function rootValue(self, item)
     if item.id == "SONG" then return Song:isOn() and "ON" or "OFF", Song:isOn() end
     if item.id == "FONTS" then return Fonts.set end
     if item.id == "OPT" then return self.mockOpt[item.key] or "?" end
+    if item.id == "MSAA" then
+        local v = require("src.prefs").readHand("msaa")
+        if not v then return "AUTO" end
+        return v == "0" and "OFF" or (v .. "X")
+    end
     if item.id == "AUDIO_ENGINE" then
         if require("src.synth").backendName == "web" then return "V2 WASM", true end
         local eng = require("src.ui.display").audioEngine
