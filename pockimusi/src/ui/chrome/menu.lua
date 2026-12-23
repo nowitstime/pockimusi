@@ -124,6 +124,16 @@ local function footer(self, hints, msg, timer)
     end
 end
 
+-- The pattern rows and lists have no save button, so their bottom line opens by
+-- saying that nothing needs one. Left out while saves are failing.
+local AUTOSAVE_NOTE = "AUTOSAVED - EVERY CHANGE IS KEPT     "
+local AUTOSAVE_ROWS = { GOTO = true, COPY = true, CLEAR = true }
+
+local function withAutosaveNote(hints)
+    if require("src.autosave").failed then return hints end
+    return AUTOSAVE_NOTE .. hints
+end
+
 function Chrome:drawMenuFrame(title, right)
     return frame(self, title, right)
 end
@@ -151,6 +161,7 @@ local TEST_SECTIONS = {
     TOASTS = "ONBOARDING", TRACKC = "ONBOARDING", TOPBAR = "ONBOARDING",
     STAR = "ONBOARDING", LINE = "ONBOARDING", CLOCKHINT = "ONBOARDING", UNDOHINT = "ONBOARDING",
     CHVIEW = "TRACK C", CHX = "TRACK C", CHSTARS = "TRACK C", CHFIT = "TRACK C", CHDPAD = "TRACK C",
+    CACHE = "PERFORMANCE", PERF_BENCH = "PERFORMANCE", MSAA = "PERFORMANCE",
     AUDIO_BENCH = "AUDIO", SOUND_CHECK = "AUDIO", AUDIO_ENGINE = "AUDIO", AUDIO_SHIM = "AUDIO",
 }
 
@@ -158,6 +169,11 @@ local function rootValue(self, item)
     if item.id == "SONG" then return Song:isOn() and "ON" or "OFF", Song:isOn() end
     if item.id == "FONTS" then return Fonts.set end
     if item.id == "OPT" then return self.mockOpt[item.key] or "?" end
+    if item.id == "MSAA" then
+        local v = require("src.prefs").readHand("msaa")
+        if not v then return "AUTO" end
+        return v == "0" and "OFF" or (v .. "X")
+    end
     if item.id == "AUDIO_ENGINE" then
         if require("src.synth").backendName == "web" then return "V2 WASM", true end
         local eng = require("src.ui.display").audioEngine
@@ -240,7 +256,9 @@ local function drawMenuList(self, title, right, items, activeRow, sections)
     if scroll > 0 then self:mockChevron(X + W - 18, viewTop + 4, "UP", 3, C.SILVER, 0.7) end
     if scroll < my - viewH - 1 then self:mockChevron(X + W - 18, viewBot - 4, "DOWN", 3, C.SILVER, 0.7) end
     local item = items[activeRow]
-    footer(self, (item and item.hint or "") .. "     -     UP / DOWN  MOVE   B  CHOOSE   A  BACK")
+    local hints = (item and item.hint or "") .. "     -     UP / DOWN  MOVE   B  CHOOSE   A  BACK"
+    if item and AUTOSAVE_ROWS[item.id] then hints = withAutosaveNote(hints) end
+    footer(self, hints)
 end
 
 -- A list page of its own (MENU -> HELP)
@@ -408,8 +426,8 @@ function Chrome:drawMenuSlots()
             self:menuText(tag, xr - tw + 6, cy, self.fontTiny, C.BG)
         end
     end
-    footer(self, "UP / DOWN  SLOT   L1 / R1  " .. Patterns.pageLabel(page) .. "   "
-        .. (HINTS[Menu.page] or "B  CHOOSE") .. "   A  BACK")
+    footer(self, withAutosaveNote("UP / DOWN  SLOT   L1 / R1  " .. Patterns.pageLabel(page) .. "   "
+        .. (HINTS[Menu.page] or "B  CHOOSE") .. "   A  BACK"))
 end
 
 function Chrome:drawMenu()

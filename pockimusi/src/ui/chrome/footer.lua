@@ -367,7 +367,7 @@ Chrome.FOOTER_HINTS3 = {
                     { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "CLOCK", how = "hold" },
                     { g = { K("SELECT", "START") }, w = "MENU", how = "hold" } },
     NORMAL_IDLE = { { g = { K("R2") }, w = "LIVE FX", how = "hold" }, { g = { K("SELECT", "R2") }, w = "MIX", how = "hold" },
-                    { g = { K("L2", "R2") }, w = "ERASE", how = "hold" }, { g = { K("START") }, w = "PAUSE" },
+                    { g = { K("L2", "R2") }, w = "ERASE", how = "hold" }, { g = { K("START") }, w = "PAUSE", stopped = "PLAY" },
                     { g = { K("START") }, w = "TO BAR 1", how = "double" } },
     NORMAL_SONG = { { g = { K("L2") }, w = "RECORD" }, { g = { K("SELECT") }, w = "SONG PAGE" },
                     { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "CLOCK", how = "hold" },
@@ -527,11 +527,11 @@ end
 
 -- One hint; returns where it ended. dry = measure only. A hold hint's cap
 -- fills while it's held (holdFill); h.held is the word while it is (START's
--- PAUSE turns into CLOCK)
+-- PAUSE turns into CLOCK), h.stopped the word while the music is stopped (PLAY)
 function Chrome:drawUnifiedHint(x, h, col, dry)
     local C = Config.COLORS
     local held = false
-    local word = h.w
+    local word = (h.stopped and not Looper.playing) and h.stopped or h.w
     local tagWord = self.HINT_HOW_TAGS[h.how]
     if tagWord then
         local f = self.fontTiny
@@ -576,8 +576,9 @@ function Chrome:drawUnifiedHint(x, h, col, dry)
             love.graphics.print(word, x + 2, ty)
         end
     end
-    -- the wider of the two words, so nothing moves when it swaps
-    return x + 2 + math_max(f:getWidth(h.w), h.held and f:getWidth(h.held) or 0)
+    -- the widest of its words, so nothing moves when they swap
+    return x + 2 + math_max(f:getWidth(h.w), h.held and f:getWidth(h.held) or 0,
+        h.stopped and f:getWidth(h.stopped) or 0)
 end
 
 -- How a row fits between x and right: the gap between hints, and how many

@@ -76,6 +76,7 @@ function Display:save()
         mockOpt = ch and ch.mockOpt or nil,
         mockOptOrder = ch and ch.MOCK_OPT_ORDER or nil,
         recent = ch and ch.recent or nil,
+        hand = self.hand,
     })
 end
 
@@ -88,6 +89,25 @@ function Display:cycleAudioEngine()
     end
     self:save()
     return "AUDIO ENGINE: " .. (self.audioEngine == "NATIVE" and "V2 NATIVE" or "V1 LOVE") .. " (RESTART TO APPLY)"
+end
+
+-- TESTING -> SMOOTHING: the window's MSAA on the next boot (conf.lua reads
+-- msaa= from display.txt before the window opens). AUTO = 2x on the
+-- handheld, 4x elsewhere
+local MSAA_STEPS = { false, "0", "2", "4" }
+function Display:cycleMSAA(dir)
+    local cur = Prefs.readHand("msaa") or false
+    local idx = 1
+    for i, v in ipairs(MSAA_STEPS) do if v == cur then idx = i end end
+    local nextV = MSAA_STEPS[(idx - 1 + (dir or 1)) % #MSAA_STEPS + 1]
+    self.hand = { msaa = nextV }
+    self:save()
+    self.hand = nil
+    local w = love and love.window
+    local now = w and w.getMode and select(3, w.getMode())
+    local nowS = (type(now) == "table" and now.msaa) and (now.msaa .. "X") or "?"
+    local label = (nextV == false) and "AUTO" or (nextV == "0" and "OFF" or (nextV .. "X"))
+    return "SMOOTHING: " .. label .. " NEXT BOOT (NOW " .. nowS .. ")"
 end
 
 function Display:cycleAudioShim()

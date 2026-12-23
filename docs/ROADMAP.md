@@ -162,6 +162,8 @@ Device play (feel, frame rate, boot time, EFX cost, legibility) happens througho
 - [ ] Prune the test switches; keep a few under a look / appearance heading
 - [x] Boot screen on the RG35XX: works since the boot changes of 2026-11-29 (first frame shown while the sounds are made, lighter drawing); on by default
 - [x] Boot time & frame smoothness (2026-12-10/11, PRs #75, #81): C drum bank cached (`drum_bank_cache.lua`), Lua modules precompiled (`build.py --bytecode`), sound device opens asynchronously on a helper thread, autosave/pattern/stats writes run on a background `love.thread`, and 4× MSAA is restored on handhelds (`display.txt msaa=N` overrides; the frame is CPU-bound and Mali resolves in tile memory)
+- [x] Still panels kept as pictures (2026-12-18): the tape deck, chord strip, top bar, floor, D-pad and face ring are recorded each frame and pasted from a canvas while nothing they show changes (`src/ui/panelcache.lua`; TESTING → PANEL CACHE to compare). PERF METER: FULL shows frame parts, draw calls, cache state, CPU/GPU clocks and battery power; TESTING → PERF BENCH measures cache on vs off; TESTING → SMOOTHING sets MSAA for the next boot
+- [ ] Measure the panel cache and 2× vs 4× MSAA on the RG35XX Plus with PERF BENCH
 - [ ] Readable at 4 bars (about 7 px per step)
 - [ ] Hints only for the held modifier
 - [ ] 💤 Learn-mode toggle: parked, no free button for it

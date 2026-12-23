@@ -460,7 +460,7 @@ Event = {
 - **Buttons:** `UP / DOWN` move, `B` choose, `LEFT / RIGHT` change a value, `A` back (closes from the top list), `START` close.
 - **Items:** `GO TO PATTERN`, `COPY PATTERN`, `CLEAR PATTERN`, `EXPORT LOOP WAV` (§9.4, Mode & 16/24-bit selectors, progress bar, clipboard path copy), `SONG MODE` (on / off, §10.2), `FONTS`, `MOTION`, `BOOT SCREEN`, `PERF METER`, `HELP` (`CONTROLS`, `FOUND`), `MY STATS` (`RACE` & `TALLIES`), `TESTING` (visual/onboarding test switches + `AUDIO BENCH`, `SOUND CHECK`, `AUDIO ENGINE`, `AUDIO SHIM`), and `QUIT`. Display preferences are kept in `display.txt` (`src/prefs.lua`, which also preserves manual `msaa=` and `audio_block=` overrides).
 - **A pattern is the whole session** (`Session.snapshot`): four tracks with instruments, sounds, effects, notes and mutes, track C, tempo, key, scale, loop length.
-- **Living slots (Phase M):** the loop on screen always belongs to a slot (`Session.patternSlot`; a session without one takes the first empty slot) and the autosave writes that slot's file along with the session. There is no separate save: what you hear is what's in the slot.
+- **Living slots (Phase M):** the loop on screen always belongs to a slot (`Session.patternSlot`; a session without one takes the first empty slot) and the autosave writes that slot's file along with the session. There is no separate save: what you hear is what's in the slot. The bottom line says so (`AUTOSAVED - EVERY CHANGE IS KEPT`) on the menu's three pattern rows and in their slot lists, except while saves are failing.
   - **Go to** another slot: the loop on screen is kept in its slot first, so nothing is lost; no confirm. An empty slot starts a new pattern with the same instruments, sounds, tempo and key, and no notes.
   - **Copy** the loop on screen into another slot (the current pattern stays); over a full slot `B` asks and a second `B` copies.
   - **Clear** a slot (asks first). The slot on screen can't be cleared.
@@ -606,7 +606,7 @@ pockimusi/
       └── src/
            config.lua  theory.lua  input.lua  looper.lua  harmony.lua  modes.lua  track_fx.lua  toast.lua
            session.lua  autosave.lua  filewriter.lua  filewriter_thread.lua  save.lua  prefs.lua  migrate.lua
-           menu.lua  patterns.lua  soundcheck.lua  stats.lua  osd.lua  bytecode.lua  boottime.lua  perf.lua  perflog.lua
+           menu.lua  patterns.lua  soundcheck.lua  stats.lua  osd.lua  bytecode.lua  boottime.lua  perf.lua  perflog.lua  devstats.lua
            breaks.lua  chordkit.lua
            export/wav.lua
            song/{init,page,tape}.lua

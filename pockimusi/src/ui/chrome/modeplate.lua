@@ -27,7 +27,9 @@ Chrome.MOCK_OPTS = {
     -- User preferences (Main Menu -> DISPLAY)
     MOTION   = { "OFF", "ON" },
     BOOT     = { "OFF", "ON" },
-    STATS    = { "OFF", "ON" },
+    STATS    = { "OFF", "ON", "FULL" },
+    -- Testing: keep still panels as pictures (src/ui/panelcache.lua); OFF to compare
+    CACHE    = { "ON", "OFF" },
     -- Testing submenu -> STYLE
     ORNAMENT = { "OFF", "CORNERS", "CARTOUCHE", "FULL" },
     PAGES    = { "MOON", "TINT", "COLOUR" },
@@ -65,7 +67,7 @@ Chrome.MOCK_OPTS = {
 }
 
 Chrome.MOCK_OPT_ORDER = {
-    "MOTION", "BOOT", "STATS",
+    "MOTION", "BOOT", "STATS", "CACHE",
     "ORNAMENT", "PAGES", "DRUMS",
     "LANES", "ROWS", "INK", "BEND", "LIFE",
     "HINTS", "LAYOUT", "FILL", "DOOR", "TOASTS", "TRACKC", "TOPBAR",
@@ -74,7 +76,7 @@ Chrome.MOCK_OPT_ORDER = {
 }
 
 Chrome.mockOpt = {
-    MOTION = "ON", BOOT = "ON", STATS = "OFF",
+    MOTION = "ON", BOOT = "ON", STATS = "OFF", CACHE = "ON",
     ORNAMENT = "FULL", PAGES = "MOON", DRUMS = "CORAL",
     LANES = "EVEN", ROWS = "BUTTON", INK = "STAR-RIBBON", BEND = "LINE", LIFE = "ON",
     -- CORNERS since 2026-12-03 (a display.txt from before then keeps no
@@ -87,6 +89,11 @@ Chrome.mockOpt = {
     UNDOHINT = "TAKE",
     CHVIEW = "ORBIT", CHX = "LIST", CHSTARS = "ON", CHFIT = "ON", CHDPAD = "NAMES",
 }
+
+-- The defaults, kept for the perf log's session line (src/perflog.lua), which
+-- names the settings that differ from them
+Chrome.MOCK_OPT_DEFAULTS = {}
+for k, v in pairs(Chrome.mockOpt) do Chrome.MOCK_OPT_DEFAULTS[k] = v end
 
 Chrome.MOCK_WING_QUIET = { 0.54, 0.58, 0.66, 1.0 }
 Chrome.MOCK_PAGES  = { TRANSPORT = true, MIX = true, FX = true, ERASE = true, NEW = true }
@@ -110,7 +117,9 @@ Chrome.DRUM_COLORS = {
 }
 
 local function applyMockOpt(key, v)
-    if key == "DRUMS" and Chrome.DRUM_COLORS[v] then
+    if key == "CACHE" then
+        require("src.ui.panelcache"):setOff(v == "OFF")
+    elseif key == "DRUMS" and Chrome.DRUM_COLORS[v] then
         Config.INST_COLORS.drums = Chrome.DRUM_COLORS[v]
     elseif key == "CHX" then
         local Lane = require("src.instruments.lane")

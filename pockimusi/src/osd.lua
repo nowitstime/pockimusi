@@ -5,6 +5,7 @@
 -- the system daemon (pocki-powerd), not to the app. It writes each change to a
 -- small file in tmpfs, named by POCKIMUSI_OSD_FILE:
 --     seq=12  kind=volume|brightness  value=17  max=31  muted=0
+--     output=speaker|headphones|usb   (which output the volume is for)
 -- (one key=value per line). This module polls that file and keeps what the
 -- pop-up (src/ui/chrome/osd.lua) shows. Without POCKIMUSI_OSD_FILE (desktop,
 -- web, Android, muOS/PortMaster) it does nothing and never touches the disk.
@@ -47,6 +48,7 @@ local Osd = {
     value = 0,
     max = 1,
     muted = false,
+    output = "speaker", -- "speaker", "headphones" or "usb"
     shown = 0,         -- seconds since the pop-up was (re)triggered, or nil
     sincePoll = 0,
     _watchFd = nil,    -- optional Linux inotify fd watching path's parent dir
@@ -61,7 +63,8 @@ function Osd.parse(text)
     local seq, value, max = tonumber(t.seq), tonumber(t.value), tonumber(t.max)
     if not (seq and value and max and max > 0) then return nil end
     if t.kind ~= "volume" and t.kind ~= "brightness" then return nil end
-    return { seq = seq, kind = t.kind, value = value, max = max, muted = t.muted == "1" }
+    local output = (t.output == "headphones" or t.output == "usb") and t.output or "speaker"
+    return { seq = seq, kind = t.kind, value = value, max = max, muted = t.muted == "1", output = output }
 end
 
 local function closeWatch(self)
@@ -124,6 +127,7 @@ function Osd:apply(s)
     local first = self.seq == nil
     if s.seq == self.seq then return end
     self.seq, self.kind, self.value, self.max, self.muted = s.seq, s.kind, s.value, s.max, s.muted
+    self.output = s.output or "speaker"
     if not first then self.shown = 0 end
 end
 
