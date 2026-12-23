@@ -543,9 +543,9 @@ end
 -- tracks
 -- ============================================================================
 Chrome.FLOOR_HINTS = {
-    NORMAL      = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE", held = "CLOCK" } },
-    NORMAL_SONG = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE", held = "CLOCK" } },
-    MENU_HOLD   = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE", held = "CLOCK" } },
+    NORMAL      = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE", stopped = "PLAY", held = "CLOCK" } },
+    NORMAL_SONG = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE", stopped = "PLAY", held = "CLOCK" } },
+    MENU_HOLD   = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE", stopped = "PLAY", held = "CLOCK" } },
     REC_LATCH   = { { g = { K("L2") }, w = "PUNCH-IN", how = "hold", cap = "rec", c = Config.COLORS.TEXT },
                     { g = { K("L2", "R2") }, w = "ERASE", how = "hold", cap = "rec", c = Config.COLORS.TEXT } },
     REC_HOLD    = {},           -- +R2 ERASE is in the right corner, with R2

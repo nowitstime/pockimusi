@@ -117,6 +117,29 @@ return {
         H.release("START"); H.play(0.1)
     end },
 
+    { "START's hint says PLAY while the music is stopped, PAUSE while it plays", function()
+        local _, frame, Chrome = bootCapturing()
+        local L = require("src.looper")
+        L:setPlaying(true)
+        local seen = frame()
+        H.truthy(seen["PAUSE"] and not seen["PLAY"], "playing: PAUSE")
+        local hint = Chrome.FLOOR_HINTS.NORMAL[2]
+        local width = Chrome:drawUnifiedHint(0, hint, { 1, 1, 1, 1 }, true)
+        H.tap("START")
+        H.falsy(L.playing, "a tap pauses")
+        seen = frame()
+        H.truthy(seen["PLAY"] and not seen["PAUSE"], "paused: PLAY")
+        H.eq(Chrome:drawUnifiedHint(0, hint, { 1, 1, 1, 1 }, true), width, "nothing beside it moves")
+        H.play(0.5)                               -- past the double tap
+        H.hold("START")
+        seen = frame()
+        H.truthy(seen["CLOCK"] and not seen["PLAY"], "still CLOCK while START is held")
+        H.release("START"); H.play(0.1)
+        H.truthy(L.playing, "let go early it's a tap: it plays")
+        seen = frame()
+        H.truthy(seen["PAUSE"] and not seen["PLAY"], "playing again: PAUSE")
+    end },
+
     { "the tempo door: a START cap by the tempo when ON, an outline while held", function()
         local _, frame, Chrome = bootCapturing()
         H.eq(Chrome.mockOpt.DOOR, "HOLD", "HOLD by default")
