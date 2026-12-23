@@ -203,6 +203,13 @@
   table.sess tr.base td { background: var(--accent-bg); }
   table.sess .delta { font-size: 11px; } .nowrap { white-space: nowrap; }
 
+  /* ---- device ---- */
+  .shot { display: block; width: 640px; max-width: 100%; margin: 0 auto; border-radius: 8px; border: 1px solid var(--line); image-rendering: pixelated; }
+  .pad { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 6px; max-width: 640px; margin: 0 auto 10px; }
+  .pad button { padding: 9px 0; font-weight: 600; font-size: 12px; overflow: hidden; }
+  .pad button.seen { border-color: var(--ok); }
+  .pad button.down { background: var(--accent); color: #0d0b18; opacity: 1; }
+
   /* ---- developer ---- */
   .gh { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: 14px; }
   .gh > * { min-width: 0; }
@@ -275,6 +282,7 @@
       <button data-tab="game" role="tab">Game</button>
       <button data-tab="saves" role="tab">Saves</button>
       <button data-tab="logs" role="tab">Logs</button>
+      <button data-tab="device" role="tab">Device</button>
       <button data-tab="dev" role="tab">Developer</button>
     </nav>
   </div>
@@ -442,6 +450,50 @@
     </div>
   </section>
 
+  <!-- ===================================================================== DEVICE -->
+  <section class="view" id="view-device">
+    <div id="devold" class="card note warn hidden">The image on this handheld is older than these tools. Flash a newer one to use them; your saves can come along through a backup on the Saves tab.</div>
+    <div class="cols" style="margin-bottom:16px">
+      <div class="card">
+        <div class="card-h"><div class="t"><h2>Power</h2><p>The game saves and quits first, as with the power key.</p></div></div>
+        <div class="row"><button id="reboot" disabled>Restart device</button><button id="poweroff" class="danger" disabled>Turn off</button></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><div class="t"><h2>Clock</h2><p>For saved-at times and daily stats. The time zone is on the Developer tab.</p></div></div>
+        <div class="row"><span id="clock" class="grow dim">Not connected.</span><button id="setclock" disabled>Set from this computer</button></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">
+        <div class="t"><h2>Screenshot</h2><p>What the handheld shows right now.</p></div>
+        <div class="row"><button id="shotsave" disabled>Download</button><button id="shot" class="primary" disabled>Take screenshot</button></div>
+      </div>
+      <img id="shotimg" class="shot hidden" alt="Screenshot of the handheld">
+      <div id="shotnone" class="empty-note">No screenshot yet.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">
+        <div class="t"><h2>Button tester</h2><p>Press buttons on the handheld and they light up here. Click one here to press it on the handheld. The game gets them all too, and a tap on Power still puts the device to sleep.</p></div>
+        <button id="testeronoff" disabled>Start</button>
+      </div>
+      <div id="pad" class="pad"></div>
+      <div id="padlog" class="fdesc mono" aria-live="polite"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">
+        <div class="t"><h2>Battery history</h2><p>A sample every 5 minutes and at every change, from <code>logs/battery.csv</code>. Breaks in the line are when the device was off.</p></div>
+        <div class="row">
+          <div class="seg" id="batrange"><button data-h="24">Day</button><button data-h="168">Week</button><button data-h="0">All</button></div>
+          <button id="batrefresh" class="ghost sm" disabled>Refresh</button>
+        </div>
+      </div>
+      <div id="battery"></div>
+    </div>
+  </section>
+
   <!-- ===================================================================== DEVELOPER -->
   <section class="view" id="view-dev">
     <div class="card">
@@ -540,7 +592,8 @@ if (new URLSearchParams(location.search).has("mock")) document.write('<script sr
 </script>
 <script>
 "use strict";
-// Protocol: image/package/pocki-powerd/src/pocki-usbd.c (HELLO LIST GET PUT DEL COMMIT ABORT)
+// Protocol: image/package/pocki-powerd/src/pocki-usbd.c (HELLO LIST GET PUT DEL COMMIT ABORT,
+// and the features a newer image lists in HELLO: TIME SHOT PRESS EVENTS REBOOT POWEROFF)
 const REPO = "nowitstime/pockimusi";
 const LOVE_PATH = "pockimusi/Pockimusi.love";
 const SAVE_DIR = "conf/love/pockimusi";
@@ -741,11 +794,18 @@ async function pull(timeoutMs) {
   try {
     // Reuse any in-flight reader.read() across timeouts so we never queue a
     // second read behind an orphaned one and lose/steal subsequent replies.
-    if (!S.pendingRead) S.pendingRead = S.reader.read();
-    const { value, done } = await Promise.race([S.pendingRead, timeout]);
-    S.pendingRead = null;
-    if (done) throw new Error("connection closed");
-    rxPush(value);
+    // The read itself files its bytes, so a command and the button tester can
+    // both be waiting for it.
+    if (!S.pendingRead) {
+      const p = S.reader.read().then(({ value, done }) => {
+        if (S.pendingRead === p) S.pendingRead = null;
+        if (done) throw new Error("connection closed");
+        rxPush(value);
+      });
+      p.catch(() => {});
+      S.pendingRead = p;
+    }
+    await Promise.race([S.pendingRead, timeout]);
   } finally { clearTimeout(timer); }
 }
 async function readLine(timeoutMs = 15000) {
@@ -755,6 +815,8 @@ async function readLine(timeoutMs = 15000) {
       const line = dec.decode(rxTake(i)).replace(/\r$/, "");
       rxSkip(1);
       if (verbose) log(`← ${line}`, "faint");
+      // "!" lines are button changes, not replies (see EVENTS in pocki-usbd.c)
+      if (line.startsWith("!")) { onDeviceEvent(line); continue; }
       return line;
     }
     await pull(timeoutMs);
@@ -790,11 +852,13 @@ async function putFile(path, bytes, onProgress) {
   const done = await readLine(30000);
   if (!done.startsWith("OK")) throw new Error(done.replace(/^ERR /, ""));
 }
-async function getFile(path, onProgress) {
-  const r = await command(`GET ${path}`);
+const getFile = (path, onProgress) => getData(`GET ${path}`, onProgress);
+// A command answered with OK <size> <crc32> and that many bytes
+async function getData(line, onProgress) {
+  const r = await command(line);
   const [, size, crc] = r.split(" ");
   const bytes = await readBytes(Number(size), onProgress);
-  if (hex8(crc32(bytes)) !== crc) throw new Error(`checksum mismatch on ${path}`);
+  if (hex8(crc32(bytes)) !== crc) throw new Error(`checksum mismatch on ${line}`);
   return bytes;
 }
 async function getText(path) { return dec.decode(await getFile(path)); }
@@ -843,8 +907,12 @@ async function refresh() {
     const hello = await command("HELLO");
     const love = (hello.match(/love=(\S+)/) || [])[1];
     const bat = (hello.match(/battery=(\S+)/) || [])[1];
-    S.hello = { raw: hello, battery: bat && bat !== "?" ? +bat : null, love: null };
+    S.hello = { raw: hello, battery: bat && bat !== "?" ? +bat : null, love: null,
+      features: ((hello.match(/features=(\S+)/) || [])[1] || "").split(",") };
     if (love && love !== "builtin") { const [size, mtime] = love.split(":"); S.hello.love = { size: +size, mtime: +mtime }; }
+
+    if (TEST.on) await command("EVENTS ON");   // HELLO turned it off
+    if (has("time")) await readClock();
 
     S.build = null;
     if (S.hello.love) {
@@ -871,6 +939,7 @@ async function refresh() {
     }
     for (const f of S.confFiles) if (/\.txt$/.test(f.name) && f.size < 4096) S.files[`conf/${f.name}`] = await getText(`conf/${f.name}`);
     if (S.tab === "logs") await loadLogs();
+    if (S.tab === "device") await loadBattery();
     if (S.tab === "dev" && S.fsDir !== null) S.fsItems = await list(S.fsDir || ".").catch(() => []);
   });
 }
@@ -1814,9 +1883,10 @@ function lineChart(title, unit, pts, opts = {}) {
       const y = Math.round(Y(v)) + 0.5; g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke();
       g.fillText(opts.fmt ? opts.fmt(v) : Math.round(v), L - 5, y + 4);
     }
-    g.textAlign = "left"; g.fillText(`${Math.round((x1 - x0) / 60 * 10) / 10} min`, L, h - 4);
+    g.textAlign = "left"; g.fillText(opts.when ? opts.when(x0) : `${Math.round((x1 - x0) / 60 * 10) / 10} min`, L, h - 4);
+    if (opts.when) { g.textAlign = "right"; g.fillText(opts.when(x1), L + pw, h - 4); }
     g.strokeStyle = "#8f7bff"; g.lineWidth = 2; g.lineJoin = "round"; g.beginPath();
-    pts.forEach((p, i) => (i ? g.lineTo(X(p.x), Y(p.y)) : g.moveTo(X(p.x), Y(p.y)))); g.stroke();
+    pts.forEach((p, i) => (i && !p.gap ? g.lineTo(X(p.x), Y(p.y)) : g.moveTo(X(p.x), Y(p.y)))); g.stroke();
     if (hx != null) {
       let best = pts[0]; for (const p of pts) if (Math.abs(X(p.x) - hx) < Math.abs(X(best.x) - hx)) best = p;
       const cx = X(best.x), cy = Y(best.y);
@@ -1824,6 +1894,7 @@ function lineChart(title, unit, pts, opts = {}) {
       g.fillStyle = "#8f7bff"; g.strokeStyle = "#13121b"; g.lineWidth = 2; g.beginPath(); g.arc(cx, cy, 4, 0, 7); g.fill(); g.stroke();
       tip.textContent = `${opts.fmt ? opts.fmt(best.y) : best.y}${unit} · ${fmtDur(Math.round(x1 - best.x))} ago`;
       if (best === pts[pts.length - 1]) tip.textContent = `${opts.fmt ? opts.fmt(best.y) : best.y}${unit} · now`;
+      if (opts.when) tip.textContent = `${opts.fmt ? opts.fmt(best.y) : best.y}${unit} · ${opts.when(best.x)}`;
       tip.classList.remove("hidden");
       tip.style.left = `${Math.min(Math.max(cx - 50, 0), w - 120)}px`;
     } else tip.classList.add("hidden");
@@ -2210,6 +2281,178 @@ function editRawFlags() {
   }, { cls: "primary", always: true })]);
 }
 
+// ---- device: power, clock, screenshot, button tester, battery -------------------------------
+const has = (feature) => !!(S.hello && S.hello.features.includes(feature));
+const CLOCK = { off: null, rtc: false };          // seconds ahead of this computer; kept while off?
+const SHOT = { bytes: null, url: null };
+const TEST = { on: false, down: new Set(), seen: new Set(), log: [] };
+const BAT = { rows: null, hours: opt.get("batteryHours", 24) };
+const BATTERY_LOG = `${LOG_DIR}/battery.csv`;
+
+async function readClock(set) {
+  const r = await command(set ? `TIME ${set}` : "TIME");
+  const m = r.match(/^OK (\d+) rtc=(\w+)/);
+  CLOCK.off = m ? +m[1] - Date.now() / 1000 : null;
+  CLOCK.rtc = !!m && m[2] !== "none";
+}
+async function setClock() {
+  // The device takes whole seconds: send one just as it starts
+  await new Promise((res) => setTimeout(res, 1000 - Date.now() % 1000));
+  await readClock(Math.round(Date.now() / 1000));
+  toastMsg(CLOCK.rtc ? "Clock set." : "Clock set, but the device couldn't store it: it's lost at power-off.", CLOCK.rtc ? "ok" : "bad");
+}
+
+async function takeShot() {
+  SHOT.bytes = await getData("SHOT");
+  if (SHOT.url) URL.revokeObjectURL(SHOT.url);
+  SHOT.url = URL.createObjectURL(new Blob([SHOT.bytes], { type: "image/png" }));
+  $("shotimg").src = SHOT.url;
+}
+
+async function powerCommand(line, what) {
+  const waiting = S.pending.size ? ` The ${S.pending.size} change${S.pending.size === 1 ? "" : "s"} waiting in the bar will be dropped.` : "";
+  if (!confirm(`${what} the handheld? The game saves first.${waiting}`)) return;
+  if (!await run(what, () => command(line))) return;
+  await disconnect();
+  toastMsg(line === "REBOOT" ? "Restarting. Press Connect again once the game is up." : "Turning off.", "ok");
+}
+
+// Where each button sits: [name, label, column, columns wide, row]
+const PAD = [
+  ["L2", "L2", 1, 2, 1], ["L1", "L1", 3, 2, 1], ["R1", "R1", 8, 2, 1], ["R2", "R2", 10, 2, 1],
+  ["UP", "▲", 2, 1, 2], ["LEFT", "◀", 1, 1, 3], ["RIGHT", "▶", 3, 1, 3], ["DOWN", "▼", 2, 1, 4],
+  ["X", "X", 10, 1, 2], ["Y", "Y", 9, 1, 3], ["A", "A", 11, 1, 3], ["B", "B", 10, 1, 4],
+  ["SELECT", "Select", 5, 1.5, 3], ["START", "Start", 7, 1.5, 3], ["MENU", "Menu", 5, 3, 2],
+  ["VOLDOWN", "Vol −", 4, 2, 5], ["VOLUP", "Vol +", 6, 2, 5], ["POWER", "Power", 8, 2, 5],
+];
+// Without `usable`, only the lights and the log: a press makes the page busy for
+// a moment, and the pad mustn't flicker with it
+function renderPad(usable) {
+  const box = $("pad");
+  if (!box.childElementCount) {
+    for (const [name, label, col, w, row] of PAD) {
+      const b = el("button", { textContent: label, title: name, style: `grid-area:${row}/${col}/${row + 1}/span ${Math.ceil(w)}` });
+      b.dataset.b = name;
+      b.onclick = async () => {
+        if (S.busy || !S.port) return;
+        S.busy = true;
+        try { await command(`PRESS ${name}`); } catch (e) { toastMsg(`Press failed: ${e.message}`, "bad"); } finally { S.busy = false; }
+      };
+      box.append(b);
+    }
+  }
+  for (const b of box.children) {
+    if (usable != null) b.disabled = !usable || b.dataset.b === "POWER";
+    b.classList.toggle("down", TEST.down.has(b.dataset.b));
+    b.classList.toggle("seen", TEST.seen.has(b.dataset.b));
+  }
+  $("padlog").textContent = TEST.log.length ? TEST.log.join("  ") : TEST.on ? "Press something on the handheld." : "";
+}
+function onDeviceEvent(line) {
+  const m = line.match(/^!KEY (\w+) ([01]) (\d+)$/);
+  if (!m || !TEST.on) return;
+  const [, name, down, ms] = m;
+  if (down === "1") { TEST.down.add(name); TEST.seen.add(name); TEST["t" + name] = +ms; }
+  else {
+    TEST.down.delete(name);
+    if (TEST["t" + name] != null) TEST.log.push(`${name} ${+ms - TEST["t" + name]} ms`);
+    if (TEST.log.length > 8) TEST.log.shift();
+  }
+  renderPad();
+}
+// While it's on, read the port between commands too; during one, its readLine
+// hands the button lines over
+async function testerLoop(port) {
+  while (TEST.on && S.port === port) {
+    if (!S.busy) for (let i; (i = rxIndexOf(10)) >= 0 && S.rx.chunks[0][S.rx.off] === 33;) {   // "!"
+      const line = dec.decode(rxTake(i)).replace(/\r$/, ""); rxSkip(1);
+      onDeviceEvent(line);
+    }
+    try { await pull(500); } catch (e) { if (e.message === "connection closed") return; }
+    if (S.busy) await new Promise((res) => setTimeout(res, 20));
+  }
+}
+async function setTester(on) {
+  if (on === TEST.on) return;
+  await run("Button tester", async () => {
+    await command(`EVENTS ${on ? "ON" : "OFF"}`);
+    Object.assign(TEST, { on, down: new Set(), seen: new Set(), log: [] });
+  });
+  if (TEST.on) testerLoop(S.port);
+  renderDevice();
+}
+
+async function loadBattery() {
+  const text = S.logFiles.some((f) => f.name === "battery.csv") ? await getText(BATTERY_LOG).catch(() => "") : "";
+  BAT.rows = text.split("\n").map((l) => l.split(",")).filter((c) => c.length === 7)
+    .map(([t, up, pct, mv, ma, st, ev]) => ({ t: +t, up: +up, pct: +pct, mv: +mv, ma: ma === "" ? null : +ma, st, ev }));
+}
+// Does the device's own record run on from a to b, with no power-off between?
+const sameRun = (a, b) => b.ev !== "boot" && a.ev !== "off" && b.up >= a.up;
+// % an hour on battery, over the stretches where `use` says yes; null under half an hour or 1%
+function drain(rows, use) {
+  let pct = 0, sec = 0;
+  for (let i = 1; i < rows.length; i++) {
+    const a = rows[i - 1], b = rows[i];
+    if (!sameRun(a, b) || a.st !== "Discharging" || b.st !== "Discharging" || !use(a, b)) continue;
+    pct += a.pct - b.pct; sec += b.up - a.up;   // uptime: a clock change can't upset it
+  }
+  return sec >= 1800 && pct >= 1 ? pct / sec * 3600 : null;
+}
+function renderBattery() {
+  const box = $("battery"); box.textContent = "";
+  document.querySelectorAll("#batrange button").forEach((b) => b.classList.toggle("active", +b.dataset.h === BAT.hours));
+  if (!S.port) { box.append(el("div", { className: "empty-note", textContent: "Connect to see the battery history." })); return; }
+  const dated = (BAT.rows || []).filter((r) => r.t > 1767225600);   // before 2026: the clock wasn't set
+  const end = dated.length ? dated[dated.length - 1].t : 0;
+  const rows = dated.filter((r) => !BAT.hours || r.t > end - BAT.hours * 3600);
+  if (rows.length < 2) {
+    box.append(el("div", { className: "empty-note", textContent: (BAT.rows || []).length > dated.length
+      ? "The samples have no date, because the device's clock isn't set. Set it above and new ones show up here."
+      : "No history yet. It starts filling once the device has been on for a few minutes." }));
+    return;
+  }
+  const last = rows[rows.length - 1];
+  const awake = drain(rows, (a, b) => b.ev !== "wake"), asleep = drain(rows, (a, b) => b.ev === "wake");
+  const rate = (v) => v == null ? "–" : `${v.toFixed(1)}%/h`;
+  box.append(el("div", { className: "stats" }, [
+    [`${last.pct}%`, `last sample · ${last.st.toLowerCase()}`],
+    [`${(last.mv / 1000).toFixed(2)} V`, "voltage"],
+    [rate(awake), `use while on${awake ? ` · ~${(100 / awake).toFixed(1)} h full` : ""}`],
+    [rate(asleep), "use asleep"],
+  ].map(([v, k]) => el("div", { className: "stat" }, el("div", { className: "v", textContent: v }), el("div", { className: "k", textContent: k })))));
+  const pts = (f) => rows.map((r, i) => ({ x: r.t, y: f(r), gap: i > 0 && !sameRun(rows[i - 1], r) }));
+  const when = (x) => new Date(x * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  box.append(el("div", { className: "pcharts" },
+    lineChart("Battery", "%", pts((r) => r.pct), { min: 0, floorMax: 100, fmt: (x) => x.toFixed(0), when }),
+    lineChart("Voltage", " V", pts((r) => r.mv / 1000), { span: 0.1, fmt: (x) => x.toFixed(2), when })));
+}
+
+function renderDevice() {
+  const on = !!S.port && !S.busy;
+  $("devold").classList.toggle("hidden", !S.hello || has("time"));
+  for (const id of ["reboot", "poweroff"]) $(id).disabled = !on || !has("power");
+  $("setclock").disabled = !on || !has("time");
+  $("shot").disabled = !on || !has("shot");
+  $("shotsave").disabled = !SHOT.bytes;
+  $("shotimg").classList.toggle("hidden", !SHOT.url);
+  $("shotnone").classList.toggle("hidden", !!SHOT.url);
+  $("testeronoff").disabled = !on || !has("events");
+  $("testeronoff").textContent = TEST.on ? "Stop" : "Start";
+  $("batrefresh").disabled = !on;
+  const c = $("clock"); c.className = "grow dim";
+  if (!S.port) c.textContent = "Not connected.";
+  else if (CLOCK.off == null) c.textContent = "Unknown.";
+  else {
+    const off = Math.abs(CLOCK.off), t = new Date(Date.now() + CLOCK.off * 1000).toLocaleString();
+    c.textContent = off < 3 ? `${t}: right.` : `${t}: ${off < 120 ? `${Math.round(off)} s` : off < 86400 * 2 ? fmtDur(off) : `${Math.round(off / 86400)} days`} ${CLOCK.off > 0 ? "ahead" : "behind"}.`;
+    if (!CLOCK.rtc) c.textContent += " Not stored for when the device is off.";
+    if (off >= 60) c.className = "grow warn";
+  }
+  renderPad(on && has("press"));
+  renderBattery();
+}
+
 // ---- developer: device settings ------------------------------------------------------------
 // POSIX TZ strings for common zones; the IANA name comes from this computer
 const TZ = {
@@ -2436,16 +2679,22 @@ function renderView() {
   if (S.tab === "game") renderGame();
   else if (S.tab === "saves") { renderSlots(); renderLib(); renderBackups(); renderSaves(); }
   else if (S.tab === "logs") renderLogs();
+  else if (S.tab === "device") renderDevice();
   else if (S.tab === "dev") { renderRefs(); renderFlags(); renderDevSettings(); renderMaint(); renderFiles(); }
 }
 function renderAllViews() { renderChrome(); renderView(); }
 
 async function setTab(tab) {
-  if (!["game", "saves", "logs", "dev"].includes(tab)) tab = "game";
+  if (!["game", "saves", "logs", "device", "dev"].includes(tab)) tab = "game";
+  if (S.tab === "device" && tab !== "device" && TEST.on && S.port) {
+    while (S.busy) await new Promise((res) => setTimeout(res, 50));
+    await setTester(false);
+  }
   S.tab = tab;
   if (location.hash.slice(1) !== tab) history.replaceState(null, "", `${location.search}#${tab}`);
   renderAllViews();
   if (tab === "logs" && S.port && !S.logSummary) await run("Read logs", loadLogs);
+  if (tab === "device" && S.port && !BAT.rows) await run("Read battery history", loadBattery);
   if (tab === "dev") {
     if (!GH.lists[GH.kind]) loadRefs();
     if (S.port && !S.fsItems.length) await openDir(S.fsDir || "");
@@ -2478,6 +2727,10 @@ async function connect() {
 async function disconnect() {
   setFollow(false);
   setLive(false);
+  // Stop the stream, but don't wait on a device that's gone
+  if (TEST.on && S.port && !S.busy) await command("EVENTS OFF", 1000).catch(() => {});
+  Object.assign(TEST, { on: false, down: new Set(), seen: new Set(), log: [] });
+  BAT.rows = null; CLOCK.off = null;
   PERF.sessions = null; PERF.samples = [];
   $("logfollow").checked = false;
   try { if (S.reader) { await S.reader.cancel(); S.reader.releaseLock(); } } catch {}
@@ -2623,7 +2876,8 @@ $("dllogs").onclick = () => run("Download logs", async () => {
   for (const f of S.logFiles) files.push({ name: f.name, bytes: await getFile(`${LOG_DIR}/${f.name}`) });
   download(`pockimusi-logs-${stamp()}.zip`, makeZip(files));
 });
-$("clearlogs").onclick = () => { for (const f of S.logFiles) S.pending.set(`${LOG_DIR}/${f.name}`, { del: true, label: `Log ${f.name}`, why: "logs" }); renderAllViews(); };
+// The battery history stays: it's a record over weeks, not of the last run
+$("clearlogs").onclick = () => { for (const f of S.logFiles) if (f.name !== "battery.csv") S.pending.set(`${LOG_DIR}/${f.name}`, { del: true, label: `Log ${f.name}`, why: "logs" }); renderAllViews(); };
 $("logsummaryrefresh").onclick = () => run("Read logs", async () => { S.logFiles = sortLogs(await list(LOG_DIR)); await loadLogs(); });
 $("logfilter").oninput = renderViewer;
 $("logfollow").onchange = (e) => setFollow(e.target.checked);
@@ -2635,6 +2889,16 @@ $("logcopy").onclick = () => navigator.clipboard.writeText(S.logText)
   .then(() => toastMsg(`Copied ${S.logSel}.`, "ok"))
   .catch((e) => toastMsg(`Couldn't copy: ${e.message}. Use Download instead.`, "bad"));
 $("logdl").onclick = () => download(S.logSel, enc.encode(S.logText));
+
+// device
+$("reboot").onclick = () => powerCommand("REBOOT", "Restart");
+$("poweroff").onclick = () => powerCommand("POWEROFF", "Turn off");
+$("setclock").onclick = () => run("Set clock", setClock);
+$("shot").onclick = () => run("Screenshot", takeShot);
+$("shotsave").onclick = () => download(`pockimusi-${stamp()}.png`, SHOT.bytes);
+$("testeronoff").onclick = () => setTester(!TEST.on);
+$("batrefresh").onclick = () => run("Read battery history", async () => { S.logFiles = sortLogs(await list(LOG_DIR)); await loadBattery(); });
+document.querySelectorAll("#batrange button").forEach((b) => { b.onclick = () => { BAT.hours = +b.dataset.h; opt.set("batteryHours", BAT.hours); renderBattery(); }; });
 
 // developer
 document.querySelectorAll("#refkind button").forEach((b) => { b.onclick = () => { GH.kind = b.dataset.kind; loadRefs(); }; });

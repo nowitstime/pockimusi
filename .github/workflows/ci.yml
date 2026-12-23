@@ -38,6 +38,13 @@ jobs:
           POCKIDSP_REQUIRED: "1"
         run: luajit tests/run.lua
 
+      - name: Test the USB daemon and its script client
+        run: |
+          sudo apt-get install -y zlib1g-dev
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install pyserial
+          /tmp/venv/bin/python tests/test_usbd.py
+
       - name: Run Web WASM AudioWorklet & Bridge tests
         run: node tests/test_wasm_bridge.js native/zig-out/libs/wasm/pockidsp.wasm
 

@@ -336,8 +336,10 @@ while true; do
       sleep 20
     fi
   fi
-  # Quitting from the app turns the device off, like the power button.
-  echo "Turning off..." > /dev/tty1
+  # Quitting from the app turns the device off, like the power button;
+  # pocki-usbd's REBOOT leaves /run/pocki-reboot to start it again instead.
+  if [ -e /run/pocki-reboot ]; then BYE=reboot; echo "Restarting..." > /dev/tty1
+  else BYE=poweroff; echo "Turning off..." > /dev/tty1; fi
   # If a web-updater COMMIT is actively replacing files on $DATA, wait for it
   # before stopping daemons and unmounting so we never cut power mid-rename.
   i=0
@@ -349,5 +351,5 @@ while true; do
   flush_logs
   sync
   umount "$DATA" 2>/dev/null || mount -o remount,ro "$DATA" 2>/dev/null
-  poweroff -f
+  "$BYE" -f
 done
