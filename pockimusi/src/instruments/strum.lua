@@ -34,6 +34,8 @@ local Strum = {
     group = "CHORDS",
     name = "STRUM",
     shortName = "STRUM",
+    desc = "SHOULDER-STRUMMED CHORDS WITH THUMB VOICINGS",
+    cue  = "THUMBS: CHORD · L1/R1: STRUM",
     viewKind = "strum",        -- its own stage view (Chrome:drawStrumView)
     eventClass = "strum",
     defaultGridIndex = 3, -- 1/16
@@ -349,9 +351,12 @@ end
 
 -- Start a stroke: the first string at once, the rest `gap` apart, in the
 -- stroke's direction. The level is shared between the strings.
-function Strum:startStroke(ev, state, track, notes, root)
+function Strum:startStroke(ev, state, track, notes, root, isPlayback)
     local patch = self:getPatch(state)
-    local rings = not (patch and patch.sustains)
+    -- Plucked recordings (ev.len == 0) never receive a playback noteOff from
+    -- Looper, so they must always self-ring even if the user later switches to
+    -- a sustaining patch (e.g. pad_strings / custom_1).
+    local rings = not (patch and patch.sustains) or (isPlayback and (ev.len or 0) <= 0)
     local n = #notes
     local vel = ((type(ev.vel) == "number") and ev.vel or self.VEL) / math_sqrt(n)
     local strum = (type(ev.strum) == "number") and ev.strum or 0
@@ -393,7 +398,13 @@ function Strum:noteOn(ev, state, track, isPlayback)
         chord = state.pressChord
     end
     local notes, root = self:strokeNotes(state, ev, chord)
-    local stroke = self:startStroke(ev, state, track, notes, root)
+    local bucket = isPlayback and state.playing or state.live
+    local prev = bucket[ev]
+    if prev and not prev.rings then
+        prev.cancelled = true
+        for _, sv in ipairs(prev.voices) do sv.voice:noteOff() end
+    end
+    local stroke = self:startStroke(ev, state, track, notes, root, isPlayback)
     stroke.chord = chord
     if isPlayback then
         stroke.elapsed, stroke.lastTick = 0.0, Looper.tick

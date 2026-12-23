@@ -197,6 +197,27 @@ local function trimList(list, n)
 end
 
 -- Run from love.update() before Modes/Instruments so skipping the boot screen
+-- Free boot geometry/particle pools (~6,500 tables / ~1 MB) once the boot
+-- sequence is finished so they don't bloat every subsequent GC mark cycle.
+local function releaseBootMemory(self)
+    BOOT = nil
+    self.bootPool = nil
+    self.bootStats = nil
+end
+
+local function bootProgress(self, t)
+    local z0, z1 = self.BOOT_ZOOM[1], self.BOOT_ZOOM[2]
+    return clamp((t - z0) / (z1 - z0), 0, 1)
+end
+
+local function bootCamZ(self, t)
+    local z0 = self.BOOT_ZOOM[1]
+    local drift = math_min(t, z0) * 0.8                          -- creeping in while held
+    local p = bootProgress(self, t)
+    p = p * p * (3 - 2 * p)                                      -- slow start, slow stop
+    return CAM_START + drift + (CAM_END - CAM_START - z0 * 0.8) * p
+end
+
 -- never fires a note, pauses playback, or triggers a mode action on that frame.
 function Chrome:updateBoot()
     if self:bootActive() then
@@ -216,6 +237,7 @@ function Chrome:updateBoot()
         if e >= self.BOOT_TIME then
             bootReport(self, now - self.bootStart, skipped and ("skipped with " .. skipped) or "done")
             self.bootDone, self.bootPreview = true, false
+            releaseBootMemory(self)
             if skipped then self._bootSwallow = true end
         end
         return true
@@ -236,6 +258,7 @@ function Chrome:drawBoot()
     if self.bootDone then return end
     if not self:bootActive() then
         self.bootDone = true
+        releaseBootMemory(self)
         return
     end
     local now = love.timer.getTime()
@@ -257,6 +280,7 @@ function Chrome:drawBoot()
     if e >= self.BOOT_TIME then
         bootReport(self, now - self.bootStart, "done")
         self.bootDone, self.bootPreview = true, false
+        releaseBootMemory(self)
         return
     end
     local lite = st.lite
@@ -267,19 +291,9 @@ function Chrome:drawBoot()
     local fadeIn = clamp(e / 0.3, 0, 1)
 
     -- the flight: a slow drift, a sharp acceleration through the cloud, and
-    -- a long brake onto the starfield
-    local function progress(t)
-        local u = clamp((t - self.BOOT_ZOOM[1]) / (self.BOOT_ZOOM[2] - self.BOOT_ZOOM[1]), 0, 1)
-        return u
-    end
-    local function camZ(t)
-        local drift = math_min(t, self.BOOT_ZOOM[1]) * 0.8          -- creeping in while held
-        local p = progress(t)
-        p = p * p * (3 - 2 * p)                                   -- slow start, slow stop
-        return CAM_START + drift + (CAM_END - CAM_START - self.BOOT_ZOOM[1] * 0.8) * p
-    end
-    local cz = camZ(e)
-    local czPrev = camZ(e - 1 / 30)
+    -- a long brake onto the starfield (hoisted helpers avoid per-frame UCLO)
+    local cz = bootCamZ(self, e)
+    local czPrev = bootCamZ(self, e - 1 / 30)
     local speed = (cz - czPrev) * 30                              -- units per second
     -- the cloud turns slowly about its vertical axis while we approach
     local yaw = e * 0.35

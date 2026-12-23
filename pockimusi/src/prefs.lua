@@ -30,6 +30,8 @@ function Prefs.read(validStyles)
     if not (fs and fs.getInfo and fs.getInfo(Prefs.FILE)) then return nil end
     local ok, text = pcall(fs.read, Prefs.FILE)
     if not ok or type(text) ~= "string" then return nil end
+    text = text:gsub("\r\n", "\n"):gsub("\r", "\n")
+    if text ~= "" and text:sub(-1) ~= "\n" then text = text .. "\n" end
 
     local out = { mockOpts = {} }
     local style = text:match("style=(%u+)")

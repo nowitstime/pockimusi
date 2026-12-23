@@ -46,9 +46,10 @@ function FileWriter:_finish(msg)
     self.outstanding = math.max(0, self.outstanding - 1)
     local p = self.pending[msg.name]
     if p and p.id == msg.id then self.pending[msg.name] = nil end
-    local cb = self.callbacks[msg.id]
+    local entry = self.callbacks[msg.id]
     self.callbacks[msg.id] = nil
     if not msg.ok then log("couldn't write " .. tostring(msg.name) .. ": " .. tostring(msg.err)) end
+    local cb = type(entry) == "table" and entry.fn or entry
     if cb then cb(msg.ok, msg.err) end
 end
 
@@ -57,14 +58,38 @@ function FileWriter:_fallBack()
     local err = self.thread and self.thread:getError()
     log("file writer stopped (" .. tostring(err) .. "), writing directly")
     self.async = false
-    local fs = love.filesystem
+    local fs = love and love.filesystem
+    local byId, byName = {}, {}
     for name, p in pairs(self.pending) do
-        if p.removed then pcall(fs.remove, name) else pcall(fs.write, name, p.text) end
+        local ok, werr
+        if p.removed then
+            local okCall, res, rerr = pcall(fs.remove, name)
+            ok = okCall and (res ~= false)
+            werr = okCall and rerr or res
+        else
+            local okCall, written, ferr = pcall(fs.write, name, p.text)
+            ok = okCall and written and true or false
+            werr = okCall and ferr or written
+            if not ok then log("couldn't write " .. tostring(name) .. ": " .. tostring(werr)) end
+        end
+        local rec = { ok = ok, err = werr }
+        byId[p.id] = rec
+        byName[name] = rec
     end
     self.pending, self.outstanding = {}, 0
-    for id, cb in pairs(self.callbacks) do
-        self.callbacks[id] = nil
-        cb(true)
+    local cbs = self.callbacks
+    self.callbacks = {}
+    for id, entry in pairs(cbs) do
+        local cb = type(entry) == "table" and entry.fn or entry
+        local name = type(entry) == "table" and entry.name or nil
+        local rec = byId[id] or (name and byName[name]) or nil
+        if cb then
+            if rec then
+                cb(rec.ok, rec.err)
+            else
+                cb(false, err or "file writer thread stopped")
+            end
+        end
     end
 end
 
@@ -83,7 +108,7 @@ function FileWriter:write(name, text, onDone)
     self.nextId = self.nextId + 1
     local id = self.nextId
     self.pending[name] = { id = id, text = text }
-    if onDone then self.callbacks[id] = onDone end
+    if onDone then self.callbacks[id] = { fn = onDone, name = name } end
     self.outstanding = self.outstanding + 1
     self.jobs:push({ id = id, name = name, text = text })
     return true
@@ -127,7 +152,7 @@ end
 
 -- Once a frame: hand back finished writes
 function FileWriter:update()
-    if not self.async then return end
+    if not self.async or self.outstanding <= 0 then return end
     local msg = self.done:pop()
     while msg do
         self:_finish(msg)

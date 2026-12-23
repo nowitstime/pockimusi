@@ -6,171 +6,574 @@
 <title>Pockimusi updater</title>
 <style>
   :root {
-    --bg: #08080b; --panel: #14131c; --line: #2a2838; --text: #f2f5fc;
-    --dim: #9a9cb0; --accent: #8f7bff; --ok: #4fd18b; --bad: #ff6b6b;
+    --bg: #09090d; --panel: #13121b; --panel2: #191826; --raise: #211f30; --line: #2a2839; --line2: #37344a;
+    --text: #f1f3fa; --dim: #9799ad; --faint: #6c6e82;
+    --accent: #8f7bff; --accent2: #b3a6ff; --accent-bg: #231e45;
+    --ok: #4fd18b; --ok-bg: #12291e; --warn: #ffc45c; --warn-bg: #2e2410; --bad: #ff6b6b; --bad-bg: #331619;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --r: 12px;
   }
   * { box-sizing: border-box; }
+  html { color-scheme: dark; background: var(--bg); }
   body {
     margin: 0; min-height: 100vh; color: var(--text);
-    background: radial-gradient(circle at 50% -10%, #1a1730 0%, var(--bg) 58%);
-    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: radial-gradient(1200px 500px at 50% -200px, #1d1838 0%, rgba(9, 9, 13, 0) 70%) no-repeat;
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
   }
-  main { max-width: 640px; margin: 0 auto; padding: 32px 20px 64px; }
-  h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.01em; }
-  h2 { font-size: 16px; margin: 0 0 12px; }
-  p { margin: 0 0 12px; }
-  .dim { color: var(--dim); }
-  section {
-    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
-    padding: 18px 18px 16px; margin-top: 16px;
+  a { color: var(--accent2); }
+  code, .mono { font-family: var(--mono); font-size: 12.5px; }
+  h2 { font-size: 15px; margin: 0; letter-spacing: 0.01em; }
+  h3 { font-size: 13px; margin: 14px 0 8px; color: var(--dim); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
+  p { margin: 0 0 10px; }
+  .dim { color: var(--dim); } .faint { color: var(--faint); }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+  .hidden { display: none !important; }
+  .grow { flex: 1 1 auto; }
+
+  /* ---- header and tabs ---- */
+  header.top {
+    position: sticky; top: 0; z-index: 20; backdrop-filter: blur(10px);
+    background: rgba(9, 9, 13, 0.82); border-bottom: 1px solid var(--line);
   }
-  button {
-    font: inherit; color: var(--text); background: #232133; border: 1px solid var(--line);
-    border-radius: 8px; padding: 8px 14px; cursor: pointer;
+  .bar { max-width: 1040px; margin: 0 auto; padding: 12px 20px 0; }
+  .brand { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .logo { width: 30px; height: 30px; border-radius: 9px; flex: none;
+          background: conic-gradient(from 210deg, #8f7bff, #ff7ac6, #ffd84d, #4db6ff, #8f7bff);
+          box-shadow: inset 0 0 0 7px #121019; }
+  .brand h1 { font-size: 18px; margin: 0; letter-spacing: -0.01em; }
+  .brand .sub { font-size: 12px; color: var(--dim); }
+  .chip { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 10px; border-radius: 999px;
+          background: var(--panel2); border: 1px solid var(--line); font-size: 13px; max-width: 100%; }
+  .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+  .chip.on .dot { background: var(--ok); box-shadow: 0 0 0 3px rgba(79, 209, 139, 0.18); }
+  .chip.busy .dot { background: var(--accent); animation: pulse 1s infinite; }
+  .chip .txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @keyframes pulse { 50% { opacity: 0.3; } }
+  .battery { font-variant-numeric: tabular-nums; color: var(--dim); }
+  nav.tabs { display: flex; gap: 2px; margin-top: 10px; overflow-x: auto; }
+  nav.tabs button {
+    background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--dim);
+    padding: 9px 14px 10px; font-weight: 600;
+  }
+  nav.tabs button:hover:not(:disabled) { color: var(--text); border-color: var(--line2); }
+  nav.tabs button.active { color: var(--text); border-color: var(--accent); }
+  nav.tabs .count { font-size: 11px; background: var(--accent-bg); color: var(--accent2); border-radius: 999px; padding: 0 6px; margin-left: 4px; }
+
+  main { max-width: 1040px; margin: 0 auto; padding: 20px 20px 120px; }
+  .view { display: none; } .view.active { display: block; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; align-items: start; }
+
+  /* ---- cards ---- */
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; margin-bottom: 16px; }
+  .cols > .card { margin-bottom: 0; }
+  .card-h { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+  .card-h .t { flex: 1 1 240px; min-width: 0; }
+  .card-h .t p { margin: 2px 0 0; color: var(--dim); font-size: 13px; }
+  .card.danger { border-color: #4a2228; }
+  .empty-note { color: var(--dim); padding: 14px; text-align: center; border: 1px dashed var(--line); border-radius: 10px; }
+
+  /* ---- controls ---- */
+  button, .btn {
+    font: inherit; font-size: 13px; color: var(--text); background: var(--raise); border: 1px solid var(--line2);
+    border-radius: 8px; padding: 6px 12px; cursor: pointer; white-space: nowrap; line-height: 1.4;
   }
   button:hover:not(:disabled) { border-color: var(--accent); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #0b0a12; font-weight: 600; }
-  button:disabled { opacity: 0.45; cursor: default; }
-  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .drop {
-    border: 2px dashed var(--line); border-radius: 10px; padding: 22px; text-align: center;
-    color: var(--dim); margin-bottom: 12px; cursor: pointer;
+  button.primary { background: var(--accent); border-color: var(--accent); color: #0d0b18; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: var(--accent2); border-color: var(--accent2); }
+  button.ghost { background: transparent; border-color: transparent; color: var(--dim); }
+  button.ghost:hover:not(:disabled) { color: var(--text); border-color: var(--line2); }
+  button.danger { color: var(--bad); }
+  button.danger:hover:not(:disabled) { border-color: var(--bad); }
+  button.sm { padding: 3px 9px; font-size: 12px; border-radius: 6px; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  select, input[type=text], input[type=search], input[type=number] {
+    font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--line2);
+    border-radius: 8px; padding: 6px 9px; min-width: 0;
   }
-  .drop.over { border-color: var(--accent); color: var(--text); }
-  progress { width: 100%; height: 10px; margin-top: 12px; accent-color: var(--accent); }
-  #status { font-weight: 600; }
-  .ok { color: var(--ok); } .bad { color: var(--bad); }
-  table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
-  td { padding: 6px 4px; border-top: 1px solid var(--line); }
-  td.num { text-align: right; color: var(--dim); white-space: nowrap; }
-  td.act { text-align: right; white-space: nowrap; }
-  td.act button { padding: 3px 10px; font-size: 13px; }
-  #log { font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; color: var(--dim);
-         white-space: pre-wrap; max-height: 160px; overflow: auto; margin: 0; }
-  .hidden { display: none; }
+  select.sm { padding: 2px 6px; font-size: 12px; border-radius: 6px; }
+  input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }
+  label.check { display: inline-flex; gap: 7px; align-items: center; cursor: pointer; font-size: 13px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row + .row { margin-top: 8px; }
+  .seg { display: inline-flex; background: var(--bg); border: 1px solid var(--line2); border-radius: 9px; padding: 2px; gap: 2px; }
+  .seg button { background: none; border: 0; color: var(--dim); border-radius: 7px; padding: 4px 11px; }
+  .seg button.active { background: var(--raise); color: var(--text); }
+  .tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 6px; background: var(--raise); color: var(--dim); white-space: nowrap; }
+  .tag.ok { background: var(--ok-bg); color: var(--ok); }
+  .tag.warn { background: var(--warn-bg); color: var(--warn); }
+  .tag.bad { background: var(--bad-bg); color: var(--bad); }
+  .tag.acc { background: var(--accent-bg); color: var(--accent2); }
+  .note { font-size: 12.5px; color: var(--dim); background: var(--panel2); border-radius: 8px; padding: 8px 10px; margin-top: 10px; }
+  .note.warn { color: var(--warn); background: var(--warn-bg); }
+  .note.bad { color: var(--bad); background: var(--bad-bg); }
 
-  .slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-bottom: 12px; }
-  .slot { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-height: 92px;
-          display: flex; flex-direction: column; gap: 2px; background: #181724; }
-  .slot .letter { font-weight: 700; font-size: 18px; display: flex; justify-content: space-between; align-items: center; }
-  .slot .tag { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px; }
-  .slot .meta { font-size: 12px; color: var(--dim); line-height: 1.35; }
-  .slot.empty { background: transparent; border-style: dashed; }
-  .slot.empty .letter { color: var(--dim); }
+  /* ---- lists and tables ---- */
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 11px; color: var(--faint); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; padding: 0 6px 6px; }
+  td { padding: 7px 6px; border-top: 1px solid var(--line); vertical-align: middle; }
+  td.num { text-align: right; color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  td.act { text-align: right; white-space: nowrap; }
+  td.act > * + * { margin-left: 4px; }
+  tr.pend td { background: rgba(143, 123, 255, 0.06); }
+  tr.pend-del td:not(.act) { opacity: 0.5; text-decoration: line-through; }
+  .fname { font-weight: 500; }
+  .fdesc { font-size: 12px; color: var(--dim); }
+
+  /* ---- game tab ---- */
+  .hero { display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: center; }
+  .hero .what { font-size: 18px; font-weight: 600; margin: 2px 0; overflow-wrap: anywhere; }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; font-size: 13px; margin-top: 8px; }
+  .kv dt { color: var(--faint); } .kv dd { margin: 0; overflow-wrap: anywhere; }
+  .drop {
+    border: 2px dashed var(--line2); border-radius: 12px; padding: 26px 16px; text-align: center;
+    color: var(--dim); cursor: pointer; transition: border-color 0.15s, background 0.15s;
+  }
+  .drop b { color: var(--text); }
+  .drop:hover, .drop.over { border-color: var(--accent); background: rgba(143, 123, 255, 0.05); }
+  .drop.off { opacity: 0.5; cursor: default; }
+  progress { width: 100%; height: 8px; margin-top: 8px; accent-color: var(--accent); display: block; }
+  .msg { margin: 0; font-size: 13px; }
+  .status-banner { border-top: 1px solid var(--line); background: var(--panel); }
+  .status-banner .in { max-width: 1040px; margin: 0 auto; padding: 8px 20px; display: flex; align-items: center; gap: 10px; }
+  .status-banner .body { flex: 1 1 auto; min-width: 0; }
+  .status-banner.bad { background: var(--bad-bg); border-top-color: #4a2228; }
+  .status-banner.ok { background: var(--ok-bg); border-top-color: #1f4d36; }
+  .hist { display: flex; flex-direction: column; gap: 6px; }
+  .hist .it { display: flex; gap: 10px; align-items: center; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel2); }
+  .hist .it .info { flex: 1; min-width: 0; }
+  .hist .it .l1 { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hist .it .l2 { font-size: 12px; color: var(--dim); }
+
+  /* ---- patterns ---- */
+  .slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .slot { border: 1px solid var(--line); border-radius: 11px; padding: 9px 10px; min-height: 138px;
+          display: flex; flex-direction: column; gap: 3px; background: var(--panel2); position: relative; }
+  .slot .head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .slot .letter { font-weight: 800; font-size: 17px; }
+  .slot .meta { font-size: 11.5px; color: var(--dim); line-height: 1.35; }
+  .slot svg { width: 100%; height: 34px; display: block; margin: 3px 0 1px; border-radius: 5px; background: #0e0d15; }
   .slot.removing { opacity: 0.55; }
-  .slot.removing .tag { background: #3a1d24; color: var(--bad); }
-  .slot.adding { border-color: var(--accent); }
-  .slot.adding .tag { background: #2a2350; color: var(--accent); }
-  .slot .acts { margin-top: auto; display: flex; gap: 4px; flex-wrap: wrap; padding-top: 4px; }
-  .slot .acts button, .lib button, .lib select { padding: 2px 8px; font-size: 12px; border-radius: 6px; }
-  select { font: inherit; color: var(--text); background: #232133; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
-  .lib { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
-  .libitem { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: #181724;
+  .slot.adding { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .slot.dragover { border-color: var(--accent2); background: var(--accent-bg); }
+  .slot .acts { margin-top: auto; display: flex; gap: 4px; flex-wrap: nowrap; padding-top: 6px; }
+  .slot .acts select { flex: 1; min-width: 0; }
+  .empties { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+  .empties .lbl { font-size: 12px; color: var(--faint); margin-right: 4px; }
+  .empties button { width: 32px; padding: 4px 0; font-weight: 700; color: var(--faint); background: transparent; border-style: dashed; }
+  .empties button:hover:not(:disabled), .empties button.dragover { color: var(--text); border-color: var(--accent); border-style: solid; background: var(--accent-bg); }
+  .lib { display: flex; flex-direction: column; gap: 6px; }
+  .libitem { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--panel2);
              display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .libitem .info { flex: 1 1 200px; min-width: 0; }
+  .libitem[draggable=true] { cursor: grab; }
+  .libitem svg { width: 84px; height: 30px; border-radius: 5px; background: #0e0d15; flex: none; }
+  .libitem .info { flex: 1 1 180px; min-width: 0; }
   .libitem .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .libitem .meta { font-size: 12px; color: var(--dim); }
   .libitem .acts { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
-  .pending { position: sticky; bottom: 12px; margin-top: 16px; background: #1d1a33; border: 1px solid var(--accent);
-             border-radius: 12px; padding: 12px 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
-             box-shadow: 0 8px 30px rgba(0,0,0,0.5); }
-  .pending .what { flex: 1 1 240px; font-size: 14px; }
+
+  /* ---- stats ---- */
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 8px; }
+  .stat { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; }
+  .stat .v { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stat .k { font-size: 11.5px; color: var(--dim); }
+  .stat.good .v { color: var(--ok); } .stat.meh .v { color: var(--warn); } .stat.poor .v { color: var(--bad); }
+
+  /* ---- logs ---- */
+  .logwrap { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 14px; }
+  .loglist { display: flex; flex-direction: column; gap: 4px; }
+  .loglist button { text-align: left; display: flex; justify-content: space-between; gap: 8px; background: var(--panel2); border-color: var(--line); }
+  .loglist button.active { border-color: var(--accent); background: var(--accent-bg); }
+  .loglist button .s { color: var(--faint); font-size: 11.5px; }
+  pre.viewer { font: 12px/1.5 var(--mono); color: #cfd2e2; background: #0b0b10; border: 1px solid var(--line);
+               border-radius: 10px; margin: 0; padding: 10px 12px; height: 460px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre.viewer mark { background: #4a3d00; color: #ffe9a6; border-radius: 2px; }
+  pre.viewer .perf { color: #9fe3c0; } pre.viewer .err { color: #ff9b9b; }
+
+  /* ---- developer ---- */
+  .gh { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: 14px; }
+  .gh > * { min-width: 0; }
+  .reflist { border: 1px solid var(--line); border-radius: 10px; max-height: 420px; overflow: auto; background: var(--panel2); }
+  .reflist button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
+                    background: transparent; padding: 8px 11px; white-space: normal; }
+  .reflist button:last-child { border-bottom: 0; }
+  .reflist button.active { background: var(--accent-bg); box-shadow: inset 3px 0 0 var(--accent); }
+  .reflist .l1 { font-weight: 600; overflow-wrap: anywhere; }
+  .reflist .l2 { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+  .refdetail { border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: var(--panel2); min-height: 200px; }
+  .commit { display: flex; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line); }
+  .commit .info { flex: 1; min-width: 0; }
+  .commit .l1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .commit .l2 { font-size: 12px; color: var(--dim); }
+  .flags { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px 14px; }
+  .flag { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+  .flag .k { font-size: 12.5px; font-family: var(--mono); }
+  .flag.changed .k { color: var(--accent2); }
+  .flag.changed .k::after { content: " •"; }
+  .flag select { max-width: 130px; }
+  .crumbs { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; font-family: var(--mono); font-size: 12.5px; }
+  .crumbs button { padding: 2px 7px; }
+  .console { display: flex; gap: 8px; }
+  .console input { flex: 1; font-family: var(--mono); }
+  pre.out { font: 12px/1.45 var(--mono); background: #0b0b10; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0 0; max-height: 200px; overflow: auto; color: #cfd2e2; white-space: pre-wrap; }
+
+  /* ---- pending bar, drawer, dialog ---- */
+  .pending { position: fixed; left: 50%; transform: translateX(-50%); bottom: 16px; z-index: 30; width: min(1000px, calc(100% - 24px));
+             background: #1b1833; border: 1px solid var(--accent); border-radius: 14px; padding: 10px 12px 10px 16px;
+             box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6); }
+  .pending .top { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .pending .what { flex: 1 1 260px; font-size: 13.5px; }
+  .pending ul { list-style: none; margin: 8px 0 2px; padding: 8px 0 0; border-top: 1px solid var(--line2); max-height: 180px; overflow: auto; font-size: 12.5px; }
+  .pending li { display: flex; gap: 8px; align-items: center; padding: 2px 0; }
+  .pending li .p { font-family: var(--mono); color: var(--dim); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .drawer { margin-top: 8px; }
+  .drawer summary { cursor: pointer; color: var(--dim); font-size: 13px; padding: 6px 0; }
+  #log { font: 12px/1.45 var(--mono); color: var(--dim); white-space: pre-wrap; max-height: 220px; overflow: auto; margin: 6px 0 0;
+         background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line2); border-radius: 14px; padding: 0; width: min(680px, calc(100% - 24px)); max-height: 84vh; }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+  dialog .dh { padding: 14px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; }
+  dialog .db { padding: 14px 18px; overflow: auto; max-height: calc(84vh - 130px); }
+  dialog .df { padding: 12px 18px; border-top: 1px solid var(--line); display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+  dialog pre { font: 12px/1.45 var(--mono); margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #cfd2e2; }
+  .demo-banner { background: var(--warn-bg); color: var(--warn); text-align: center; font-size: 12.5px; padding: 5px 12px; }
+
+  @media (max-width: 760px) {
+    .logwrap, .gh, .hero { grid-template-columns: 1fr; }
+    pre.viewer { height: 340px; }
+  }
 </style>
 </head>
 <body>
-<main>
-  <h1>Pockimusi updater</h1>
-  <p class="dim">Send a new game build or manage saves on an RG35XX Plus running the Pockimusi image, over a USB-C cable.</p>
-
-  <section>
-    <h2>1. Connect</h2>
-    <p class="dim">Turn the device on and let the game start, plug it into this computer with a USB-C data cable, then pick <b>Pockimusi</b> in the list.</p>
-    <div class="row">
+<div id="demo" class="demo-banner hidden">Demo mode: a pretend device in this browser. Nothing here touches a real handheld.</div>
+<header class="top">
+  <div class="bar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true"></div>
+      <div class="grow">
+        <h1>Pockimusi updater</h1>
+        <div class="sub">RG35XX Plus · over a USB-C cable</div>
+      </div>
+      <div id="chip" class="chip"><span class="dot"></span><span id="chiptext" class="txt">Not connected</span></div>
       <button id="connect" class="primary">Connect</button>
       <button id="disconnect" class="hidden">Disconnect</button>
-      <span id="status" class="dim">Not connected</span>
     </div>
-    <p id="nosupport" class="bad hidden" style="margin-top:12px">This browser can't talk to USB serial devices. Use Chrome or Edge on a computer (or a recent Firefox).</p>
+    <nav class="tabs" role="tablist">
+      <button data-tab="game" role="tab">Game</button>
+      <button data-tab="saves" role="tab">Saves</button>
+      <button data-tab="logs" role="tab">Logs</button>
+      <button data-tab="dev" role="tab">Developer</button>
+    </nav>
+  </div>
+  <div id="statusbanner" class="status-banner hidden" role="status" aria-live="polite">
+    <div class="in">
+      <div class="body">
+        <p id="toastmsg" class="msg dim"></p>
+        <progress id="progress" value="0" max="1" class="hidden"></progress>
+      </div>
+      <button id="toastx" class="ghost sm" title="Dismiss" aria-label="Dismiss status">✕</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div id="nosupport" class="card note bad hidden">This browser can't talk to USB serial devices. Use Chrome or Edge on a computer. You can still try the page in <a href="?mock">demo mode</a>.</div>
+
+  <!-- ===================================================================== GAME -->
+  <section class="view" id="view-game">
+    <div class="card" id="howto">
+      <div class="card-h"><div class="t"><h2>Connect your handheld</h2>
+        <p>Turn the device on and let the game start, plug it into this computer with a USB-C data cable, press <b>Connect</b> and pick <b>Pockimusi</b> in the list.</p></div></div>
+    </div>
+
+    <div class="card">
+      <div class="hero">
+        <div>
+          <div class="dim" style="font-size:12px;text-transform:uppercase;letter-spacing:.06em">On the device</div>
+          <div class="what" id="installed">Not connected</div>
+          <dl class="kv" id="installedkv"></dl>
+        </div>
+        <div class="row">
+          <button id="restart" disabled>Restart game</button>
+          <button id="builtin" disabled>Use built-in game</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="cols">
+      <div class="card">
+        <div class="card-h"><div class="t"><h2>Install a build</h2><p>The newest build from GitHub, or a .love file from this computer.</p></div></div>
+        <div class="row" style="margin-bottom:12px">
+          <button id="latest" class="primary" disabled>Install latest from GitHub</button>
+          <button class="ghost" data-goto="dev">Pick a branch or PR…</button>
+        </div>
+        <div id="drop" class="drop off" tabindex="0" role="button">Drop <b>Pockimusi.love</b> here, or click to choose it</div>
+        <input id="file" type="file" accept=".love" class="hidden">
+        <label class="check" style="margin-top:12px"><input type="checkbox" id="opt-backup-install"> Back up saves to this browser before installing</label>
+      </div>
+      <div class="card">
+        <div class="card-h"><div class="t"><h2>Recent installs</h2><p>Builds sent from this browser. Reinstall one in a click.</p></div>
+          <button class="ghost sm" id="clearhist">Clear</button></div>
+        <div id="hist" class="hist"></div>
+      </div>
+    </div>
   </section>
 
-  <section>
-    <h2>2. Send the game</h2>
-    <div id="drop" class="drop" tabindex="0" role="button">Drop <b>Pockimusi.love</b> here, or click to choose it</div>
-    <input id="file" type="file" accept=".love" class="hidden">
-    <div class="row">
-      <button id="latest" disabled>Send latest from GitHub</button>
-      <button id="builtin" disabled>Go back to the built-in game</button>
-      <button id="restart" disabled>Restart game</button>
+  <!-- ===================================================================== SAVES -->
+  <section class="view" id="view-saves">
+    <div class="card">
+      <div class="card-h">
+        <div class="t"><h2>Patterns on the device</h2>
+          <p>Slots A–Z as the game shows them. Drag a pattern from your library onto a slot, or move one to another letter. Changes wait in the bar below until you apply them.</p></div>
+        <div class="row"><button id="saveall" disabled>Save all to library</button></div>
+      </div>
+      <div id="slots" class="slots"></div>
     </div>
-    <progress id="progress" value="0" max="1" class="hidden"></progress>
-    <p id="sendmsg" class="dim" style="margin:10px 0 0"></p>
+
+    <div class="card">
+      <div class="card-h">
+        <div class="t"><h2>Pattern library</h2><p>Kept in this browser, so a pattern stays here after it's gone from the device.</p></div>
+        <div class="row">
+          <input type="search" id="libsearch" placeholder="Search library" style="width:170px">
+          <button id="libimport">Add files…</button>
+          <input id="libfile" type="file" accept=".txt" multiple class="hidden">
+          <button id="libexport">Download all</button>
+        </div>
+      </div>
+      <div id="lib" class="lib"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">
+        <div class="t"><h2>Backups</h2><p>Snapshots of every save and setting file, kept in this browser. Restore all of it or just some files; compare with what's on the device.</p></div>
+        <div class="row">
+          <button id="backupnow" class="primary" disabled>Back up now</button>
+          <button id="backupimport">Import .zip…</button>
+          <input id="backupfile" type="file" accept=".zip,.txt" multiple class="hidden">
+        </div>
+      </div>
+      <div id="backups"></div>
+      <label class="check" style="margin-top:12px"><input type="checkbox" id="opt-backup-apply"> Back up automatically before applying changes</label>
+    </div>
+
+    <div>
+      <div class="card">
+        <div class="card-h"><div class="t"><h2>Recordings</h2><p>Loops exported to .wav on the device. Play them here or download them.</p></div></div>
+        <div id="exports"></div>
+        <audio id="player" controls class="hidden" style="width:100%;margin-top:10px"></audio>
+      </div>
+      <div class="card">
+        <div class="card-h"><div class="t"><h2>Play stats</h2><p>From stats.txt on the device.</p></div></div>
+        <div id="stats"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><div class="t"><h2>Other save files</h2><p>The game's autosave, settings and other files in its save folder.</p></div></div>
+      <div id="saves"></div>
+    </div>
+
+    <div class="card danger">
+      <div class="card-h">
+        <div class="t"><h2>Reset saves</h2><p>Remove patterns, autosaves, the song and stats from the device. Settings and recordings stay. A backup is made first.</p></div>
+        <button id="resetsaves" class="danger" disabled>Reset saves…</button>
+      </div>
+    </div>
   </section>
 
-  <section>
-    <h2>3. Patterns on the device</h2>
-    <p class="dim">Slots A–Z as the game shows them. Save a pattern to this browser, remove it from the device, or put one from your browser library into any empty or filled letter. Changes wait below until you apply them (the game saves, then restarts once).</p>
-    <div id="slots" class="slots"><p class="dim">Connect to see patterns.</p></div>
-    <div class="row">
-      <button id="saveall" disabled>Save all patterns to browser</button>
+  <!-- ===================================================================== LOGS -->
+  <section class="view" id="view-logs">
+    <div class="card">
+      <div class="card-h">
+        <div class="t"><h2>Health check</h2><p>From the last boot's logs.</p></div>
+        <button id="logsummaryrefresh" class="ghost sm" disabled>Refresh</button>
+      </div>
+      <div id="logsummary"></div>
+    </div>
+    <div class="card">
+      <div class="card-h">
+        <div class="t"><h2>Logs</h2><p>Files in <code>logs/</code> on the POCKIMUSI drive.</p></div>
+        <div class="row">
+          <button id="copylogs" class="primary" disabled>Copy all logs</button>
+          <button id="dllogs" disabled>Download .zip</button>
+          <button id="clearlogs" class="danger" disabled>Clear logs</button>
+        </div>
+      </div>
+      <div class="logwrap">
+        <div id="loglist" class="loglist"></div>
+        <div>
+          <div class="row" style="margin-bottom:8px">
+            <input type="search" id="logfilter" placeholder="Filter lines (e.g. perf, error)" class="grow">
+            <label class="check"><input type="checkbox" id="logfollow"> Follow</label>
+            <button id="logcopy" class="sm" disabled>Copy</button>
+            <button id="logdl" class="sm" disabled>Download</button>
+          </div>
+          <pre id="viewer" class="viewer"><span class="faint">Pick a log on the left.</span></pre>
+        </div>
+      </div>
     </div>
   </section>
 
-  <section>
-    <h2>4. Pattern library (this browser)</h2>
-    <p class="dim">Kept in this browser on this computer, so it stays when the device doesn't have the pattern any more. Rename them, put them back in any letter, or download them as files.</p>
-    <div id="lib" class="lib"></div>
-    <div class="row">
-      <button id="libimport">Add pattern files…</button>
-      <input id="libfile" type="file" accept=".txt" multiple class="hidden">
-      <button id="libexport">Download whole library</button>
+  <!-- ===================================================================== DEVELOPER -->
+  <section class="view" id="view-dev">
+    <div class="card">
+      <div class="card-h">
+        <div class="t"><h2>Builds from GitHub</h2><p>Every branch, pull request, release and commit has a <code>pockimusi/Pockimusi.love</code>. Pick one to put it on the device.</p></div>
+        <div class="seg" id="refkind">
+          <button data-kind="branches" class="active">Branches</button>
+          <button data-kind="pulls">Pull requests</button>
+          <button data-kind="tags">Releases</button>
+          <button data-kind="commit">Commit</button>
+        </div>
+      </div>
+      <div class="gh">
+        <div>
+          <div class="row" style="margin-bottom:8px">
+            <input type="search" id="reffilter" placeholder="Filter" class="grow">
+            <button id="refreload" class="sm ghost" title="Load the list again">Reload</button>
+          </div>
+          <div id="reflist" class="reflist"></div>
+        </div>
+        <div id="refdetail" class="refdetail"><p class="dim">Pick a branch, pull request or release.</p></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">
+        <div class="t"><h2>Game flags</h2><p>The game's settings and testing switches in <code>display.txt</code>. A dot marks a value that isn't the default.</p></div>
+        <div class="row">
+          <button id="flagsraw" class="sm" disabled>Edit as text…</button>
+          <button id="flagsreset" class="sm" disabled>Defaults</button>
+        </div>
+      </div>
+      <div id="flags"></div>
+    </div>
+
+    <div class="cols">
+      <div class="card">
+        <div class="card-h"><div class="t"><h2>Device settings</h2><p>Files in <code>conf/</code> read at power-on.</p></div></div>
+        <div id="devsettings"></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><div class="t"><h2>Maintenance</h2><p>Each one waits in the changes bar until you apply it.</p></div></div>
+        <div id="maint"></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <div class="card-h">
+        <div class="t"><h2>Files</h2><p>The whole POCKIMUSI drive.</p></div>
+        <div class="row">
+          <button id="fsupload" disabled>Upload here…</button>
+          <input id="fsfile" type="file" multiple class="hidden">
+        </div>
+      </div>
+      <div class="crumbs" id="crumbs"></div>
+      <div id="files" style="margin-top:8px"></div>
+    </div>
+
+    <div class="cols">
+      <div class="card">
+        <div class="card-h"><div class="t"><h2>Protocol console</h2><p>Send <code>HELLO</code> or <code>LIST &lt;dir&gt;</code> and see the raw reply.</p></div></div>
+        <div class="console"><input type="text" id="consolein" value="HELLO" spellcheck="false"><button id="consolego" disabled>Send</button></div>
+        <pre id="consoleout" class="out hidden"></pre>
+      </div>
+      <div class="card">
+        <div class="card-h"><div class="t"><h2>This page</h2></div></div>
+        <label class="check"><input type="checkbox" id="opt-verbose"> Show every protocol line in the activity log</label>
+        <div class="row" style="margin-top:12px">
+          <a class="btn" id="demolink" href="?mock">Open demo mode</a>
+          <button id="forget" class="danger">Forget this browser's data…</button>
+        </div>
+      </div>
     </div>
   </section>
 
-  <section>
-    <h2>5. Other saves and backups</h2>
-    <p class="dim">Session autosaves and other files. A backup is one .zip of everything in the save folder (patterns too); restoring it restarts the game.</p>
-    <table><tbody id="saves"><tr><td class="dim">Connect to see saves.</td></tr></tbody></table>
-    <div class="row">
-      <button id="backup" disabled>Back up all saves</button>
-      <button id="restore" disabled>Restore from backup…</button>
-      <input id="restorefile" type="file" accept=".zip,.txt" multiple class="hidden">
-    </div>
-  </section>
+  <details class="drawer" id="drawer"><summary>Activity log</summary><pre id="log"></pre></details>
+</main>
 
-  <section>
-    <h2>6. Logs</h2>
-    <p class="dim">The device's logs from the POCKIMUSI drive. “Copy all logs” puts them on your clipboard, ready to paste into a message.</p>
-    <table><tbody id="logs"><tr><td class="dim">Connect to see logs.</td></tr></tbody></table>
-    <div class="row">
-      <button id="copylogs" class="primary" disabled>Copy all logs</button>
-      <button id="dllogs" disabled>Download all logs (.zip)</button>
-      <span id="copymsg" class="dim"></span>
-    </div>
-  </section>
-
-  <div id="pending" class="pending hidden">
+<div id="pending" class="pending hidden">
+  <div class="top">
     <div class="what" id="pendingtext"></div>
+    <button class="ghost sm" id="pendingmore">Show</button>
     <button id="discard">Discard</button>
     <button id="apply" class="primary">Apply (game restarts)</button>
   </div>
+  <ul id="pendinglist" class="hidden"></ul>
+</div>
 
-  <section>
-    <h2>Log</h2>
-    <pre id="log"></pre>
-  </section>
-</main>
+<dialog id="dlg"><div class="dh"><h2 id="dlgtitle" class="grow"></h2><button class="ghost sm" id="dlgx">Close</button></div>
+  <div class="db" id="dlgbody"></div><div class="df" id="dlgfoot"></div></dialog>
 
 <script>
+// Demo mode (?mock): a pretend device in this browser (mock-device.js), for
+// trying the page without a handheld. Loaded before the page looks for Web Serial.
+if (new URLSearchParams(location.search).has("mock")) document.write('<script src="mock-device.js"><\/script>');
+</script>
+<script>
 "use strict";
-// Protocol: image/package/pocki-powerd/src/pocki-usbd.c
+// Protocol: image/package/pocki-powerd/src/pocki-usbd.c (HELLO LIST GET PUT DEL COMMIT ABORT)
+const REPO = "nowitstime/pockimusi";
+const LOVE_PATH = "pockimusi/Pockimusi.love";
 const SAVE_DIR = "conf/love/pockimusi";
+const EXPORT_DIR = `${SAVE_DIR}/exports`;
+const LOG_DIR = "logs";
+const BUILD_INFO = "conf/updater-build.json";   // written by this page next to an install
 const LATEST_URLS = [
   "Pockimusi.love",  // next to this page on GitHub Pages
-  "https://raw.githubusercontent.com/nowitstime/pockimusi/main/pockimusi/Pockimusi.love",
+  `https://raw.githubusercontent.com/${REPO}/main/${LOVE_PATH}`,
 ];
 const $ = (id) => document.getElementById(id);
 const enc = new TextEncoder(), dec = new TextDecoder();
+
+// ---- small helpers ------------------------------------------------------------
+function el(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k);
+  return e;
+}
+function btn(text, onclick, opts = {}) {
+  const b = el("button", { textContent: text, onclick, className: opts.cls || "" });
+  if (opts.title) b.title = opts.title;
+  b.disabled = opts.always ? false : (opts.device === false ? false : !S.port || S.busy);
+  return b;
+}
+const fmtSize = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+const fmtDate = (t) => t ? new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+function fmtAgo(t) {
+  const s = (Date.now() - t) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  if (s < 86400 * 14) return `${Math.round(s / 86400)} days ago`;
+  return new Date(t).toLocaleDateString();
+}
+function fmtDur(sec) {
+  sec = Math.round(sec || 0);
+  if (sec < 60) return `${sec} s`;
+  if (sec < 3600) return `${Math.round(sec / 60)} min`;
+  return `${(sec / 3600).toFixed(sec < 36000 ? 1 : 0)} h`;
+}
+const baseName = (p) => p.split("/").pop();
+const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
+function download(name, data) {
+  const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data]));
+  const a = el("a", { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+function log(msg, cls) {
+  const e = $("log");
+  const line = el("span", { textContent: `${new Date().toLocaleTimeString()}  ${msg}\n` });
+  if (cls) line.className = cls;
+  e.append(line);
+  while (e.childNodes.length > 600) e.firstChild.remove();
+  e.scrollTop = e.scrollHeight;
+}
+const opt = {
+  get: (k, d) => { try { const v = localStorage.getItem(`pockimusi.updater.${k}`); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set: (k, v) => { try { localStorage.setItem(`pockimusi.updater.${k}`, JSON.stringify(v)); } catch {} },
+};
 
 // ---- CRC-32 -----------------------------------------------------------------
 const CRC_TABLE = (() => {
@@ -189,67 +592,169 @@ function crc32(bytes) {
 }
 const hex8 = (n) => n.toString(16).padStart(8, "0");
 
-// ---- serial link ------------------------------------------------------------
-let port = null, reader = null, writer = null;
-let rx = new Uint8Array(0);
-let busy = false;
+// ---- the game's save format (src/save.lua): a Lua table literal ----------------
+// Strings, numbers, booleans and tables with name=, ["str"]= or [num]= keys.
+// The list part comes back as an array; a table with both gets __list.
+function parseLua(s) {
+  let p = 0;
+  const fail = (m) => { throw new Error(`save: ${m} at byte ${p}`); };
+  function skip() {
+    for (;;) {
+      while (p < s.length && " \t\r\n".includes(s[p])) p++;
+      if (s.startsWith("--", p)) { const nl = s.indexOf("\n", p); p = nl < 0 ? s.length : nl + 1; } else return;
+    }
+  }
+  function str() {
+    const q = s[p++]; let out = "";
+    while (p < s.length && s[p] !== q) {
+      if (s[p] === "\\") {
+        const c = s[p + 1];
+        if (/\d/.test(c)) { const m = /^\d{1,3}/.exec(s.slice(p + 1)); out += String.fromCharCode(+m[0]); p += 1 + m[0].length; continue; }
+        out += c === "n" ? "\n" : c === "t" ? "\t" : c; p += 2; continue;
+      }
+      out += s[p++];
+    }
+    if (s[p] !== q) fail("unfinished string");
+    p++; return out;
+  }
+  function value() {
+    skip();
+    const c = s[p];
+    if (c === "{") return table();
+    if (c === '"' || c === "'") return str();
+    for (const [w, v] of [["true", true], ["false", false], ["nil", null]]) if (s.startsWith(w, p)) { p += w.length; return v; }
+    const m = /^-?(?:0x[\da-fA-F]+|\d*\.?\d+(?:[eE][+-]?\d+)?)/.exec(s.slice(p, p + 40));
+    if (!m) fail("unexpected character");
+    p += m[0].length; return Number(m[0]);
+  }
+  function table() {
+    p++; const list = [], map = {};
+    let hasMap = false;
+    for (;;) {
+      skip();
+      if (s[p] === "}") { p++; break; }
+      let key = null;
+      if (s[p] === "[") { p++; key = value(); skip(); if (s[p] !== "]") fail("expected ]"); p++; skip(); if (s[p] !== "=") fail("expected ="); p++; }
+      else { const m = /^([A-Za-z_]\w*)\s*=(?!=)/.exec(s.slice(p, p + 80)); if (m) { key = m[1]; p += m[0].length; } }
+      const v = value();
+      if (key === null) list.push(v); else { map[key] = v; hasMap = true; }
+      skip();
+      if (s[p] === "," || s[p] === ";") p++;
+      else if (s[p] !== "}") fail("expected , or }");
+    }
+    if (!hasMap) return list;
+    if (list.length) map.__list = list;
+    return map;
+  }
+  const v = value();
+  return v;
+}
 
-function log(msg) {
-  const el = $("log");
-  el.textContent += `${new Date().toLocaleTimeString()}  ${msg}\n`;
-  el.scrollTop = el.scrollHeight;
+// ---- serial link ------------------------------------------------------------
+const S = {
+  port: null, reader: null, writer: null, rx: { chunks: [], off: 0, len: 0 }, pendingRead: null, busy: false, busyLabel: "",
+  tab: "game",
+  hello: null,          // { love: {size, mtime} | null, battery }
+  build: null,          // conf/updater-build.json from the device, if it matches the .love
+  saves: [], exports: [], confFiles: [], logFiles: [],
+  patterns: {},         // letter -> { text, mtime, data }
+  files: {},            // path -> text, for small files the page reads (display.txt, stats.txt, conf/*.txt)
+  pending: new Map(),   // path -> { bytes, label, why } to write, or { del: true, label, why }
+  logSel: null, logText: "", logSummary: null,
+  fsDir: "", fsItems: [],
+};
+let verbose = opt.get("verbose", false);
+
+function rxReset() { S.rx = { chunks: [], off: 0, len: 0 }; }
+function rxPush(u8) {
+  if (!u8 || !u8.length) return;
+  S.rx.chunks.push(u8);
+  S.rx.len += u8.length;
+}
+function rxIndexOf(byte) {
+  let pos = 0;
+  for (let ci = 0; ci < S.rx.chunks.length; ci++) {
+    const c = S.rx.chunks[ci];
+    const start = ci === 0 ? S.rx.off : 0;
+    const idx = c.indexOf(byte, start);
+    if (idx >= 0) return pos + (idx - start);
+    pos += c.length - start;
+  }
+  return -1;
+}
+function rxTake(n) {
+  const out = new Uint8Array(n);
+  let w = 0;
+  while (w < n && S.rx.chunks.length) {
+    const c = S.rx.chunks[0];
+    const avail = c.length - S.rx.off;
+    const take = Math.min(avail, n - w);
+    out.set(c.subarray(S.rx.off, S.rx.off + take), w);
+    w += take;
+    S.rx.len -= take;
+    if (take === avail) { S.rx.chunks.shift(); S.rx.off = 0; }
+    else S.rx.off += take;
+  }
+  return out;
+}
+function rxSkip(n) {
+  let rem = n;
+  while (rem > 0 && S.rx.chunks.length) {
+    const c = S.rx.chunks[0];
+    const avail = c.length - S.rx.off;
+    if (rem >= avail) { S.rx.chunks.shift(); S.rx.off = 0; S.rx.len -= avail; rem -= avail; }
+    else { S.rx.off += rem; S.rx.len -= rem; rem = 0; }
+  }
 }
 
 async function pull(timeoutMs) {
   let timer;
   const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("device didn't answer")), timeoutMs); });
   try {
-    const { value, done } = await Promise.race([reader.read(), timeout]);
+    // Reuse any in-flight reader.read() across timeouts so we never queue a
+    // second read behind an orphaned one and lose/steal subsequent replies.
+    if (!S.pendingRead) S.pendingRead = S.reader.read();
+    const { value, done } = await Promise.race([S.pendingRead, timeout]);
+    S.pendingRead = null;
     if (done) throw new Error("connection closed");
-    const merged = new Uint8Array(rx.length + value.length);
-    merged.set(rx); merged.set(value, rx.length);
-    rx = merged;
+    rxPush(value);
   } finally { clearTimeout(timer); }
 }
-
 async function readLine(timeoutMs = 15000) {
   for (;;) {
-    const i = rx.indexOf(10);
+    const i = rxIndexOf(10);
     if (i >= 0) {
-      const line = dec.decode(rx.subarray(0, i)).replace(/\r$/, "");
-      rx = rx.slice(i + 1);
+      const line = dec.decode(rxTake(i)).replace(/\r$/, "");
+      rxSkip(1);
+      if (verbose) log(`← ${line}`, "faint");
       return line;
     }
     await pull(timeoutMs);
   }
 }
-
 async function readBytes(n, onProgress) {
-  while (rx.length < n) {
+  while (S.rx.len < n) {
     await pull(15000);
-    if (onProgress) onProgress(Math.min(rx.length, n), n);
+    if (onProgress) onProgress(Math.min(S.rx.len, n), n);
   }
-  const out = rx.slice(0, n);
-  rx = rx.slice(n);
-  return out;
+  return rxTake(n);
 }
-
 async function send(bytes, onProgress) {
   const CHUNK = 16384;
   for (let i = 0; i < bytes.length; i += CHUNK) {
-    await writer.write(bytes.subarray(i, i + CHUNK));
+    await S.writer.write(bytes.subarray(i, i + CHUNK));
     if (onProgress) onProgress(Math.min(i + CHUNK, bytes.length), bytes.length);
   }
 }
-
-async function command(line) {
-  await writer.write(enc.encode(line + "\n"));
-  const reply = await readLine();
+async function command(line, timeoutMs = 15000) {
+  if (verbose) log(`→ ${line}`, "faint");
+  await S.writer.write(enc.encode(line + "\n"));
+  const reply = await readLine(timeoutMs);
   if (reply.startsWith("ERR")) throw new Error(reply.slice(4) || "device error");
   return reply;
 }
 
-// ---- operations ---------------------------------------------------------------
+// ---- device operations ----------------------------------------------------------
 async function putFile(path, bytes, onProgress) {
   const r = await command(`PUT ${path} ${bytes.length} ${hex8(crc32(bytes))}`);
   if (r !== "READY") throw new Error(`unexpected reply: ${r}`);
@@ -257,15 +762,14 @@ async function putFile(path, bytes, onProgress) {
   const done = await readLine(30000);
   if (!done.startsWith("OK")) throw new Error(done.replace(/^ERR /, ""));
 }
-
-async function getFile(path) {
+async function getFile(path, onProgress) {
   const r = await command(`GET ${path}`);
   const [, size, crc] = r.split(" ");
-  const bytes = await readBytes(Number(size));
+  const bytes = await readBytes(Number(size), onProgress);
   if (hex8(crc32(bytes)) !== crc) throw new Error(`checksum mismatch on ${path}`);
   return bytes;
 }
-
+async function getText(path) { return dec.decode(await getFile(path)); }
 async function list(dir) {
   await command(`LIST ${dir}`);
   const items = [];
@@ -275,92 +779,919 @@ async function list(dir) {
     const m = l.match(/^([FD]) (\d+) (\d+) (.*)$/);
     if (m) items.push({ dir: m[1] === "D", size: +m[2], mtime: +m[3], name: m[4] });
   }
-  return items;
+  return items.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name));
 }
-
 async function commit() {
-  const r = await command("COMMIT");
+  const r = await command("COMMIT", 45000);
   log(`Game restarting (${r})`);
 }
 
 // One device operation at a time; buttons are disabled meanwhile
 async function run(label, fn) {
-  if (busy || !port) return;
-  busy = true; renderAll();
+  if (S.busy || !S.port) return false;
+  S.busy = true; S.busyLabel = label; renderChrome(); renderView();
+  let ok = true;
   try { await fn(); }
-  catch (e) { log(`${label} failed: ${e.message}`); setMsg(`${label} failed: ${e.message}`, "bad"); }
-  finally { busy = false; renderAll(); }
+  catch (e) { ok = false; log(`${label} failed: ${e.message}`, "bad"); toastMsg(`${label} failed: ${e.message}`, "bad"); }
+  finally { S.busy = false; S.busyLabel = ""; renderChrome(); renderView(); }
+  return ok;
+}
+function toastMsg(text, cls = "dim") {
+  const b = $("statusbanner"), m = $("toastmsg");
+  m.textContent = text; m.className = `msg ${cls}`;
+  b.className = `status-banner ${cls === "ok" || cls === "bad" ? cls : ""}`;
+  b.classList.toggle("hidden", !text && $("progress").classList.contains("hidden"));
+}
+function clearToast() {
+  $("toastmsg").textContent = "";
+  $("progress").classList.add("hidden");
+  $("statusbanner").className = "status-banner hidden";
 }
 
-function setMsg(text, cls = "dim") { const m = $("sendmsg"); m.textContent = text; m.className = cls; }
-
-function showProgress(done, total) {
-  const p = $("progress");
-  p.classList.remove("hidden"); p.max = total; p.value = done;
-}
-
-async function sendLove(bytes, from) {
-  if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error("that isn't a .love (zip) file");
-  setMsg(`Sending ${(bytes.length / 1048576).toFixed(1)} MB…`);
-  const t0 = performance.now();
-  await putFile("Pockimusi.love", bytes, showProgress);
-  await commit();
-  const s = ((performance.now() - t0) / 1000).toFixed(1);
-  log(`Sent Pockimusi.love from ${from} (${bytes.length} bytes, ${s} s)`);
-  setMsg(`Done in ${s} s. The game is restarting with the new build.`, "ok");
-  setTimeout(() => { $("progress").classList.add("hidden"); refresh(); }, 6000);
-}
-
+// ---- refresh: read what the page shows ------------------------------------------
 async function refresh() {
-  if (!port || busy) return;
+  if (!S.port || S.busy) return;
   await run("Refresh", async () => {
     const hello = await command("HELLO");
     const love = (hello.match(/love=(\S+)/) || [])[1];
     const bat = (hello.match(/battery=(\S+)/) || [])[1];
-    let what = "built-in game";
-    if (love && love !== "builtin") {
-      const [size, mtime] = love.split(":");
-      what = `Pockimusi.love from ${new Date(mtime * 1000).toLocaleString()} (${(size / 1048576).toFixed(1)} MB)`;
+    S.hello = { raw: hello, battery: bat && bat !== "?" ? +bat : null, love: null };
+    if (love && love !== "builtin") { const [size, mtime] = love.split(":"); S.hello.love = { size: +size, mtime: +mtime }; }
+
+    S.build = null;
+    if (S.hello.love) {
+      try {
+        const info = JSON.parse(await getText(BUILD_INFO));
+        if (info.size === S.hello.love.size) S.build = info;
+      } catch {}
     }
-    $("status").textContent = `Connected · ${what}` + (bat && bat !== "?" ? ` · battery ${bat}%` : "");
-    $("status").className = "ok";
-    const items = (await list(SAVE_DIR).catch(() => [])).filter((i) => !i.dir);
-    saves = items.sort((a, b) => a.name.localeCompare(b.name));
-    devicePatterns = {};
-    for (const f of saves) {
+    const saveItems = await list(SAVE_DIR).catch(() => []);
+    S.saves = saveItems.filter((i) => !i.dir);
+    S.exports = saveItems.some((i) => i.dir && i.name === "exports")
+      ? (await list(EXPORT_DIR).catch(() => [])).filter((i) => !i.dir) : [];
+    S.confFiles = (await list("conf").catch(() => [])).filter((i) => !i.dir);
+    S.logFiles = sortLogs(await list(LOG_DIR).catch(() => []));
+    S.patterns = {}; S.files = {};
+    for (const f of S.saves) {
       const m = f.name.match(/^pattern_([a-z])\.txt$/);
-      if (!m) continue;
-      const text = dec.decode(await getFile(`${SAVE_DIR}/${f.name}`));
-      devicePatterns[m[1].toUpperCase()] = { text, mtime: f.mtime };
+      if (m) {
+        const text = await getText(`${SAVE_DIR}/${f.name}`);
+        S.patterns[m[1].toUpperCase()] = { text, mtime: f.mtime, data: safeParse(text) };
+      } else if (f.name === "display.txt" || f.name === "stats.txt" || f.name === "session_a.txt" || f.name === "session_b.txt") {
+        S.files[`${SAVE_DIR}/${f.name}`] = await getText(`${SAVE_DIR}/${f.name}`);
+      }
     }
-    logFiles = sortLogs(await list(LOG_DIR).catch(() => []));
-    pending = {};
-    renderAll();
+    for (const f of S.confFiles) if (/\.txt$/.test(f.name) && f.size < 4096) S.files[`conf/${f.name}`] = await getText(`conf/${f.name}`);
+    if (S.tab === "logs") await loadLogs();
+    if (S.tab === "dev" && S.fsDir !== null) S.fsItems = await list(S.fsDir || ".").catch(() => []);
+  });
+}
+function safeParse(text) { try { return parseLua(text); } catch { return null; } }
+
+// ---- pending changes: every write waits here, then one Apply and one restart ----
+// If `path` already belongs to a grouped operation (e.g. a prior move A -> C),
+// unwind that group before overwriting `path` so the prior source slot isn't
+// left orphaned as a stray delete.
+function clearGroupOf(path) {
+  const prev = S.pending.get(path);
+  if (prev && prev.group) {
+    for (const [k, v] of S.pending) if (v.group === prev.group) S.pending.delete(k);
+  }
+}
+function queuePut(path, data, label, why) {
+  clearGroupOf(path);
+  const bytes = typeof data === "string" ? enc.encode(data) : data;
+  S.pending.set(path, { bytes, label, why });
+  renderAllViews();
+}
+function queueDel(path, label, why) { clearGroupOf(path); S.pending.set(path, { del: true, label, why }); renderAllViews(); }
+// A move is two changes (write the new letter, delete the old): undo both together
+function unqueue(path) {
+  const g = S.pending.get(path) && S.pending.get(path).group;
+  S.pending.delete(path);
+  if (g) for (const [k, v] of S.pending) if (v.group === g) S.pending.delete(k);
+  renderAllViews();
+}
+const pendingOf = (path) => S.pending.get(path);
+
+function renderPending() {
+  const n = S.pending.size;
+  $("pending").classList.toggle("hidden", !n);
+  if (!n) return;
+  const puts = [...S.pending.values()].filter((p) => !p.del).length;
+  const parts = [];
+  if (puts) parts.push(`${puts} to write`);
+  if (n - puts) parts.push(`${n - puts} to delete`);
+  $("pendingtext").innerHTML = "";
+  $("pendingtext").append(el("b", { textContent: `${n} change${n === 1 ? "" : "s"} waiting` }), ` · ${parts.join(", ")}`);
+  const ul = $("pendinglist");
+  ul.textContent = "";
+  for (const [path, p] of S.pending) {
+    ul.append(el("li", {},
+      el("span", { className: `tag ${p.del ? "bad" : "acc"}`, textContent: p.del ? "delete" : "write" }),
+      el("span", { textContent: p.label || baseName(path) }),
+      el("span", { className: "p", textContent: path, title: path }),
+      btn("Undo", () => unqueue(path), { cls: "ghost sm", always: true })));
+  }
+  $("apply").disabled = !S.port || S.busy;
+  $("discard").disabled = S.busy;
+}
+
+async function applyPending() {
+  if (!S.pending.size) return;
+  const touchesSaves = [...S.pending.keys()].some((p) => p.startsWith("conf/"));
+  if (touchesSaves && opt.get("backupBeforeApply", true) && (S.saves.length || S.confFiles.length)) {
+    const b = await makeBackup("Before applying changes", true, true);
+    if (!b) return;
+  }
+  const ops = [...S.pending.entries()];
+  await run("Apply", async () => {
+    let i = 0;
+    try {
+      for (const [path, p] of ops) {
+        toastMsg(`Writing ${++i} of ${ops.length}…`);
+        if (p.del) await command(`DEL ${path}`);
+        else await putFile(path, p.bytes);
+      }
+      await commit();
+      log(`Applied ${ops.length} change${ops.length === 1 ? "" : "s"}`, "ok");
+      S.pending.clear();
+      toastMsg(`Applied ${ops.length} change${ops.length === 1 ? "" : "s"}. The game restarted.`, "ok");
+    } catch (e) {
+      if (S.port) await command("ABORT", 3000).catch(() => {});
+      throw e;
+    }
+  });
+  setTimeout(refresh, 1500);
+}
+
+// ---- game: install builds ---------------------------------------------------------
+function showProgress(done, total) {
+  const p = $("progress");
+  p.classList.remove("hidden"); p.max = total; p.value = done;
+  $("statusbanner").classList.remove("hidden");
+}
+function hideProgress() {
+  $("progress").classList.add("hidden");
+  if (!$("toastmsg").textContent) $("statusbanner").classList.add("hidden");
+}
+function isLove(bytes) { return bytes.length > 22 && bytes[0] === 0x50 && bytes[1] === 0x4b; }
+
+// info: { source: "github"|"file"|"latest", label, ref?, sha?, message?, date? }
+async function installLove(bytes, info) {
+  if (!isLove(bytes)) throw new Error("that isn't a .love (zip) file");
+  if (opt.get("backupBeforeInstall", false) && (S.saves.length || S.confFiles.length)) {
+    toastMsg("Backing up saves…");
+    await backupNow(`Before installing ${info.label}`, true);
+    loadBackups();
+  }
+  toastMsg(`Sending ${(bytes.length / 1048576).toFixed(1)} MB…`);
+  const t0 = performance.now();
+  const meta = { ...info, size: bytes.length, crc: hex8(crc32(bytes)), installedAt: Date.now() };
+  try {
+    await putFile("Pockimusi.love", bytes, showProgress);
+    await putFile(BUILD_INFO, enc.encode(JSON.stringify(meta, null, 1)));
+    await commit();
+  } catch (e) {
+    hideProgress();
+    if (S.port) await command("ABORT", 3000).catch(() => {});
+    throw e;
+  }
+  const s = ((performance.now() - t0) / 1000).toFixed(1);
+  log(`Installed ${info.label} (${fmtSize(bytes.length)}, ${s} s)`, "ok");
+  toastMsg(`Installed ${info.label} in ${s} s. The game is restarting.`, "ok");
+  const hist = opt.get("history", []).filter((h) => !(h.sha && h.sha === meta.sha && h.source === meta.source));
+  hist.unshift(meta);
+  opt.set("history", hist.slice(0, 12));
+  setTimeout(() => { hideProgress(); refresh(); }, 2500);
+}
+
+async function fetchLove(urls) {
+  for (const url of urls) {
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      if (r.ok) return { bytes: new Uint8Array(await r.arrayBuffer()), url };
+    } catch {}
+  }
+  throw new Error("couldn't download Pockimusi.love");
+}
+const rawLoveUrl = (ref) => `https://raw.githubusercontent.com/${REPO}/${ref}/${LOVE_PATH}`;
+
+async function installFromGitHub(info) {
+  await run("Install", async () => {
+    toastMsg(`Downloading ${info.label}…`);
+    const { bytes } = await fetchLove([rawLoveUrl(info.sha || info.ref)]);
+    await installLove(bytes, info);
   });
 }
 
-// ---- logs -------------------------------------------------------------------------
-const LOG_DIR = "logs";
-const LOG_ORDER = ["boot.txt", "pockimusi.txt", "powerd.txt", "usb.txt", "perf.txt", "fsck.txt"];
-const LOG_TAIL = 96 * 1024;   // per file when copying: the end is what matters
-let logFiles = [];
+function renderGame() {
+  const h = S.hello;
+  $("howto").classList.toggle("hidden", !!S.port);
+  const kv = $("installedkv"); kv.textContent = "";
+  const add = (k, v) => { if (v) kv.append(el("dt", { textContent: k }), el("dd", {}, v)); };
+  if (!S.port) $("installed").textContent = "Not connected";
+  else if (!h) $("installed").textContent = "Reading…";
+  else if (!h.love) { $("installed").textContent = "Built-in game"; add("Build", "the one in the image"); }
+  else if (S.build) {
+    const b = S.build;
+    $("installed").textContent = b.label;
+    if (b.message) add("Commit", el("span", {}, el("code", { textContent: (b.sha || "").slice(0, 7) }), ` ${b.message.split("\n")[0]}`));
+    if (b.date) add("Built", `${fmtDate(Date.parse(b.date))} (${fmtAgo(Date.parse(b.date))})`);
+    add("Installed", `${fmtDate(b.installedAt)} · ${fmtSize(b.size)}`);
+  } else {
+    $("installed").textContent = "Pockimusi.love";
+    add("Copied", `${fmtDate(h.love.mtime * 1000)} · ${fmtSize(h.love.size)}`);
+    add("Source", "unknown (not sent from this page)");
+  }
+  if (h && h.battery != null) add("Battery", `${h.battery}%`);
 
+  const on = !!S.port && !S.busy;
+  for (const id of ["latest", "restart"]) $(id).disabled = !on;
+  $("builtin").disabled = !on || !(h && h.love);
+  $("drop").classList.toggle("off", !on);
+  $("opt-backup-install").checked = opt.get("backupBeforeInstall", false);
+
+  const box = $("hist"); box.textContent = "";
+  const hist = opt.get("history", []);
+  $("clearhist").classList.toggle("hidden", !hist.length);
+  if (!hist.length) { box.append(el("div", { className: "empty-note", textContent: "Nothing installed from this browser yet." })); return; }
+  for (const it of hist) {
+    const current = S.build && S.build.crc === it.crc;
+    box.append(el("div", { className: "it" },
+      el("div", { className: "info" },
+        el("div", { className: "l1" }, it.label, current ? el("span", { className: "tag ok", textContent: "on device", style: "margin-left:6px" }) : null),
+        el("div", { className: "l2", textContent: [it.message && it.message.split("\n")[0], `installed ${fmtAgo(it.installedAt)}`].filter(Boolean).join(" · ") })),
+      it.source === "github" || it.source === "latest"
+        ? btn(current ? "Reinstall" : "Install", () => installFromGitHub(it), { cls: "sm" })
+        : el("span", { className: "faint", textContent: "from a file", style: "font-size:12px" })));
+  }
+}
+
+// ---- patterns ---------------------------------------------------------------------
+const LETTERS = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const SCALES = ["Major", "Minor", "Dorian", "Mixolydian"];
+const INST_COLORS = {
+  drums: "#FF5D5D", hands: "#FF9548", breaks: "#FFB347", harp: "#4DB6FF", lane: "#FFD84D", strum: "#38D9C6",
+  bass: "#A07CFF", roller: "#7C6CFF", wobble: "#C46CFF", lead: "#FF7AC6", dial: "#D59BFF", slide: "#7FA6FF",
+  valves: "#FFE9C2", pad: "#5CE3A0",
+};
+const LIB_KEY = "pockimusi.patternLibrary.v1";
+const patternPath = (L) => `${SAVE_DIR}/pattern_${L.toLowerCase()}.txt`;
+
+function summarize(text, data) {
+  data = data || safeParse(text);
+  const sess = data && data.session;
+  if (sess && typeof sess === "object") {
+    const tracks = (Array.isArray(sess.tracks) ? sess.tracks : (sess.tracks && sess.tracks.__list) || []).filter(Boolean);
+    const trackEvents = (t) => (Array.isArray(t.events) ? t.events : (t.events && t.events.__list) || []);
+    const notes = tracks.reduce((n, t) => n + trackEvents(t).length, 0);
+    return {
+      bpm: sess.bpm, bars: sess.bars || 2,
+      key: `${NOTE_NAMES[(sess.rootIndex || 1) - 1] || "?"} ${SCALES[(sess.scaleIndex || 1) - 1] || ""}`.trim(),
+      inst: tracks.map((t) => t.instrumentId).filter(Boolean),
+      saved: data.saved, notes, tracks,
+    };
+  }
+  // Fallback for a file this parser can't read: look for the fields
+  const num = (k) => { const m = text.match(new RegExp(`[,{\\s]${k}=(-?[\\d.]+)`)); return m ? Number(m[1]) : null; };
+  return {
+    bpm: num("bpm"), bars: num("bars") || 2,
+    key: `${NOTE_NAMES[(num("rootIndex") || 1) - 1] || "?"} ${SCALES[(num("scaleIndex") || 1) - 1] || ""}`.trim(),
+    inst: [...text.matchAll(/instrumentId="([a-z_0-9]+)"/g)].map((m) => m[1]),
+    saved: num("saved"), notes: (text.match(/tick=/g) || []).length, tracks: null,
+  };
+}
+const metaLine = (sum) => [sum.bpm ? `${Math.round(sum.bpm)} BPM` : null, sum.key, `${sum.bars} bars`].filter(Boolean).join(" · ");
+const instLine = (sum) => sum.inst.map((i) => i[0].toUpperCase() + i.slice(1)).join(" · ");
+
+// A little picture of the loop: one row per track, a dot per note
+function patternSvg(sum) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 100 34"); svg.setAttribute("preserveAspectRatio", "none");
+  const loop = Math.max((sum.bars || 2) * 1920, 1);
+  for (let b = 1; b < (sum.bars || 2) * 4; b++) {
+    const l = document.createElementNS(NS, "rect");
+    l.setAttribute("x", (b * 480 / loop * 100).toFixed(2)); l.setAttribute("y", 0); l.setAttribute("width", b % 4 ? 0.15 : 0.35); l.setAttribute("height", 34);
+    l.setAttribute("fill", b % 4 ? "#1e1c2b" : "#2c2940");
+    svg.append(l);
+  }
+  (sum.tracks || []).slice(0, 4).forEach((t, row) => {
+    const color = INST_COLORS[t.instrumentId] || "#9799ad";
+    const events = Array.isArray(t.events) ? t.events : (t.events && t.events.__list) || [];
+    for (const ev of events) {
+      if (typeof ev.tick !== "number") continue;
+      const r = document.createElementNS(NS, "rect");
+      const x = (ev.tick % loop) / loop * 100;
+      const w = ev.len ? Math.max(1.2, ev.len / loop * 100) : 1.4;
+      r.setAttribute("x", x.toFixed(2)); r.setAttribute("y", 2.5 + row * 7.6); r.setAttribute("width", w.toFixed(2)); r.setAttribute("height", 5);
+      r.setAttribute("rx", 1); r.setAttribute("fill", color); r.setAttribute("opacity", t.muted ? 0.3 : 0.9);
+      svg.append(r);
+    }
+  });
+  return svg;
+}
+function withSlot(text, letter) {
+  let out = /^\s*\{\s*slot="[A-Z]"/.test(text) ? text.replace(/slot="[A-Z]"/, `slot="${letter}"`) : text;
+  if (/patternSlot="[A-Z]"/.test(out)) out = out.replace(/patternSlot="[A-Z]"/, `patternSlot="${letter}"`);
+  return out;
+}
+const isPattern = (text) => /session\s*=\s*\{/.test(text);
+
+const SESSION_A_PATH = `${SAVE_DIR}/session_a.txt`;
+const SESSION_B_PATH = `${SAVE_DIR}/session_b.txt`;
+
+function deviceSessionInfo() {
+  let best = null, maxSeq = 0;
+  for (const name of ["session_a.txt", "session_b.txt"]) {
+    const text = S.files[`${SAVE_DIR}/${name}`];
+    if (!text) continue;
+    const data = safeParse(text);
+    const seq = data && typeof data.seq === "number" ? data.seq : 0;
+    if (seq > maxSeq) maxSeq = seq;
+    if (data && data.session && (!best || seq >= best.seq)) {
+      best = { name, seq, slot: data.session.patternSlot || null };
+    }
+  }
+  return { activeSlot: best && best.slot ? best.slot.toUpperCase() : null, maxSeq };
+}
+function hasDeviceSave(name) { return S.saves.some((f) => f.name === name); }
+function patternToSessionText(patText, seq) {
+  const m = patText.match(/session\s*=\s*(\{[\s\S]*\})\s*\}\s*$/);
+  return m ? `{seq=${seq},session=${m[1]}}` : null;
+}
+// Keep session_a/b.txt in sync when modifying/deleting the active pattern slot
+// so the restarted game does not reload the old autosave and overwrite the slot.
+function syncActiveSessionForSlot(slot, newPatText, group, label) {
+  const { activeSlot, maxSeq } = deviceSessionInfo();
+  if (!activeSlot || activeSlot !== slot) return;
+  const sessText = newPatText ? patternToSessionText(newPatText, maxSeq + 1) : null;
+  if (sessText) {
+    S.pending.set(SESSION_A_PATH, { bytes: enc.encode(sessText), label: `${label || `Pattern ${slot}`} (sync autosave)`, why: "pattern", group });
+    if (hasDeviceSave("session_b.txt")) {
+      S.pending.set(SESSION_B_PATH, { del: true, label: "Autosave B (clear stale sibling)", why: "pattern", group });
+    }
+  } else {
+    if (hasDeviceSave("session_a.txt")) {
+      S.pending.set(SESSION_A_PATH, { del: true, label: `Autosave A (active slot ${slot} removed)`, why: "pattern", group });
+    }
+    if (hasDeviceSave("session_b.txt")) {
+      S.pending.set(SESSION_B_PATH, { del: true, label: `Autosave B (active slot ${slot} removed)`, why: "pattern", group });
+    }
+  }
+}
+
+// The slot as it will be after Apply
+function slotState(L) {
+  const p = pendingOf(patternPath(L));
+  if (p && p.del) return { text: null, change: "remove", dev: S.patterns[L] };
+  if (p) return { text: dec.decode(p.bytes), change: S.patterns[L] ? "replace" : "add", label: p.label, dev: S.patterns[L] };
+  return { text: S.patterns[L] ? S.patterns[L].text : null, change: null, dev: S.patterns[L] };
+}
+
+function loadLib() { try { return JSON.parse(localStorage.getItem(LIB_KEY)) || []; } catch { return []; } }
+function saveLib(lib) {
+  try { localStorage.setItem(LIB_KEY, JSON.stringify(lib)); return true; }
+  catch (e) { log(`Couldn't save the library in this browser: ${e.message}`, "bad"); return false; }
+}
+function addToLib(text, from, label) {
+  const lib = loadLib();
+  const dup = lib.find((p) => p.text === text);
+  if (dup) { log(`Already in your library as "${dup.label}"`); return dup; }
+  const sum = summarize(text);
+  const item = {
+    id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    label: label || `Pattern ${from}${sum.bpm ? ` · ${Math.round(sum.bpm)} BPM` : ""}`,
+    from, added: Date.now(), text,
+  };
+  lib.unshift(item);
+  if (saveLib(lib)) log(`Saved pattern ${from} to the library`);
+  return item;
+}
+const inLib = (text) => loadLib().some((p) => p.text === text);
+
+function putPattern(L, text, label) {
+  const dev = S.patterns[L];
+  if (dev && !inLib(dev.text) && !confirm(`Slot ${L} has a pattern that isn't in your library. Replace it anyway?`)) return;
+  clearGroupOf(patternPath(L));
+  const updated = withSlot(text, L);
+  const group = `put-${L}`;
+  S.pending.set(patternPath(L), { bytes: enc.encode(updated), label: label || `Pattern ${L}`, why: "pattern", group });
+  syncActiveSessionForSlot(L, updated, group, label || `Pattern ${L}`);
+  renderAllViews();
+}
+
+function slotPicker(placeholder, onPick, exclude) {
+  const sel = el("select", { className: "sm" });
+  sel.append(el("option", { value: "", textContent: placeholder }));
+  for (const L of LETTERS) {
+    if (L === exclude) continue;
+    sel.append(el("option", { value: L, textContent: `${L}${slotState(L).text ? " (replace)" : ""}` }));
+  }
+  sel.disabled = !S.port || S.busy;
+  sel.onchange = () => { if (sel.value) onPick(sel.value); sel.value = ""; };
+  return sel;
+}
+
+function renderSlots() {
+  const box = $("slots"); box.textContent = "";
+  $("saveall").disabled = !S.port || S.busy || !Object.keys(S.patterns).length;
+  if (!S.port) { box.append(el("div", { className: "empty-note", style: "grid-column:1/-1", textContent: "Connect to see the patterns on the device." })); return; }
+  const empties = [];
+  for (const L of LETTERS) {
+    const st = slotState(L);
+    if (!st.text && !st.change) { empties.push(L); continue; }
+    const card = el("div", { className: "slot" });
+    const tag = st.change ? el("span", { className: `tag ${st.change === "remove" ? "bad" : "acc"}`, textContent: st.change }) : null;
+    card.append(el("div", { className: "head" }, el("span", { className: "letter", textContent: L }), tag));
+    if (st.change === "remove") card.classList.add("removing");
+    else if (st.change) card.classList.add("adding");
+    // drop a library item (or a pattern file) on a slot
+    card.ondragover = (e) => { if (S.port) { e.preventDefault(); card.classList.add("dragover"); } };
+    card.ondragleave = () => card.classList.remove("dragover");
+    card.ondrop = (e) => dropOnSlot(e, L, card);
+    const shown = st.text ?? (st.dev && st.dev.text);
+    {
+      const sum = summarize(shown, st.change ? null : st.dev && st.dev.data);
+      if (st.change && st.change !== "remove" && st.label) card.append(el("div", { className: "meta", style: "color:var(--accent2)", textContent: st.label }));
+      card.append(patternSvg(sum));
+      card.append(el("div", { className: "meta", textContent: metaLine(sum) }));
+      if (sum.inst.length) card.append(el("div", { className: "meta", textContent: instLine(sum) }));
+      const when = sum.saved ? sum.saved * 1000 : st.dev && st.dev.mtime * 1000;
+      if (when && !(st.change && st.change !== "remove")) card.append(el("div", { className: "meta faint", textContent: `Saved ${fmtDate(when)}` }));
+    }
+    const acts = el("div", { className: "acts" });
+    if (st.change) acts.append(btn("Undo", () => unqueue(patternPath(L)), { cls: "sm", always: true }));
+    else if (st.dev) {
+      const dev = st.dev;
+      const saved = inLib(dev.text);
+      acts.append(
+        btn(saved ? "Saved" : "Save", () => { addToLib(dev.text, L); renderAllViews(); }, { cls: "sm", title: saved ? "Already in the library in this browser" : "Copy this pattern into the library in this browser", device: false }),
+        btn("↓", () => download(`pattern_${L.toLowerCase()}.txt`, enc.encode(dev.text)), { cls: "sm", title: "Download", device: false }),
+        slotPicker("Move…", (to) => {
+          if (slotState(to).text && !confirm(`Replace the pattern in ${to}?`)) return;
+          clearGroupOf(patternPath(to));
+          clearGroupOf(patternPath(L));
+          const group = `move-${L}-${to}`;
+          const moved = withSlot(dev.text, to);
+          S.pending.set(patternPath(to), { bytes: enc.encode(moved), label: `Pattern ${L} → ${to}`, why: "pattern", group });
+          S.pending.set(patternPath(L), { del: true, label: `Pattern ${L} (moved to ${to})`, why: "pattern", group });
+          syncActiveSessionForSlot(L, moved, group, `Pattern ${L} → ${to}`);
+          syncActiveSessionForSlot(to, moved, group, `Pattern ${L} → ${to}`);
+          renderAllViews();
+        }, L),
+        btn("✕", () => {
+          if (!inLib(dev.text) && confirm(`Pattern ${L} isn't in your browser library yet. Save a copy there before removing it from the device?`)) addToLib(dev.text, L);
+          clearGroupOf(patternPath(L));
+          const group = `del-${L}`;
+          S.pending.set(patternPath(L), { del: true, label: `Pattern ${L}`, why: "pattern", group });
+          syncActiveSessionForSlot(L, null, group, `Pattern ${L}`);
+          renderAllViews();
+        }, { cls: "sm danger", title: "Remove from the device" }));
+      acts.firstChild.disabled = saved;
+      acts.lastChild.previousSibling.title = "Move to another letter";
+    }
+    card.append(acts);
+    box.append(card);
+  }
+  if (!box.childNodes.length) box.append(el("div", { className: "empty-note", style: "grid-column:1/-1", textContent: "No patterns on the device yet." }));
+  // Empty letters: drop a library pattern on one, or click to pick one
+  const strip = el("div", { className: "empties", style: "grid-column:1/-1" }, el("span", { className: "lbl", textContent: "Empty" }));
+  for (const L of empties) {
+    const b = btn(L, () => pickForSlot(L), { title: `Slot ${L} is empty: click to put a library pattern here, or drop one on it` });
+    b.ondragover = (e) => { e.preventDefault(); b.classList.add("dragover"); };
+    b.ondragleave = () => b.classList.remove("dragover");
+    b.ondrop = (e) => dropOnSlot(e, L, b);
+    strip.append(b);
+  }
+  if (empties.length) box.append(strip);
+}
+async function dropOnSlot(e, L, target) {
+  e.preventDefault(); target.classList.remove("dragover");
+  const id = e.dataTransfer.getData("text/x-pockimusi-lib");
+  if (id) { const it = loadLib().find((p) => p.id === id); if (it) putPattern(L, it.text, it.label); return; }
+  const f = e.dataTransfer.files[0];
+  if (f) { const text = await f.text(); if (isPattern(text)) putPattern(L, text, f.name.replace(/\.txt$/i, "")); else log(`${f.name} isn't a pattern file`, "bad"); }
+}
+function pickForSlot(L) {
+  const lib = loadLib();
+  if (!lib.length) { dialog(`Slot ${L}`, [el("p", { className: "dim", textContent: "Your library is empty. Save a pattern to it first, or add pattern files." })], [btn("OK", closeDialog, { cls: "primary", always: true })]); return; }
+  dialog(`Put a pattern in slot ${L}`, [el("div", { className: "lib" }, lib.map((it) => {
+    const sum = summarize(it.text);
+    return el("div", { className: "libitem" }, patternSvg(sum),
+      el("div", { className: "info" }, el("div", { className: "name", textContent: it.label }), el("div", { className: "meta", textContent: [metaLine(sum), instLine(sum)].join(" · ") })),
+      btn("Put here", () => { closeDialog(); putPattern(L, it.text, it.label); }, { cls: "sm primary", always: true }));
+  }))], [btn("Cancel", closeDialog, { always: true })]);
+}
+
+function renderLib() {
+  const box = $("lib"); box.textContent = "";
+  const q = $("libsearch").value.trim().toLowerCase();
+  const all = loadLib();
+  const lib = q ? all.filter((p) => `${p.label} ${metaLine(summarize(p.text))}`.toLowerCase().includes(q)) : all;
+  if (!all.length) { box.append(el("div", { className: "empty-note", textContent: "Nothing saved here yet. Use “Save” on a pattern above, or add pattern files." })); return; }
+  if (!lib.length) { box.append(el("div", { className: "empty-note", textContent: "No pattern matches that search." })); return; }
+  for (const item of lib) {
+    const sum = summarize(item.text);
+    const row = el("div", { className: "libitem", draggable: true },
+      patternSvg(sum),
+      el("div", { className: "info" },
+        el("div", { className: "name", textContent: item.label, title: item.label }),
+        el("div", { className: "meta", textContent: [metaLine(sum), instLine(sum)].filter(Boolean).join(" · ") }),
+        el("div", { className: "meta faint", textContent: `From slot ${item.from || "?"} · saved ${new Date(item.added).toLocaleDateString()}` })),
+      el("div", { className: "acts" },
+        slotPicker("Put in slot…", (L) => putPattern(L, item.text, item.label)),
+        btn("Rename", () => {
+          const name = prompt("Name for this pattern", item.label);
+          if (!name) return;
+          const l = loadLib(); const it = l.find((p) => p.id === item.id);
+          if (it) { it.label = name.trim().slice(0, 80); saveLib(l); renderAllViews(); }
+        }, { cls: "sm", always: true }),
+        btn("↓", () => download(`${item.label.replace(/[^\w\- ]+/g, "").trim() || "pattern"}.txt`, enc.encode(item.text)), { cls: "sm", always: true, title: "Download" }),
+        btn("Delete", () => {
+          if (!confirm(`Delete "${item.label}" from this browser? The device isn't changed.`)) return;
+          saveLib(loadLib().filter((p) => p.id !== item.id)); renderAllViews();
+        }, { cls: "sm danger", always: true })));
+    row.ondragstart = (e) => { e.dataTransfer.setData("text/x-pockimusi-lib", item.id); e.dataTransfer.effectAllowed = "copy"; };
+    box.append(row);
+  }
+}
+
+// ---- backups (IndexedDB in this browser) -------------------------------------------
+const DB = {
+  db: null,
+  open() {
+    if (this.db) return Promise.resolve(this.db);
+    return new Promise((res, rej) => {
+      const r = indexedDB.open("pockimusi-updater", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("backups", { keyPath: "id" });
+      r.onsuccess = () => { this.db = r.result; res(this.db); };
+      r.onerror = () => rej(r.error);
+    });
+  },
+  async tx(mode, fn) {
+    const db = await this.open();
+    return new Promise((res, rej) => {
+      const t = db.transaction("backups", mode); const st = t.objectStore("backups");
+      const req = fn(st);
+      t.oncomplete = () => res(req && req.result); t.onerror = () => rej(t.error);
+    });
+  },
+  all() { return this.tx("readonly", (s) => s.getAll()).then((a) => (a || []).sort((x, y) => y.created - x.created)); },
+  put(b) { return this.tx("readwrite", (s) => s.put(b)); },
+  del(id) { return this.tx("readwrite", (s) => s.delete(id)); },
+};
+let backups = [];
+async function loadBackups() { try { backups = await DB.all(); } catch (e) { backups = []; log(`Backups unavailable in this browser: ${e.message}`, "bad"); } renderBackups(); }
+
+// Everything worth keeping: the save folder's files and conf/*.txt (not
+// recordings, caches or extracted libraries)
+async function readBackupFiles() {
+  const files = [];
+  for (const f of S.saves) files.push({ path: `${SAVE_DIR}/${f.name}`, bytes: await getFile(`${SAVE_DIR}/${f.name}`) });
+  for (const f of S.confFiles) if (f.name !== baseName(BUILD_INFO)) files.push({ path: `conf/${f.name}`, bytes: await getFile(`conf/${f.name}`) });
+  return files;
+}
+async function backupNow(label, auto) {
+  const files = await readBackupFiles();
+  if (!files.length) throw new Error("nothing to back up on the device");
+  const made = { id: `${Date.now()}`, created: Date.now(), label, auto, files };
+  await DB.put(made);
+  // keep the newest 10 automatic ones
+  const autos = (await DB.all()).filter((b) => b.auto);
+  for (const old of autos.slice(10)) await DB.del(old.id);
+  log(`Backed up ${files.length} files (${label})`, "ok");
+  return made;
+}
+async function makeBackup(label, auto = false, quiet = false) {
+  let made = null;
+  await run("Backup", async () => {
+    made = await backupNow(label, auto);
+    if (!quiet) toastMsg(`Backed up ${made.files.length} files.`, "ok");
+  });
+  await loadBackups();
+  return made;
+}
+function backupZip(b) { return makeZip(b.files.map((f) => ({ name: f.path, bytes: f.bytes }))); }
+
+function renderBackups() {
+  const box = $("backups"); box.textContent = "";
+  $("backupnow").disabled = !S.port || S.busy;
+  $("opt-backup-apply").checked = opt.get("backupBeforeApply", true);
+  if (!backups.length) { box.append(el("div", { className: "empty-note", textContent: "No backups in this browser yet." })); return; }
+  const tb = el("tbody");
+  for (const b of backups) {
+    const size = b.files.reduce((n, f) => n + f.bytes.length, 0);
+    const pats = b.files.filter((f) => /pattern_[a-z]\.txt$/.test(f.path)).length;
+    tb.append(el("tr", {},
+      el("td", {}, el("div", { className: "fname", textContent: b.label }),
+        el("div", { className: "fdesc", textContent: `${b.files.length} files · ${pats} patterns · ${fmtSize(size)}` })),
+      el("td", {}, b.auto ? el("span", { className: "tag", textContent: "auto" }) : el("span", { className: "tag acc", textContent: "manual" })),
+      el("td", { className: "num", textContent: `${fmtDate(b.created)}` }),
+      el("td", { className: "act" },
+        btn("Restore…", () => openRestore(b), { cls: "sm" }),
+        btn("↓ .zip", () => download(`pockimusi-backup-${new Date(b.created).toISOString().slice(0, 16).replace(/[:T]/g, "-")}.zip`, backupZip(b)), { cls: "sm", always: true }),
+        btn("Rename", async () => { const n = prompt("Name for this backup", b.label); if (n) { b.label = n.slice(0, 80); b.auto = false; await DB.put(b); loadBackups(); } }, { cls: "sm ghost", always: true }),
+        btn("✕", async () => { if (confirm(`Delete the backup "${b.label}" from this browser?`)) { await DB.del(b.id); loadBackups(); } }, { cls: "sm ghost danger", always: true, title: "Delete" }))));
+  }
+  box.append(el("table", {}, tb));
+}
+
+async function openRestore(b) {
+  // Compare with the device: the same name and size, then the checksum
+  const devSizes = new Map([...S.saves.map((f) => [`${SAVE_DIR}/${f.name}`, f.size]), ...S.confFiles.map((f) => [`conf/${f.name}`, f.size])]);
+  const status = new Map();
+  const ok = await run("Compare", async () => {
+    for (const f of b.files) {
+      if (!devSizes.has(f.path)) status.set(f.path, "new");
+      else if (devSizes.get(f.path) !== f.bytes.length) status.set(f.path, "changed");
+      else status.set(f.path, crc32(await getFile(f.path)) === crc32(f.bytes) ? "same" : "changed");
+    }
+  });
+  if (!ok) return;
+  const checks = [];
+  const tb = el("tbody");
+  for (const f of b.files) {
+    const st = status.get(f.path) || "?";
+    const cb = el("input", { type: "checkbox", checked: st !== "same" });
+    checks.push([cb, f]);
+    tb.append(el("tr", {},
+      el("td", { style: "width:24px" }, cb),
+      el("td", {}, el("div", { className: "fname", textContent: friendly(f.path).name }), el("div", { className: "fdesc mono", textContent: f.path })),
+      el("td", {}, el("span", { className: `tag ${st === "same" ? "" : st === "new" ? "ok" : "warn"}`, textContent: st === "same" ? "same as device" : st === "new" ? "not on device" : st === "changed" ? "differs" : st })),
+      el("td", { className: "num", textContent: fmtSize(f.bytes.length) })));
+  }
+  const same = [...status.values()].filter((v) => v === "same").length;
+  dialog(`Restore “${b.label}”`,
+    [el("p", { className: "dim", textContent: `${b.files.length} files from ${fmtDate(b.created)}. ${same} already match the device. Ticked files go into the changes bar; nothing is written until you apply.` }),
+      el("table", {}, tb)],
+    [btn("Cancel", closeDialog, { always: true }),
+      btn("Add to changes", () => {
+        let n = 0;
+        const queued = new Map();
+        for (const [cb, f] of checks) if (cb.checked) {
+          S.pending.set(f.path, { bytes: f.bytes, label: `${friendly(f.path).name} (from backup)`, why: "restore" });
+          queued.set(f.path, f.bytes);
+          n++;
+        }
+        // Restoring only one autosave slot leaves a potentially higher-seq sibling
+        // on the device that would win on boot: queue deletion of the stale sibling
+        // in the same undo group so undoing the restore also undoes the delete.
+        const hasA = queued.has(SESSION_A_PATH), hasB = queued.has(SESSION_B_PATH);
+        if (hasA && !hasB && hasDeviceSave("session_b.txt")) {
+          S.pending.get(SESSION_A_PATH).group = "restore-session";
+          S.pending.set(SESSION_B_PATH, { del: true, label: "Autosave B (clear stale sibling)", why: "restore", group: "restore-session" });
+        } else if (hasB && !hasA && hasDeviceSave("session_a.txt")) {
+          S.pending.get(SESSION_B_PATH).group = "restore-session";
+          S.pending.set(SESSION_A_PATH, { del: true, label: "Autosave A (clear stale sibling)", why: "restore", group: "restore-session" });
+        } else if (!hasA && !hasB) {
+          // Restoring the active pattern slot without an autosave: sync autosave so it loads
+          const { activeSlot } = deviceSessionInfo();
+          if (activeSlot && queued.has(patternPath(activeSlot))) {
+            const pPath = patternPath(activeSlot);
+            const grp = `restore-${activeSlot}`;
+            S.pending.get(pPath).group = grp;
+            syncActiveSessionForSlot(activeSlot, dec.decode(queued.get(pPath)), grp, `Pattern ${activeSlot} (from backup)`);
+          }
+        }
+        closeDialog(); renderAllViews();
+        log(`Queued ${n} files from backup "${b.label}"`);
+      }, { cls: "primary", always: true })]);
+}
+
+// ---- other saves, recordings, stats ---------------------------------------------------
+const FRIENDLY = {
+  "session_a.txt": ["Autosave A", "The loop on screen; the game writes A and B in turn"],
+  "session_b.txt": ["Autosave B", "The loop on screen; the game writes A and B in turn"],
+  "display.txt": ["Game settings", "Display, audio and testing switches (Developer tab)"],
+  "stats.txt": ["Play stats", "Counters for the MY STATS page"],
+  "song.txt": ["Song", "The song made from patterns"],
+  "soundcheck.txt": ["Sound check", "Result of the first-run sound check"],
+  "system.txt": ["Volume and brightness", "Saved by the system keys"],
+  "timezone.txt": ["Time zone", "POSIX TZ string"],
+  "governor.txt": ["CPU governor", "Override for the CPU speed policy"],
+  "debug.txt": ["Debug switches", "\"strace\" traces the game's start"],
+};
+function friendly(path) {
+  const n = baseName(path);
+  const m = n.match(/^pattern_([a-z])\.txt$/);
+  if (m) return { name: `Pattern ${m[1].toUpperCase()}`, desc: "" };
+  const f = FRIENDLY[n];
+  return f ? { name: f[0], desc: f[1] } : { name: n, desc: "" };
+}
+
+function fileTable(dir, items, opts = {}) {
+  if (!items.length) return el("div", { className: "empty-note", textContent: opts.empty || "Nothing here." });
+  const tb = el("tbody");
+  for (const f of items) {
+    const path = `${dir}/${f.name}`;
+    const p = pendingOf(path);
+    const fr = friendly(path);
+    const tr = el("tr", { className: p ? `pend ${p.del ? "pend-del" : ""}` : "" },
+      el("td", {}, el("div", { className: "fname", textContent: opts.raw ? f.name : fr.name }),
+        el("div", { className: "fdesc" }, opts.raw ? null : el("span", { className: "mono", textContent: f.name }), fr.desc && !opts.raw ? ` · ${fr.desc}` : "")),
+      el("td", { className: "num", textContent: fmtDate(f.mtime * 1000) }),
+      el("td", { className: "num", textContent: fmtSize(f.size) }),
+      el("td", { className: "act" }, ...(opts.actions ? opts.actions(f, path, p) : [])));
+    tb.append(tr);
+  }
+  return el("table", {}, tb);
+}
+const viewBtn = (path) => btn("View", () => run("View", async () => {
+  const text = await getText(path);
+  dialog(baseName(path), [el("pre", { textContent: text.length > 200000 ? text.slice(-200000) : text })],
+    [btn("Download", () => download(baseName(path), enc.encode(text)), { always: true }), btn("Close", closeDialog, { cls: "primary", always: true })]);
+}), { cls: "sm" });
+const dlBtn = (path) => btn("↓", () => run("Download", async () => download(baseName(path), await getFile(path))), { cls: "sm", title: "Download" });
+const delToggle = (path, p, label) => p
+  ? btn("Undo", () => unqueue(path), { cls: "sm", always: true })
+  : btn("✕", () => queueDel(path, label || baseName(path)), { cls: "sm danger", title: "Delete (waits for Apply)" });
+
+function renderSaves() {
+  const box = $("saves"); box.textContent = "";
+  $("resetsaves").disabled = !S.port || S.busy;
+  if (!S.port) {
+    box.append(el("div", { className: "empty-note", textContent: "Connect to see save files." }));
+  } else {
+    const others = S.saves.filter((f) => !/^pattern_[a-z]\.txt$/.test(f.name));
+    box.append(fileTable(SAVE_DIR, others, {
+      empty: "No other save files yet.",
+      actions: (f, path, p) => [viewBtn(path), dlBtn(path), delToggle(path, p, friendly(path).name)],
+    }));
+  }
+
+  const ex = $("exports"); ex.textContent = "";
+  if (!S.port || !S.exports.length) ex.append(el("div", { className: "empty-note", textContent: S.port ? "No recordings yet. Export a loop to .wav in the game." : "Connect to see recordings." }));
+  else ex.append(fileTable(EXPORT_DIR, S.exports, {
+    raw: true,
+    actions: (f, path, p) => [
+      btn("▶ Play", () => run("Play", async () => {
+        const bytes = await getFile(path, (d, t) => toastMsg(`Loading ${Math.round(d / t * 100)}%`));
+        const a = $("player");
+        if (a.src) URL.revokeObjectURL(a.src);
+        a.src = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+        a.classList.remove("hidden"); a.play().catch(() => {});
+        toastMsg(`Loaded ${f.name}.`, "ok");
+      }), { cls: "sm" }),
+      dlBtn(path), delToggle(path, p)],
+  }));
+
+  renderStats();
+}
+
+function renderStats() {
+  const box = $("stats"); box.textContent = "";
+  const text = S.files[`${SAVE_DIR}/stats.txt`];
+  const d = text && safeParse(text);
+  if (!d || typeof d !== "object") { box.append(el("div", { className: "empty-note", textContent: S.port ? "No stats on the device yet." : "Connect to see stats." })); return; }
+  const top = (obj) => Object.entries(obj || {}).filter(([k]) => k !== "__list").sort((a, b) => b[1] - a[1])[0];
+  const favKey = top(d.keySec), favInst = top(d.notesBy);
+  const items = [
+    [(d.notes || 0).toLocaleString(), "notes played"],
+    [fmtDur(d.jamSec), "jamming"],
+    [fmtDur(d.longestJam), "longest jam"],
+    [d.loops || 0, "loops recorded"],
+    [d.boots || 0, "boots"],
+    [d.days || 0, `days played${d.firstDay ? ` since ${d.firstDay}` : ""}`],
+    [favKey ? favKey[0] : "–", "favourite key"],
+    [favInst ? favInst[0][0].toUpperCase() + favInst[0].slice(1) : "–", "most played"],
+    [d.fastestBpm ? Math.round(d.fastestBpm) : "–", "fastest BPM"],
+    [d.exports || 0, "recordings"],
+  ];
+  box.append(el("div", { className: "stats" }, items.map(([v, k]) => el("div", { className: "stat" }, el("div", { className: "v", textContent: v }), el("div", { className: "k", textContent: k })))));
+}
+
+// ---- logs ---------------------------------------------------------------------------
+const LOG_ORDER = ["boot.txt", "pockimusi.txt", "crash.txt", "powerd.txt", "usb.txt", "perf.txt", "fsck.txt", "strace.txt"];
+const LOG_TAIL = 96 * 1024;   // per file when copying: the end is what matters
 function sortLogs(items) {
   const rank = (n) => { const i = LOG_ORDER.indexOf(n); return i < 0 ? 99 : i; };
   return items.filter((f) => !f.dir).sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
 }
+async function loadLogs() {
+  // the summary reads boot.txt and pockimusi.txt
+  const text = {};
+  for (const n of ["boot.txt", "pockimusi.txt"]) if (S.logFiles.some((f) => f.name === n)) text[n] = await getText(`${LOG_DIR}/${n}`).catch(() => "");
+  S.logSummary = summarizeLogs(text["boot.txt"] || "", text["pockimusi.txt"] || "");
+  if (S.logSel && !S.logFiles.some((f) => f.name === S.logSel)) { S.logSel = null; S.logText = ""; }
+  if (!S.logSel && S.logFiles.some((f) => f.name === "pockimusi.txt")) S.logSel = "pockimusi.txt";
+  if (!S.logSel && S.logFiles.length) S.logSel = S.logFiles[0].name;
+  if (S.logSel && S.logFiles.some((f) => f.name === S.logSel)) S.logText = text[S.logSel] ?? await getText(`${LOG_DIR}/${S.logSel}`);
+}
+function summarizeLogs(boot, app) {
+  const out = {};
+  const pl = app.match(/playable [\d.]+s after (?:launch|main\.lua) \(([\d.]+)s after power-on\)/);
+  if (pl) out.playable = +pl[1];
+  const launch = boot.match(/power-on before launch: ([\d.]+)/);
+  if (launch) out.launch = +launch[1];
+  const perfs = [...app.matchAll(/\[Pockimusi\] perf: (.*)/g)].map((m) => m[1]);
+  out.perfCount = perfs.length;
+  if (perfs.length) {
+    const nums = (re) => perfs.map((p) => { const m = p.match(re); return m ? +m[1] : null; }).filter((v) => v != null);
+    const fps = nums(/([\d.]+) fps/), worst = nums(/worst frame (\d+) ms/), xr = nums(/xruns \+?(-?\d+)/), cpu = nums(/cpu (\d+)%/);
+    if (fps.length) {
+      out.fps = fps.reduce((a, b) => a + b, 0) / fps.length;
+      out.minFps = Math.min(...fps);
+    }
+    if (worst.length) out.worst = Math.max(...worst);
+    if (xr.length) out.xruns = xr.reduce((a, b) => a + b, 0);
+    if (cpu.length) out.cpu = cpu.reduce((a, b) => a + b, 0) / cpu.length;
+  }
+  out.errors = (app.match(/\b(error|Error|stack traceback)\b/g) || []).length;
+  out.crash = S.logFiles.some((f) => f.name === "crash.txt");
+  return out;
+}
+function renderLogs() {
+  const on = !!S.port && !S.busy;
+  for (const id of ["copylogs", "dllogs", "clearlogs", "logsummaryrefresh"]) $(id).disabled = !on || !S.logFiles.length;
+  $("logcopy").disabled = $("logdl").disabled = !S.logText;
+  const sum = $("logsummary"); sum.textContent = "";
+  const s = S.logSummary;
+  if (!S.port) sum.append(el("div", { className: "empty-note", textContent: "Connect to see how the last boot went." }));
+  else if (!s) sum.append(el("div", { className: "empty-note", textContent: "Reading logs…" }));
+  else {
+    const grade = (v, good, meh, lower = true) => v == null ? "" : (lower ? v <= good : v >= good) ? "good" : (lower ? v <= meh : v >= meh) ? "meh" : "poor";
+    const cards = [
+      [s.playable != null ? `${s.playable.toFixed(1)} s` : "–", "power-on to playable", grade(s.playable, 6, 9)],
+      [s.launch != null ? `${s.launch.toFixed(1)} s` : "–", "power-on to launch", grade(s.launch, 3, 5)],
+      [s.fps != null ? s.fps.toFixed(1) : "–", `avg fps${s.minFps != null ? ` (min ${s.minFps.toFixed(0)})` : ""}`, grade(s.fps, 58, 50, false)],
+      [s.worst != null ? `${s.worst} ms` : "–", "worst frame", grade(s.worst, 40, 80)],
+      [s.xruns != null ? s.xruns : "–", "audio dropouts", grade(s.xruns, 0, 3)],
+      [s.cpu != null ? `${Math.round(s.cpu)}%` : "–", "app CPU", grade(s.cpu, 60, 85)],
+      [s.errors, "error lines", grade(s.errors, 0, 2)],
+      [s.crash ? "yes" : "no", "crash log", s.crash ? "poor" : "good"],
+    ];
+    sum.append(el("div", { className: "stats" }, cards.map(([v, k, g]) => el("div", { className: `stat ${g}` }, el("div", { className: "v", textContent: v }), el("div", { className: "k", textContent: k })))));
+    if (!s.perfCount) sum.append(el("div", { className: "note", textContent: "No perf lines yet: they appear in pockimusi.txt every 5 s while the game runs." }));
+  }
+  const ll = $("loglist"); ll.textContent = "";
+  if (!S.port) ll.append(el("div", { className: "empty-note", textContent: "Not connected." }));
+  else if (!S.logFiles.length) ll.append(el("div", { className: "empty-note", textContent: "No logs yet." }));
+  for (const f of S.logFiles) {
+    const p = pendingOf(`${LOG_DIR}/${f.name}`);
+    const b = el("button", { className: S.logSel === f.name ? "active" : "" },
+      el("span", { style: p && p.del ? "text-decoration:line-through;opacity:.6" : "" }, f.name), el("span", { className: "s", textContent: fmtSize(f.size) }));
+    b.disabled = S.busy;
+    b.onclick = () => run("Open log", async () => { S.logSel = f.name; S.logText = await getText(`${LOG_DIR}/${f.name}`); });
+    ll.append(b);
+  }
+  renderViewer();
+}
+function renderViewer() {
+  const v = $("viewer");
+  if (!S.logSel) { v.innerHTML = '<span class="faint">Pick a log on the left.</span>'; return; }
+  const atBottom = v.scrollTop + v.clientHeight >= v.scrollHeight - 30;
+  const q = $("logfilter").value.trim().toLowerCase();
+  let lines = S.logText.split("\n");
+  if (lines.length > 4000) lines = lines.slice(-4000);
+  if (q) lines = lines.filter((l) => l.toLowerCase().includes(q));
+  v.textContent = "";
+  const frag = document.createDocumentFragment();
+  for (const l of lines) {
+    const span = el("span", { className: /\] perf:|boot timeline/.test(l) ? "perf" : /error|traceback|failed|stopped \(exit/i.test(l) ? "err" : "" });
+    if (q) {
+      let i = 0; const low = l.toLowerCase();
+      for (let j = low.indexOf(q); j >= 0; j = low.indexOf(q, i)) { span.append(l.slice(i, j), el("mark", { textContent: l.slice(j, j + q.length) })); i = j + q.length; }
+      span.append(l.slice(i));
+    } else span.textContent = l;
+    frag.append(span, "\n");
+  }
+  if (!lines.length || (lines.length === 1 && !lines[0])) frag.append(el("span", { className: "faint", textContent: q ? "No lines match." : "(empty)" }));
+  v.append(frag);
+  if (atBottom || $("logfollow").checked) v.scrollTop = v.scrollHeight;
+}
+let followTimer = null;
+function setFollow(on) {
+  clearInterval(followTimer); followTimer = null;
+  if (!on) return;
+  followTimer = setInterval(async () => {
+    if (!S.port || S.busy || S.tab !== "logs" || !S.logSel || document.hidden) return;
+    const port = S.port, sel = S.logSel;
+    S.busy = true;
+    try {
+      const text = await getText(`${LOG_DIR}/${sel}`);
+      if (S.port === port && S.logSel === sel) {
+        S.logText = text;
+        renderViewer();
+      }
+    } catch {} finally {
+      if (S.port === port) S.busy = false;
+    }
+  }, 3000);
+}
 
 async function logsText(files) {
-  const parts = [`Pockimusi device logs, copied ${new Date().toLocaleString()}`, $("status").textContent, ""];
+  const parts = [`Pockimusi device logs, copied ${new Date().toLocaleString()}`, $("chiptext").textContent, ""];
   for (const f of files) {
-    let text = dec.decode(await getFile(`${LOG_DIR}/${f.name}`));
+    let text = await getText(`${LOG_DIR}/${f.name}`);
     let note = "";
     if (text.length > LOG_TAIL) { note = ` (last ${Math.round(LOG_TAIL / 1024)} KB of ${Math.round(text.length / 1024)} KB)`; text = text.slice(-LOG_TAIL); }
     parts.push(`===== ${f.name}${note} =====`, text.trimEnd(), "");
   }
   return parts.join("\n");
 }
-
 // Clipboard: hand the browser a promise right away so the click still counts
 // as the user's gesture while the logs come over the cable.
 async function copyText(promise) {
@@ -374,27 +1705,9 @@ async function copyText(promise) {
   await navigator.clipboard.writeText(text);
   return text;
 }
-
-function renderLogs() {
-  const tb = $("logs");
-  tb.textContent = "";
-  if (!port) { tb.append(el("tr", {}, el("td", { className: "dim", textContent: "Connect to see logs." }))); return; }
-  if (!logFiles.length) { tb.append(el("tr", {}, el("td", { className: "dim", textContent: "No logs yet." }))); return; }
-  for (const f of logFiles) {
-    const size = f.size < 1024 ? `${f.size} B` : `${(f.size / 1024).toFixed(1)} KB`;
-    tb.append(el("tr", {},
-      el("td", { textContent: f.name }),
-      el("td", { className: "num", textContent: new Date(f.mtime * 1000).toLocaleString() }),
-      el("td", { className: "num", textContent: size }),
-      el("td", { className: "act" },
-        btn("Copy", () => copyLogs([f])), " ",
-        btn("Download", () => run("Download", async () => download(f.name, await getFile(`${LOG_DIR}/${f.name}`)))))));
-  }
-}
-
 function copyLogs(files) {
-  if (!port || busy || !files.length) return;
-  $("copymsg").textContent = "Copying…"; $("copymsg").className = "dim";
+  if (!S.port || S.busy || !files.length) return;
+  toastMsg("Copying…");
   let resolveText, rejectText;
   const promise = new Promise((res, rej) => { resolveText = res; rejectText = rej; });
   const done = copyText(promise);
@@ -402,242 +1715,358 @@ function copyLogs(files) {
     try { resolveText(await logsText(files)); } catch (e) { rejectText(e); throw e; }
     const text = await done;
     const msg = `Copied ${files.length === 1 ? files[0].name : `${files.length} log files`} (${Math.round(text.length / 1024)} KB). Paste it into a message.`;
-    $("copymsg").textContent = msg; $("copymsg").className = "ok";
-    log(msg);
+    toastMsg(msg, "ok"); log(msg);
   }).catch(() => {});
-  done.catch((e) => { $("copymsg").textContent = `Couldn't copy: ${e.message}. Use Download instead.`; $("copymsg").className = "bad"; });
+  done.catch((e) => toastMsg(`Couldn't copy: ${e.message}. Use Download instead.`, "bad"));
 }
 
-// ---- patterns --------------------------------------------------------------------
-// pattern_<a-z>.txt: {slot="A",saved=<os.time>,session={...}} (src/patterns.lua)
-const LETTERS = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
-const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-const SCALES = ["Major", "Minor", "Dorian", "Mixolydian"];
-const LIB_KEY = "pockimusi.patternLibrary.v1";
-let saves = [];
-let devicePatterns = {};   // letter -> { text, mtime }
-let pending = {};          // letter -> { text, label } to write, or { remove: true }
-
-function summarize(text) {
-  const num = (k) => { const m = text.match(new RegExp(`[,{]${k}=(-?[\\d.]+)`)); return m ? Number(m[1]) : null; };
-  const bpm = num("bpm"), bars = num("bars") === 4 ? 4 : 2;
-  const root = NOTE_NAMES[(num("rootIndex") || 1) - 1] || "?";
-  const scale = SCALES[(num("scaleIndex") || 1) - 1] || "";
-  const inst = [...text.matchAll(/instrumentId="([a-z_0-9]+)"/g)].map((m) => m[1].toUpperCase()).slice(0, 4);
-  const saved = num("saved");
-  const notes = (text.match(/tick=/g) || []).length;
-  return { bpm, bars, key: `${root} ${scale}`.trim(), inst, saved, notes };
+// ---- developer: builds from GitHub ---------------------------------------------------
+const GH = { kind: "branches", lists: {}, sel: null, detail: null, loading: false, error: null };
+async function gh(path) {
+  const key = `gh:${path}`;
+  const cached = sessionStorage.getItem(key);
+  if (cached) { const c = JSON.parse(cached); if (Date.now() - c.t < 120000) return c.v; }
+  const r = await fetch(`https://api.github.com/repos/${REPO}/${path}`, { headers: { Accept: "application/vnd.github+json" } });
+  if (r.status === 403 || r.status === 429) throw new Error("GitHub's hourly limit for this computer is used up; try again later");
+  if (!r.ok) throw new Error(`GitHub said ${r.status}`);
+  const v = await r.json();
+  try { sessionStorage.setItem(key, JSON.stringify({ t: Date.now(), v })); } catch {}
+  return v;
 }
-
-function withSlot(text, letter) {
-  return /^\s*\{\s*slot="[A-Z]"/.test(text) ? text.replace(/slot="[A-Z]"/, `slot="${letter}"`) : text;
-}
-
-function isPattern(text) { return /session=\{/.test(text); }
-
-function metaLine(sum) {
-  const parts = [];
-  if (sum.bpm) parts.push(`${sum.bpm} BPM`);
-  parts.push(sum.key, `${sum.bars} bars`);
-  return parts.join(" · ");
-}
-
-function savedLabel(sum, fallbackMtime) {
-  const t = sum.saved || fallbackMtime;
-  return t ? new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
-}
-
-// ---- browser library (localStorage) ----------------------------------------------
-function loadLib() {
-  try { return JSON.parse(localStorage.getItem(LIB_KEY)) || []; } catch { return []; }
-}
-function saveLib(lib) {
-  try { localStorage.setItem(LIB_KEY, JSON.stringify(lib)); return true; }
-  catch (e) { log(`Couldn't save the library in this browser: ${e.message}`); return false; }
-}
-function addToLib(text, from, label) {
-  const lib = loadLib();
-  const dup = lib.find((p) => p.text === text);
-  if (dup) { log(`Already in your library as "${dup.label}"`); return dup; }
-  const sum = summarize(text);
-  const item = {
-    id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-    label: label || `Pattern ${from}${sum.bpm ? ` · ${sum.bpm} BPM` : ""}`,
-    from, added: Date.now(), text,
-  };
-  lib.unshift(item);
-  if (saveLib(lib)) log(`Saved pattern ${from} to the library`);
-  return item;
-}
-
-// ---- rendering -------------------------------------------------------------------
-function el(tag, props = {}, ...kids) {
-  const e = Object.assign(document.createElement(tag), props);
-  for (const k of kids) if (k != null) e.append(k);
-  return e;
-}
-function btn(text, onclick, title) { const b = el("button", { textContent: text, onclick }); if (title) b.title = title; b.disabled = busy; return b; }
-
-function renderAll() { renderSlots(); renderLib(); renderSaves(); renderLogs(); renderPending(); setButtons(); }
-
-function renderSlots() {
-  const box = $("slots");
-  box.textContent = "";
-  if (!port) { box.append(el("p", { className: "dim", textContent: "Connect to see patterns." })); return; }
-  for (const L of LETTERS) {
-    const dev = devicePatterns[L], pend = pending[L];
-    const shown = pend && !pend.remove ? { text: pend.text } : dev;
-    const card = el("div", { className: "slot" });
-    const tag = pend ? el("span", { className: "tag", textContent: pend.remove ? "remove" : dev ? "replace" : "add" }) : null;
-    card.append(el("div", { className: "letter" }, L, tag));
-    if (pend && pend.remove) card.classList.add("removing");
-    else if (pend) card.classList.add("adding");
-    if (!shown) {
-      card.classList.add("empty");
-      card.append(el("div", { className: "meta", textContent: "Empty" }));
-      const lib = loadLib();
-      if (lib.length && !pend) {
-        const sel = el("select", { title: `Put a pattern from your library in slot ${L}` });
-        sel.append(el("option", { value: "", textContent: "From library…" }));
-        for (const it of lib) sel.append(el("option", { value: it.id, textContent: it.label }));
-        sel.disabled = busy;
-        sel.style.cssText = "padding:2px 6px;font-size:12px;border-radius:6px;max-width:100%";
-        sel.onchange = () => {
-          const it = loadLib().find((p) => p.id === sel.value);
-          if (it) { pending[L] = { text: withSlot(it.text, L), label: it.label }; renderAll(); }
+async function loadRefs(force) {
+  const kind = GH.kind;
+  if (kind === "commit" || (GH.lists[kind] && !force)) { renderRefs(); return; }
+  if (force) for (const k of Object.keys(sessionStorage)) if (k.startsWith("gh:")) sessionStorage.removeItem(k);
+  GH.loading = true; GH.error = null; renderRefs();
+  try {
+    if (kind === "branches") {
+      const [branches, pulls] = await Promise.all([gh("branches?per_page=100"), gh("pulls?state=open&per_page=50").catch(() => [])]);
+      const prOf = new Map(pulls.filter((p) => p.head.repo && p.head.repo.full_name === REPO).map((p) => [p.head.ref, p]));
+      GH.lists.branches = branches.map((b) => ({ ref: b.name, sha: b.commit.sha, title: b.name, pr: prOf.get(b.name) }))
+        .sort((a, b) => (b.ref === "main") - (a.ref === "main") || a.ref.localeCompare(b.ref));
+    } else if (kind === "pulls") {
+      const pulls = await gh("pulls?state=open&per_page=50");
+      GH.lists.pulls = pulls.map((p) => {
+        const isFork = !p.head.repo || p.head.repo.full_name !== REPO;
+        return {
+          ref: isFork ? p.head.sha : p.head.ref,
+          sha: p.head.sha,
+          title: `#${p.number} ${p.title}`,
+          sub: `${p.head.ref} · ${p.user.login} · updated ${fmtAgo(Date.parse(p.updated_at))}`,
+          fork: isFork ? (p.head.repo ? p.head.repo.full_name : "deleted fork") : null,
+          pr: p,
         };
-        card.append(el("div", { className: "acts" }, sel));
-      }
-    } else {
-      const sum = summarize(shown.text);
-      if (pend && !pend.remove && pend.label) card.append(el("div", { className: "meta", textContent: pend.label }));
-      card.append(el("div", { className: "meta", textContent: metaLine(sum) }));
-      if (sum.inst.length) card.append(el("div", { className: "meta", textContent: sum.inst.join(" · ") }));
-      const when = savedLabel(sum, dev && dev.mtime);
-      if (when && !(pend && !pend.remove)) card.append(el("div", { className: "meta", textContent: `Saved ${when}` }));
+      });
+    } else if (kind === "tags") {
+      const rels = await gh("releases?per_page=30");
+      GH.lists.tags = rels.map((r) => ({ ref: r.tag_name, title: r.name || r.tag_name, sub: `${r.tag_name}${r.prerelease ? " · pre-release" : ""} · ${fmtAgo(Date.parse(r.published_at || r.created_at))}`, release: r }));
     }
-    const acts = el("div", { className: "acts" });
-    if (pend) {
-      acts.append(btn("Undo", () => { delete pending[L]; renderAll(); }));
-    } else if (dev) {
-      acts.append(
-        btn("Save to browser", () => { addToLib(dev.text, L); renderAll(); }, "Copy this pattern into the library in this browser"),
-        btn("Download", () => download(`pattern_${L.toLowerCase()}.txt`, enc.encode(dev.text))),
-        btn("Remove", () => {
-          const inLib = loadLib().some((p) => p.text === dev.text);
-          if (!inLib && confirm(`Pattern ${L} isn't in your browser library yet. Save a copy there before removing it from the device?`)) addToLib(dev.text, L);
-          pending[L] = { remove: true }; renderAll();
-        }, "Remove from the device (applied with the button below)"),
-      );
+  } catch (e) { GH.error = e.message; }
+  GH.loading = false; renderRefs();
+  if (!GH.sel && GH.lists.branches && GH.lists.branches[0]) selectRef(GH.lists.branches[0]);
+}
+async function selectRef(item) {
+  GH.sel = item; GH.detail = { loading: true }; renderRefs();
+  try {
+    const [hist, head] = await Promise.all([
+      gh(`commits?sha=${encodeURIComponent(item.ref)}&path=${LOVE_PATH}&per_page=8`),
+      gh(`commits/${encodeURIComponent(item.ref)}`),
+    ]);
+    if (GH.sel !== item) return;
+    GH.detail = { hist, head };
+  } catch (e) { if (GH.sel === item) GH.detail = { error: e.message }; }
+  renderRefs();
+}
+const firstLine = (m) => (m || "").split("\n")[0];
+function commitInfo(item, c, label) {
+  return { source: "github", label: label || item.title, ref: item.ref, sha: c.sha, message: c.commit.message, date: c.commit.committer.date, author: c.commit.author.name };
+}
+function renderRefs() {
+  document.querySelectorAll("#refkind button").forEach((b) => b.classList.toggle("active", b.dataset.kind === GH.kind));
+  const box = $("reflist"); box.textContent = "";
+  const q = $("reffilter").value.trim().toLowerCase();
+  $("reffilter").parentElement.classList.toggle("hidden", GH.kind === "commit");
+  if (GH.kind === "commit") {
+    const inp = el("input", { type: "text", placeholder: "Commit SHA, tag or branch", value: GH.commitInput || "", className: "mono", style: "width:100%" });
+    const go = () => { const v = inp.value.trim(); GH.commitInput = v; if (v) selectRef({ ref: v, title: v.length >= 7 && /^[0-9a-f]+$/i.test(v) ? `commit ${v.slice(0, 7)}` : v }); };
+    inp.onkeydown = (e) => { if (e.key === "Enter") go(); };
+    box.append(el("div", { style: "padding:10px" }, inp, el("div", { className: "row", style: "margin-top:8px" }, btn("Look up", go, { cls: "sm", always: true }))));
+  } else if (GH.loading) box.append(el("div", { className: "empty-note", style: "border:0", textContent: "Loading from GitHub…" }));
+  else if (GH.error) box.append(el("div", { className: "empty-note bad", style: "border:0", textContent: GH.error }));
+  else if (!(GH.lists[GH.kind] || []).length) box.append(el("div", { className: "empty-note", style: "border:0", textContent: GH.kind === "pulls" ? "No open pull requests." : "Nothing here." }));
+  else for (const it of (GH.lists[GH.kind] || []).filter((i) => !q || `${i.title} ${i.sub || ""}`.toLowerCase().includes(q))) {
+    const b = el("button", { className: GH.sel && GH.sel.ref === it.ref && GH.sel.title === it.title ? "active" : "" },
+      el("div", { className: "l1", textContent: it.title }),
+      it.sub || it.pr ? el("div", { className: "l2", textContent: it.sub || `PR #${it.pr.number} · ${it.pr.title}` }) : null);
+    b.onclick = () => selectRef(it);
+    box.append(b);
+  }
+
+  const d = $("refdetail"); d.textContent = "";
+  const it = GH.sel, det = GH.detail;
+  if (!it) { d.append(el("p", { className: "dim", textContent: "Pick a branch, pull request or release on the left." })); return; }
+  d.append(el("div", { style: "font-weight:700;font-size:15px;overflow-wrap:anywhere", textContent: it.title }));
+  if (it.ref !== it.title) d.append(el("div", { className: "dim mono", textContent: it.ref }));
+  if (it.fork) d.append(el("div", { className: "note warn", textContent: `This pull request comes from a fork (${it.fork}); its build is looked up by commit.` }));
+  if (!det || det.loading) { d.append(el("p", { className: "dim", style: "margin-top:12px", textContent: "Looking up its .love…" })); return; }
+  if (det.error) { d.append(el("div", { className: "note bad", textContent: det.error })); return; }
+  const { hist, head } = det;
+  if (!hist.length) { d.append(el("div", { className: "note warn", textContent: "There's no pockimusi/Pockimusi.love on this ref." })); return; }
+  const love = hist[0];
+  const behind = head.sha !== love.sha && Date.parse(head.commit.committer.date) > Date.parse(love.commit.committer.date);
+  const onDevice = S.build && S.build.sha === love.sha;
+  d.append(el("dl", { className: "kv" },
+    el("dt", { textContent: ".love from" }), el("dd", {}, el("code", { textContent: love.sha.slice(0, 7) }), ` ${firstLine(love.commit.message)}`),
+    el("dt", { textContent: "When" }), el("dd", { textContent: `${fmtDate(Date.parse(love.commit.committer.date))} (${fmtAgo(Date.parse(love.commit.committer.date))}) · ${love.commit.author.name}` }),
+    el("dt", { textContent: "Ref head" }), el("dd", {}, el("code", { textContent: head.sha.slice(0, 7) }), ` ${firstLine(head.commit.message)}`)));
+  if (behind) d.append(el("div", { className: "note warn", textContent: "The ref has newer commits than its Pockimusi.love: the build may not include the latest code changes." }));
+  d.append(el("div", { className: "row", style: "margin-top:12px" },
+    btn(onDevice ? "Reinstall on device" : "Install on device", () => installFromGitHub(commitInfo(it, love)), { cls: "primary" }),
+    btn("Download .love", () => window.open(rawLoveUrl(love.sha), "_blank"), { always: true }),
+    onDevice ? el("span", { className: "tag ok", textContent: "on the device" }) : null,
+    el("a", { href: `https://github.com/${REPO}/${it.pr ? `pull/${it.pr.number}` : `tree/${it.ref}`}`, target: "_blank", rel: "noopener", textContent: "Open on GitHub", style: "font-size:13px" })));
+  if (hist.length > 1) {
+    d.append(el("h3", { textContent: "Older builds on this ref" }));
+    for (const c of hist.slice(1)) {
+      d.append(el("div", { className: "commit" },
+        el("div", { className: "info" },
+          el("div", { className: "l1" }, el("code", { textContent: c.sha.slice(0, 7) }), ` ${firstLine(c.commit.message)}`),
+          el("div", { className: "l2", textContent: `${fmtAgo(Date.parse(c.commit.committer.date))} · ${c.commit.author.name}` })),
+        S.build && S.build.sha === c.sha ? el("span", { className: "tag ok", textContent: "on device" }) : null,
+        btn("Install", () => installFromGitHub(commitInfo(it, c, `${it.title} @ ${c.sha.slice(0, 7)}`)), { cls: "sm" })));
     }
-    card.append(acts);
-    box.append(card);
   }
 }
 
-function slotPicker(onPick) {
-  const sel = el("select", { title: "Put this pattern in a slot on the device" });
-  sel.append(el("option", { value: "", textContent: "Put in slot…" }));
-  for (const L of LETTERS) {
-    const used = (devicePatterns[L] && !(pending[L] && pending[L].remove)) || (pending[L] && !pending[L].remove);
-    sel.append(el("option", { value: L, textContent: used ? `${L} (replace)` : `${L} (empty)` }));
+// ---- developer: game flags (display.txt) ------------------------------------------------
+// The testing switches come from the game's source (Chrome.MOCK_OPTS in
+// src/ui/chrome/modeplate.lua) so new ones show up here; this copy is the fallback.
+let FLAG_OPTS = {
+  MOTION: ["OFF", "ON"], BOOT: ["OFF", "ON"], STATS: ["OFF", "ON"],
+  ORNAMENT: ["OFF", "CORNERS", "CARTOUCHE", "FULL"], PAGES: ["MOON", "TINT", "COLOUR"], DRUMS: ["RED", "CORAL", "EMBER", "LIME"],
+  LANES: ["EVEN", "SOFT", "FOCUS"], ROWS: ["CENTRE", "BUTTON"], INK: ["STAR-RIBBON", "STAR-THREAD"], BEND: ["TICKS", "CARET", "DOT", "LINE"], LIFE: ["OFF", "ON", "RING", "GLOW"],
+  HINTS: ["CLASSIC", "CAPSULE", "TAGGED", "SPLIT", "UNIFIED", "CALM"], LAYOUT: ["CLASSIC", "CORNERS"], FILL: ["OFF", "ON"], DOOR: ["OFF", "HOLD", "ON"],
+  TOASTS: ["ALL", "QUIET"], TRACKC: ["LETTER", "TRIAD"], TOPBAR: ["FULL", "NO-CHORD", "PULSE", "BARE"], STAR: ["ONE", "BEAT"], LINE: ["ON", "OFF"],
+  CLOCKHINT: ["IDLE", "OFF"], UNDOHINT: ["TAKE", "OFF"], CHVIEW: ["ORBIT", "GRID", "CLASSIC"], CHX: ["LIST", "WHEEL"], CHSTARS: ["ON", "OFF"], CHFIT: ["ON", "OFF"], CHDPAD: ["NAMES", "NUMERALS"],
+};
+let FLAG_DEFAULTS = {
+  MOTION: "ON", BOOT: "ON", STATS: "OFF", ORNAMENT: "FULL", PAGES: "MOON", DRUMS: "CORAL", LANES: "EVEN", ROWS: "BUTTON", INK: "STAR-RIBBON", BEND: "LINE", LIFE: "ON",
+  HINTS: "CLASSIC", LAYOUT: "CORNERS", FILL: "ON", DOOR: "HOLD", TOASTS: "QUIET", TRACKC: "LETTER", TOPBAR: "PULSE", STAR: "ONE", LINE: "ON", CLOCKHINT: "IDLE",
+  UNDOHINT: "TAKE", CHVIEW: "ORBIT", CHX: "LIST", CHSTARS: "ON", CHFIT: "ON", CHDPAD: "NAMES",
+};
+const FLAG_GROUPS = [
+  ["Menu preferences", ["MOTION", "BOOT", "STATS"]],
+  ["Style", ["ORNAMENT", "PAGES", "DRUMS"]],
+  ["Tape deck", ["LANES", "ROWS", "INK", "BEND", "LIFE"]],
+  ["Onboarding and corners", ["HINTS", "LAYOUT", "FILL", "DOOR", "TOASTS", "TRACKC", "TOPBAR", "STAR", "LINE", "CLOCKHINT", "UNDOHINT"]],
+  ["Track C", ["CHVIEW", "CHX", "CHSTARS", "CHFIT", "CHDPAD"]],
+];
+// Core settings: [key, options, default, label]
+const CORE_FLAGS = [
+  ["style", ["CRISP", "PIXEL"], "CRISP", "Look"],
+  ["font", ["NEON", "STARLIGHT", "SOFT", "ENGRAVED", "ASTROLABE", "OBSERVATORY", "CLASSIC"], "NEON", "Font set"],
+  ["fullscreen", ["0", "1"], "0", "Fullscreen (desktop)"],
+  ["audio_v2", ["1", "0"], "1", "Audio engine v2"],
+  ["audio_shim", ["MINIAUDIO", "QUEUEABLE"], "MINIAUDIO", "Audio output"],
+  ["msaa", ["", "0", "2", "4"], "", "MSAA"],
+  ["audio_block", ["", "64", "128", "256", "512", "1024", "2048"], "", "Audio block"],
+];
+let flagSourceNote = "built-in list";
+async function loadFlagSource() {
+  const ref = (S.build && S.build.sha) || "main";
+  try {
+    const r = await fetch(`https://raw.githubusercontent.com/${REPO}/${ref}/pockimusi/src/ui/chrome/modeplate.lua`);
+    if (!r.ok) return;
+    const src = await r.text();
+    const block = (name) => { const m = src.match(new RegExp(`Chrome\\.${name}\\s*=\\s*\\{([\\s\\S]*?)\\n\\}`)); return m ? m[1] : ""; };
+    const opts = {}, defs = {};
+    for (const m of block("MOCK_OPTS").matchAll(/^\s*([A-Z]+)\s*=\s*\{([^}]*)\}/gm)) opts[m[1]] = [...m[2].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
+    for (const m of block("mockOpt").matchAll(/([A-Z]+)\s*=\s*"([^"]+)"/g)) defs[m[1]] = m[2];
+    if (Object.keys(opts).length > 5) { FLAG_OPTS = opts; FLAG_DEFAULTS = { ...FLAG_DEFAULTS, ...defs }; flagSourceNote = `the game source at ${ref === "main" ? "main" : ref.slice(0, 7)}`; }
+  } catch {}
+  if (S.tab === "dev") renderFlags();
+}
+const DISPLAY = `${SAVE_DIR}/display.txt`;
+const PREFS_VERSION = 3;
+function displayText() { const p = pendingOf(DISPLAY); return p ? (p.del ? "" : dec.decode(p.bytes)) : (S.files[DISPLAY] || ""); }
+function parseKV(text) {
+  const kv = new Map();
+  for (const line of text.split(/\r?\n/)) { const m = line.match(/^([a-z_0-9]+)=(.*)$/); if (m) kv.set(m[1], m[2]); }
+  return kv;
+}
+function formatDisplayKV(kv) {
+  const v = Number(kv.get("prefs") || 0);
+  const out = (!Number.isFinite(v) || v < PREFS_VERSION)
+    ? new Map([["prefs", String(PREFS_VERSION)], ...kv])
+    : kv;
+  if (out !== kv) out.set("prefs", String(PREFS_VERSION));
+  return [...out].map(([k, val]) => `${k}=${val}`).join("\n") + "\n";
+}
+function setDisplayKey(key, value) {
+  const kv = parseKV(displayText());
+  if (value === "" || value == null) kv.delete(key); else kv.set(key, value);
+  const text = formatDisplayKV(kv);
+  if (text === (S.files[DISPLAY] || "")) unqueue(DISPLAY);
+  else queuePut(DISPLAY, text, "Game settings (display.txt)", "flags");
+}
+function renderFlags() {
+  const box = $("flags"); box.textContent = "";
+  $("flagsraw").disabled = $("flagsreset").disabled = !S.port || S.busy;
+  if (!S.port) { box.append(el("div", { className: "empty-note", textContent: "Connect to change the game's flags." })); return; }
+  const kv = parseKV(displayText());
+  const sel = (key, options, def, label, map) => {
+    const cur = kv.has(key) ? kv.get(key) : def;
+    const s = el("select", { className: "sm" });
+    for (const o of options) s.append(el("option", { value: o, textContent: o === "" ? "(auto)" : o }));
+    if (!options.includes(cur)) s.append(el("option", { value: cur, textContent: cur }));
+    s.value = cur; s.disabled = S.busy;
+    s.onchange = () => setDisplayKey(key, s.value);
+    return el("div", { className: `flag ${cur !== def ? "changed" : ""}`, title: map ? `default ${def || "(auto)"}` : "" }, el("span", { className: "k", textContent: label || key }), s);
+  };
+  box.append(el("h3", { textContent: "Settings", style: "margin-top:0" }));
+  box.append(el("div", { className: "flags" }, CORE_FLAGS.map(([k, o, d, l]) => sel(k, o, d, l, true))));
+  const known = new Set(FLAG_GROUPS.flatMap((g) => g[1]));
+  const groups = [...FLAG_GROUPS, ["New switches", Object.keys(FLAG_OPTS).filter((k) => !known.has(k))]];
+  for (const [name, keys] of groups) {
+    const ks = keys.filter((k) => FLAG_OPTS[k]);
+    if (!ks.length) continue;
+    box.append(el("h3", { textContent: name }));
+    box.append(el("div", { className: "flags" }, ks.map((k) => sel(k.toLowerCase(), FLAG_OPTS[k], FLAG_DEFAULTS[k] || FLAG_OPTS[k][0], k, true))));
   }
-  sel.disabled = !port || busy;
-  sel.onchange = () => { if (sel.value) onPick(sel.value); };
-  return sel;
+  box.append(el("div", { className: "note", textContent: `Switches from ${flagSourceNote}. The game reads display.txt when it starts, so changes apply with the restart.` }));
+}
+function editRawFlags() {
+  const ta = el("textarea", { value: displayText(), spellcheck: false, style: "width:100%;height:320px;font:12px/1.45 var(--mono);background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:8px;padding:8px" });
+  dialog("display.txt", [ta], [btn("Cancel", closeDialog, { always: true }), btn("Add to changes", () => {
+    let t = ta.value.replace(/\r\n/g, "\n"); if (!t.endsWith("\n")) t += "\n";
+    if (t === (S.files[DISPLAY] || "")) unqueue(DISPLAY); else queuePut(DISPLAY, t, "Game settings (display.txt)", "flags");
+    closeDialog();
+  }, { cls: "primary", always: true })]);
 }
 
-function renderLib() {
-  const box = $("lib");
-  box.textContent = "";
-  const lib = loadLib();
-  if (!lib.length) {
-    box.append(el("p", { className: "dim", textContent: "Nothing saved here yet. Use “Save to browser” on a pattern above, or add pattern files." }));
-    return;
+// ---- developer: device settings ------------------------------------------------------------
+// POSIX TZ strings for common zones; the IANA name comes from this computer
+const TZ = {
+  "UTC": "UTC0", "Europe/London": "GMT0BST,M3.5.0/1,M10.5.0", "Europe/Dublin": "IST-1GMT0,M10.5.0,M3.5.0/1",
+  "Europe/Paris": "CET-1CEST,M3.5.0,M10.5.0/3", "Europe/Berlin": "CET-1CEST,M3.5.0,M10.5.0/3", "Europe/Madrid": "CET-1CEST,M3.5.0,M10.5.0/3",
+  "Europe/Rome": "CET-1CEST,M3.5.0,M10.5.0/3", "Europe/Amsterdam": "CET-1CEST,M3.5.0,M10.5.0/3", "Europe/Stockholm": "CET-1CEST,M3.5.0,M10.5.0/3",
+  "Europe/Helsinki": "EET-2EEST,M3.5.0/3,M10.5.0/4", "Europe/Athens": "EET-2EEST,M3.5.0/3,M10.5.0/4", "Europe/Moscow": "MSK-3",
+  "America/New_York": "EST5EDT,M3.2.0,M11.1.0", "America/Toronto": "EST5EDT,M3.2.0,M11.1.0", "America/Chicago": "CST6CDT,M3.2.0,M11.1.0",
+  "America/Denver": "MST7MDT,M3.2.0,M11.1.0", "America/Phoenix": "MST7", "America/Los_Angeles": "PST8PDT,M3.2.0,M11.1.0",
+  "America/Vancouver": "PST8PDT,M3.2.0,M11.1.0", "America/Anchorage": "AKST9AKDT,M3.2.0,M11.1.0", "Pacific/Honolulu": "HST10",
+  "America/Mexico_City": "CST6", "America/Sao_Paulo": "<-03>3", "America/Argentina/Buenos_Aires": "<-03>3",
+  "Asia/Tokyo": "JST-9", "Asia/Seoul": "KST-9", "Asia/Shanghai": "CST-8", "Asia/Hong_Kong": "HKT-8", "Asia/Singapore": "<+08>-8",
+  "Asia/Kolkata": "IST-5:30", "Asia/Dubai": "<+04>-4", "Australia/Sydney": "AEST-10AEDT,M10.1.0,M4.1.0/3",
+  "Australia/Melbourne": "AEST-10AEDT,M10.1.0,M4.1.0/3", "Australia/Brisbane": "AEST-10", "Australia/Perth": "AWST-8",
+  "Pacific/Auckland": "NZST-12NZDT,M9.5.0,M4.1.0/3",
+};
+const confText = (name) => { const p = pendingOf(`conf/${name}`); return p ? (p.del ? "" : dec.decode(p.bytes)) : (S.files[`conf/${name}`] || ""); };
+function setConf(name, text, label) {
+  const path = `conf/${name}`, has = S.confFiles.some((f) => f.name === name);
+  const cur = S.files[path] || "";
+  if (!text) { if (has) queueDel(path, label, "settings"); else unqueue(path); return; }
+  if (text === cur) unqueue(path); else queuePut(path, text, label, "settings");
+}
+function renderDevSettings() {
+  const box = $("devsettings"); box.textContent = "";
+  if (!S.port) { box.append(el("div", { className: "empty-note", textContent: "Connect to change device settings." })); return; }
+  const rows = [];
+  const line = (label, desc, control) => rows.push(el("div", { className: "flag", style: "padding:8px 0" },
+    el("div", {}, el("div", { textContent: label }), el("div", { className: "fdesc", textContent: desc })), control));
+
+  const gov = confText("governor.txt").trim();
+  const g = el("select", { className: "sm" }, [["", "schedutil (default)"], ["performance", "performance"], ["powersave", "powersave"]].map(([v, t]) => el("option", { value: v, textContent: t })));
+  g.value = ["performance", "powersave"].includes(gov) ? gov : ""; g.disabled = S.busy;
+  g.onchange = () => setConf("governor.txt", g.value ? `${g.value}\n` : "", "CPU governor");
+  line("CPU governor", "15 s after launch. Default has a ~1 GHz floor.", g);
+
+  const dbg = /strace/.test(confText("debug.txt"));
+  const cb = el("input", { type: "checkbox", checked: dbg, disabled: S.busy });
+  cb.onchange = () => setConf("debug.txt", cb.checked ? "strace\n" : "", "Debug: strace");
+  line("Trace startup", "strace the game's start to logs/strace.txt (slow)", cb);
+
+  const tzCur = confText("timezone.txt").trim();
+  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const t = el("select", { className: "sm", style: "max-width:170px" }, el("option", { value: "", textContent: "UTC (no file)" }));
+  for (const [name, posix] of Object.entries(TZ)) if (name !== "UTC") t.append(el("option", { value: posix, textContent: name.replace(/_/g, " ") + (name === here ? " ★" : "") }));
+  if (tzCur && ![...t.options].some((o) => o.value === tzCur)) t.append(el("option", { value: tzCur, textContent: tzCur }));
+  t.value = tzCur; t.disabled = S.busy;
+  t.onchange = () => setConf("timezone.txt", t.value ? `${t.value}\n` : "", "Time zone");
+  const tzWrap = el("div", { className: "row", style: "justify-content:flex-end" }, t);
+  if (TZ[here] && TZ[here] !== tzCur) tzWrap.append(btn("Use mine", () => setConf("timezone.txt", `${TZ[here]}\n`, "Time zone"), { cls: "sm" }));
+  line("Time zone", `For saved-at times and daily stats.${TZ[here] ? ` This computer: ${here}.` : ""}`, tzWrap);
+
+  const sys = parseKV(confText("system.txt"));
+  const num = (key, min, max, label) => {
+    const i = el("input", { type: "number", min, max, value: sys.get(key) || "", style: "width:70px", disabled: S.busy });
+    i.onchange = () => {
+      const v = Math.max(min, Math.min(max, Math.round(+i.value || 0)));
+      sys.set(key, String(v));
+      setConf("system.txt", [...sys].map(([k, x]) => `${k}=${x}`).join("\n") + "\n", "Volume and brightness");
+    };
+    return el("label", { className: "check" }, label, i);
+  };
+  line("Volume and brightness", "Used from the next power-on (volume 0–31, brightness 5–100%).", el("div", { className: "row" }, num("volume", 0, 31, "Vol"), num("brightness", 5, 100, "Light")));
+  box.append(...rows);
+}
+
+function renderMaint() {
+  const box = $("maint"); box.textContent = "";
+  const items = [
+    ["Clear shader cache", "cache/mesa: the next start compiles shaders again (slower once).", "cache/mesa", "Shader cache"],
+    ["Clear extracted native libs", "The game unpacks libpockidsp again from the .love on its next start.", `${SAVE_DIR}/native_libs`, "Extracted native libs"],
+    ["Remove build info", "Forget which build this page installed.", BUILD_INFO, "Build info"],
+  ];
+  for (const [title, desc, path, label] of items) {
+    const p = pendingOf(path);
+    box.append(el("div", { className: "flag", style: "padding:8px 0" },
+      el("div", {}, el("div", { textContent: title }), el("div", { className: "fdesc", textContent: desc })),
+      p ? btn("Undo", () => unqueue(path), { cls: "sm", always: true }) : btn("Clear", () => queueDel(path, label, "maint"), { cls: "sm" })));
   }
-  for (const item of lib) {
-    const sum = summarize(item.text);
-    const info = el("div", { className: "info" },
-      el("div", { className: "name", textContent: item.label, title: item.label }),
-      el("div", { className: "meta", textContent: [metaLine(sum), sum.inst.join(" · ")].filter(Boolean).join(" · ") }),
-      el("div", { className: "meta", textContent: `From slot ${item.from || "?"} · saved to browser ${new Date(item.added).toLocaleDateString()}` }));
-    const acts = el("div", { className: "acts" },
-      slotPicker((L) => {
-        if (devicePatterns[L] && !loadLib().some((p) => p.text === devicePatterns[L].text) &&
-            !confirm(`Slot ${L} already has a pattern that isn't in your library. Replace it anyway?`)) { renderLib(); return; }
-        pending[L] = { text: withSlot(item.text, L), label: item.label };
-        renderAll();
-      }),
-      btn("Rename", () => {
-        const name = prompt("Name for this pattern", item.label);
-        if (!name) return;
-        const l = loadLib(); const it = l.find((p) => p.id === item.id);
-        if (it) { it.label = name.trim().slice(0, 80); saveLib(l); renderAll(); }
-      }),
-      btn("Download", () => download(`${item.label.replace(/[^\w\- ]+/g, "").trim() || "pattern"}.txt`, enc.encode(item.text))),
-      btn("Delete", () => {
-        if (!confirm(`Delete "${item.label}" from this browser? The device isn't changed.`)) return;
-        saveLib(loadLib().filter((p) => p.id !== item.id)); renderAll();
-      }));
-    acts.querySelectorAll("button").forEach((b) => { b.disabled = false; });  // library-only actions
-    box.append(el("div", { className: "libitem" }, info, acts));
+}
+
+// ---- developer: file browser ----------------------------------------------------------------
+async function openDir(dir) {
+  await run("List", async () => { S.fsItems = await list(dir || "."); S.fsDir = dir; });
+}
+function renderFiles() {
+  const cr = $("crumbs"); cr.textContent = "";
+  $("fsupload").disabled = !S.port || S.busy;
+  const parts = S.fsDir ? S.fsDir.split("/") : [];
+  cr.append(btn("POCKIMUSI", () => openDir(""), { cls: "sm ghost" }));
+  parts.forEach((p, i) => cr.append("/", btn(p, () => openDir(parts.slice(0, i + 1).join("/")), { cls: "sm ghost" })));
+  const box = $("files"); box.textContent = "";
+  if (!S.port) { box.append(el("div", { className: "empty-note", textContent: "Connect to browse the drive." })); return; }
+  const pre = S.fsDir ? `${S.fsDir}/` : "";
+  const tb = el("tbody");
+  if (S.fsDir) {
+    const up = el("tr", {}, el("td", { colSpan: 4 }, btn("↑ Up", () => openDir(parts.slice(0, -1).join("/")), { cls: "sm ghost" })));
+    tb.append(up);
   }
-}
-
-function renderSaves() {
-  const tb = $("saves");
-  tb.textContent = "";
-  const others = saves.filter((f) => !/^pattern_[a-z]\.txt$/.test(f.name));
-  if (!port) { tb.append(el("tr", {}, el("td", { className: "dim", textContent: "Connect to see saves." }))); return; }
-  if (!others.length) { tb.append(el("tr", {}, el("td", { className: "dim", textContent: "No other saves yet." }))); return; }
-  for (const f of others) {
-    const size = f.size < 1024 ? `${f.size} B` : `${(f.size / 1024).toFixed(1)} KB`;
-    tb.append(el("tr", {},
-      el("td", { textContent: f.name }),
-      el("td", { className: "num", textContent: new Date(f.mtime * 1000).toLocaleString() }),
-      el("td", { className: "num", textContent: size }),
-      el("td", { className: "act" },
-        btn("Download", () => run("Download", async () => download(f.name, await getFile(`${SAVE_DIR}/${f.name}`)))))));
+  for (const f of S.fsItems) {
+    const path = pre + f.name, p = pendingOf(path);
+    const isText = /\.(txt|lua|json|cfg|log|md)$/i.test(f.name);
+    tb.append(el("tr", { className: p ? `pend ${p.del ? "pend-del" : ""}` : "" },
+      el("td", {}, f.dir ? btn(`📁 ${f.name}`, () => openDir(path), { cls: "sm ghost" }) : el("span", { className: "mono", textContent: f.name })),
+      el("td", { className: "num", textContent: fmtDate(f.mtime * 1000) }),
+      el("td", { className: "num", textContent: f.dir ? "" : fmtSize(f.size) }),
+      el("td", { className: "act" }, ...(f.dir ? [] : [isText && f.size < 2e6 ? viewBtn(path) : null, dlBtn(path), delToggle(path, p, path)]).filter(Boolean))));
   }
+  if (!S.fsItems.length) tb.append(el("tr", {}, el("td", { className: "dim", colSpan: 4, textContent: "Empty folder." })));
+  box.append(el("table", {}, tb));
 }
 
-function renderPending() {
-  const keys = Object.keys(pending).sort();
-  $("pending").classList.toggle("hidden", !keys.length);
-  if (!keys.length) return;
-  const adds = keys.filter((k) => !pending[k].remove), rems = keys.filter((k) => pending[k].remove);
-  const parts = [];
-  if (adds.length) parts.push(`put ${adds.join(", ")}`);
-  if (rems.length) parts.push(`remove ${rems.join(", ")}`);
-  $("pendingtext").textContent = `Waiting to ${parts.join(" and ")}.`;
-  $("apply").disabled = !port || busy;
+// ---- dialog ----------------------------------------------------------------------------------
+function dialog(title, body, foot) {
+  $("dlgtitle").textContent = title;
+  $("dlgbody").textContent = ""; $("dlgbody").append(...body);
+  $("dlgfoot").textContent = ""; $("dlgfoot").append(...foot);
+  if (!$("dlg").open) $("dlg").showModal();
 }
+function closeDialog() { $("dlg").close(); }
+$("dlgx").onclick = closeDialog;
 
-async function applyPending() {
-  const keys = Object.keys(pending).sort();
-  if (!keys.length) return;
-  await run("Apply", async () => {
-    for (const L of keys) {
-      const path = `${SAVE_DIR}/pattern_${L.toLowerCase()}.txt`;
-      if (pending[L].remove) await command(`DEL ${path}`);
-      else await putFile(path, enc.encode(pending[L].text));
-    }
-    await commit();
-    log(`Applied pattern changes: ${keys.join(", ")}`);
-    pending = {};
-    renderPending();
-  });
-  setTimeout(refresh, 6000);
-}
-
-function download(name, bytes) {
-  const url = URL.createObjectURL(new Blob([bytes]));
-  const a = Object.assign(document.createElement("a"), { href: url, download: name });
-  document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-}
-
-// ---- minimal zip (stored, no compression) for save backups --------------------
+// ---- minimal zip (stored, no compression) ---------------------------------------------------
 function makeZip(files) {
   const parts = [], central = [];
   let offset = 0;
@@ -660,189 +2089,334 @@ function makeZip(files) {
   e.setUint32(12, csize, true); e.setUint32(16, offset, true);
   return new Blob([...parts, ...central, new Uint8Array(e.buffer)]);
 }
-
 function readZip(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 22) throw new Error("not a zip file");
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let eocd = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--)
     if (v.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   if (eocd < 0) throw new Error("not a zip file");
   const count = v.getUint16(eocd + 10, true);
+  const cdSize = v.getUint32(eocd + 12, true);
   let p = v.getUint32(eocd + 16, true);
+  if (p > bytes.length || cdSize > bytes.length - p) throw new Error("damaged zip");
+  const cdEnd = p + cdSize;
   const out = [];
   for (let k = 0; k < count; k++) {
-    if (v.getUint32(p, true) !== 0x02014b50) throw new Error("damaged zip");
-    const method = v.getUint16(p + 10, true), csize = v.getUint32(p + 20, true);
+    if (p + 46 > cdEnd || v.getUint32(p, true) !== 0x02014b50) throw new Error("damaged zip");
+    const method = v.getUint16(p + 10, true);
+    const wantCrc = v.getUint32(p + 16, true);
+    const csize = v.getUint32(p + 20, true), usize = v.getUint32(p + 24, true);
     const nlen = v.getUint16(p + 28, true), xlen = v.getUint16(p + 30, true), clen = v.getUint16(p + 32, true);
     const local = v.getUint32(p + 42, true);
+    if (p + 46 + nlen + xlen + clen > cdEnd) throw new Error("damaged zip");
     const name = dec.decode(bytes.subarray(p + 46, p + 46 + nlen));
     p += 46 + nlen + xlen + clen;
     if (name.endsWith("/")) continue;
     if (method !== 0) throw new Error(`${name} is compressed; use a backup made by this page`);
+    if (csize !== usize) throw new Error(`damaged zip entry (${name})`);
+    if (local + 30 > bytes.length || v.getUint32(local, true) !== 0x04034b50) throw new Error(`damaged zip entry (${name})`);
     const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
-    out.push({ name: name.split("/").pop(), bytes: bytes.slice(start, start + csize) });
+    if (start > bytes.length || csize > bytes.length - start) throw new Error(`truncated zip entry (${name})`);
+    const data = bytes.slice(start, start + csize);
+    if (crc32(data) !== wantCrc) throw new Error(`checksum mismatch in zip (${name})`);
+    out.push({ name, bytes: data });
   }
   return out;
 }
-
-// ---- UI wiring --------------------------------------------------------------------
-function setButtons() {
-  const on = !!port && !busy;
-  for (const id of ["latest", "builtin", "restart", "backup", "restore", "saveall", "copylogs", "dllogs"]) $(id).disabled = !on;
-  if (!$("pending").classList.contains("hidden")) $("apply").disabled = !on;
-  $("drop").style.opacity = on ? 1 : 0.5;
-  $("connect").classList.toggle("hidden", !!port);
-  $("disconnect").classList.toggle("hidden", !port);
+// A file from a backup .zip: older backups from this page held bare save
+// names; newer ones hold paths on the drive. Only saves and conf/ come back.
+function backupPath(name) {
+  if (!name || name.includes("..")) return null;
+  if (!name.includes("/")) return /^[\w.\-]+$/.test(name) && !name.startsWith(".") ? `${SAVE_DIR}/${name}` : null;
+  if (/^conf\/[\w.\-]+\.txt$/.test(name) && !baseName(name).startsWith(".") && name !== BUILD_INFO) return name;
+  if (name.startsWith(`${SAVE_DIR}/`)) {
+    const rest = name.slice(SAVE_DIR.length + 1);
+    if (/^[\w.\-]+$/.test(rest) && !rest.startsWith(".")) return name;
+  }
+  return null;
 }
 
-async function connect() {
-  try {
-    port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x1d6b, usbProductId: 0x0104 }] });
-    await port.open({ baudRate: 115200, bufferSize: 65536 });
-    reader = port.readable.getReader();
-    writer = port.writable.getWriter();
-    rx = new Uint8Array(0);
-    log("Connected");
-    setButtons();
-    await refresh();
-  } catch (e) {
-    if (e.name !== "NotFoundError") log(`Connect failed: ${e.message}`);
-    await disconnect();
+// ---- rendering ------------------------------------------------------------------------------
+function renderChrome() {
+  const chip = $("chip");
+  chip.className = `chip ${S.busy ? "busy" : S.port ? "on" : ""}`;
+  let text = "Not connected";
+  if (S.port) {
+    const h = S.hello;
+    const what = !h ? "Connected" : !h.love ? "Built-in game" : S.build ? S.build.label : "Pockimusi.love";
+    text = S.busy && S.busyLabel !== "Refresh" ? `${S.busyLabel}…` : what;
+    if (h && h.battery != null && !S.busy) text += ` · ${h.battery}%`;
+  }
+  $("chiptext").textContent = text;
+  $("connect").classList.toggle("hidden", !!S.port);
+  $("disconnect").classList.toggle("hidden", !S.port);
+  document.querySelectorAll("nav.tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === S.tab));
+  const savesTab = document.querySelector('nav.tabs [data-tab="saves"]');
+  savesTab.textContent = "Saves";
+  const pats = Object.keys(S.patterns).length;
+  if (S.port && pats) savesTab.append(el("span", { className: "count", textContent: pats }));
+  const logsTab = document.querySelector('nav.tabs [data-tab="logs"]');
+  logsTab.textContent = "Logs";
+  if (S.logFiles.some((f) => f.name === "crash.txt")) logsTab.append(el("span", { className: "count", style: "background:var(--bad-bg);color:var(--bad)", textContent: "crash" }));
+  $("consolego").disabled = !S.port || S.busy;
+  renderPending();
+}
+function renderView() {
+  for (const v of document.querySelectorAll(".view")) v.classList.toggle("active", v.id === `view-${S.tab}`);
+  if (S.tab === "game") renderGame();
+  else if (S.tab === "saves") { renderSlots(); renderLib(); renderBackups(); renderSaves(); }
+  else if (S.tab === "logs") renderLogs();
+  else if (S.tab === "dev") { renderRefs(); renderFlags(); renderDevSettings(); renderMaint(); renderFiles(); }
+}
+function renderAllViews() { renderChrome(); renderView(); }
+
+async function setTab(tab) {
+  if (!["game", "saves", "logs", "dev"].includes(tab)) tab = "game";
+  S.tab = tab;
+  if (location.hash.slice(1) !== tab) history.replaceState(null, "", `${location.search}#${tab}`);
+  renderAllViews();
+  if (tab === "logs" && S.port && !S.logSummary) await run("Read logs", loadLogs);
+  if (tab === "dev") {
+    if (!GH.lists[GH.kind]) loadRefs();
+    if (S.port && !S.fsItems.length) await openDir(S.fsDir || "");
   }
 }
 
+// ---- connect ---------------------------------------------------------------------------------
+async function connect() {
+  try {
+    const port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x1d6b, usbProductId: 0x0104 }] });
+    await port.open({ baudRate: 115200, bufferSize: 65536 });
+    S.port = port;
+    S.reader = port.readable.getReader();
+    S.writer = port.writable.getWriter();
+    rxReset();
+    S.pendingRead = null;
+    log("Connected", "ok");
+    renderAllViews();
+    // Discard any leftover staged ops on the device from a previous interrupted session
+    await command("ABORT", 3000).catch(() => {});
+    await refresh();
+    loadFlagSource();
+    if (S.tab === "logs") await run("Read logs", loadLogs);
+    if (S.tab === "dev") await openDir("");
+  } catch (e) {
+    if (e.name !== "NotFoundError") log(`Connect failed: ${e.message}`, "bad");
+    await disconnect();
+  }
+}
 async function disconnect() {
-  try { if (reader) { await reader.cancel(); reader.releaseLock(); } } catch {}
-  try { if (writer) writer.releaseLock(); } catch {}
-  try { if (port) await port.close(); } catch {}
-  port = reader = writer = null;
-  busy = false;
-  saves = []; devicePatterns = {}; pending = {}; logFiles = [];
-  $("status").textContent = "Not connected"; $("status").className = "dim";
-  renderAll();
+  setFollow(false);
+  $("logfollow").checked = false;
+  try { if (S.reader) { await S.reader.cancel(); S.reader.releaseLock(); } } catch {}
+  try { if (S.writer) S.writer.releaseLock(); } catch {}
+  try { if (S.port) await S.port.close(); } catch {}
+  rxReset();
+  Object.assign(S, { port: null, reader: null, writer: null, pendingRead: null, busy: false, hello: null, build: null, saves: [], exports: [], confFiles: [], logFiles: [],
+    patterns: {}, files: {}, logSel: null, logText: "", logSummary: null, fsDir: "", fsItems: [] });
+  S.pending.clear();
+  const player = $("player");
+  if (player.src) { player.pause(); URL.revokeObjectURL(player.src); player.removeAttribute("src"); player.load(); }
+  player.classList.add("hidden");
+  $("viewer").innerHTML = '<span class="faint">Pick a log on the left.</span>';
+  renderAllViews();
 }
 
+// ---- wiring ----------------------------------------------------------------------------------
 if (!("serial" in navigator)) {
   $("nosupport").classList.remove("hidden");
   $("connect").disabled = true;
 } else {
-  navigator.serial.addEventListener("disconnect", (e) => { if (e.target === port) { log("Device unplugged"); disconnect(); } });
+  navigator.serial.addEventListener("disconnect", (e) => { if (e.target === S.port) { log("Device unplugged", "bad"); disconnect(); } });
 }
-
 $("connect").onclick = connect;
 $("disconnect").onclick = disconnect;
+$("toastx").onclick = clearToast;
+document.querySelectorAll("nav.tabs button").forEach((b) => { b.onclick = () => setTab(b.dataset.tab); });
+document.querySelectorAll("[data-goto]").forEach((b) => { b.onclick = () => setTab(b.dataset.goto); });
+window.addEventListener("hashchange", () => { if (location.hash.slice(1) !== S.tab) setTab(location.hash.slice(1)); });
 
+// game
 const pickLove = async (file) => {
   if (!file) return;
-  if (!port) { setMsg("Connect to the device first.", "bad"); return; }
+  if (!S.port) { toastMsg("Connect to the device first.", "bad"); return; }
   const bytes = new Uint8Array(await file.arrayBuffer());
-  run("Send", () => sendLove(bytes, file.name));
+  run("Install", () => installLove(bytes, { source: "file", label: file.name, date: new Date(file.lastModified).toISOString() }));
 };
-$("drop").onclick = () => port && $("file").click();
+$("drop").onclick = () => S.port && !S.busy && $("file").click();
 $("drop").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("drop").click(); } };
 $("file").onchange = (e) => { pickLove(e.target.files[0]); e.target.value = ""; };
 $("drop").ondragover = (e) => { e.preventDefault(); $("drop").classList.add("over"); };
 $("drop").ondragleave = () => $("drop").classList.remove("over");
 $("drop").ondrop = (e) => { e.preventDefault(); $("drop").classList.remove("over"); pickLove(e.dataTransfer.files[0]); };
-
-$("latest").onclick = () => run("Send latest", async () => {
-  setMsg("Downloading the latest build…");
-  let bytes = null, from = "";
-  for (const url of LATEST_URLS) {
-    try {
-      const r = await fetch(url, { cache: "no-store" });
-      if (r.ok) { bytes = new Uint8Array(await r.arrayBuffer()); from = url; break; }
-    } catch {}
-  }
-  if (!bytes) throw new Error("couldn't download Pockimusi.love");
-  await sendLove(bytes, from);
+$("latest").onclick = () => run("Install latest", async () => {
+  toastMsg("Downloading the latest build…");
+  const { bytes, url } = await fetchLove(LATEST_URLS);
+  let info = { source: "latest", label: "Latest from GitHub (main)", ref: "main" };
+  try {
+    if (url === "Pockimusi.love") {
+      const r = await fetch("latest-build.json", { cache: "no-store" });
+      if (r.ok) {
+        const m = await r.json();
+        if (m && m.sha) info = { ...info, ref: m.ref || "main", sha: m.sha, message: m.message, date: m.date };
+      }
+    }
+    if (!info.sha) {
+      const [c] = await gh(`commits?sha=main&path=${LOVE_PATH}&per_page=1`);
+      if (c) info = { ...info, sha: c.sha, message: c.commit.message, date: c.commit.committer.date };
+    }
+  } catch {}
+  log(`Downloaded ${url}`);
+  await installLove(bytes, info);
 });
-
 $("builtin").onclick = () => {
   if (!confirm("Remove Pockimusi.love from the device and use the game built into the image? The game restarts.")) return;
   run("Built-in game", async () => {
-    await command("DEL Pockimusi.love"); await commit();
-    setMsg("Switched to the built-in game; it's restarting.", "ok");
-    setTimeout(refresh, 6000);
+    try {
+      await command("DEL Pockimusi.love"); await command(`DEL ${BUILD_INFO}`).catch(() => {}); await commit();
+    } catch (e) {
+      if (S.port) await command("ABORT", 3000).catch(() => {});
+      throw e;
+    }
+    toastMsg("Switched to the built-in game; it's restarting.", "ok");
+    setTimeout(refresh, 2500);
   });
 };
+$("restart").onclick = () => run("Restart", async () => { await commit(); toastMsg("Game restarting.", "ok"); });
+$("clearhist").onclick = () => { if (confirm("Clear the list of recent installs?")) { opt.set("history", []); renderGame(); } };
+$("opt-backup-install").onchange = (e) => opt.set("backupBeforeInstall", e.target.checked);
 
-$("restart").onclick = () => run("Restart", async () => { await commit(); setMsg("Game restarting.", "ok"); });
-
+// saves
 $("saveall").onclick = () => {
-  const letters = Object.keys(devicePatterns).sort();
-  if (!letters.length) { log("No patterns on the device"); return; }
-  for (const L of letters) addToLib(devicePatterns[L].text, L);
-  renderAll();
+  const letters = Object.keys(S.patterns).sort();
+  for (const L of letters) addToLib(S.patterns[L].text, L);
+  renderAllViews();
 };
-$("apply").onclick = applyPending;
-$("copylogs").onclick = () => copyLogs(logFiles);
-$("dllogs").onclick = () => run("Download logs", async () => {
-  const files = [];
-  for (const f of logFiles) files.push({ name: f.name, bytes: await getFile(`${LOG_DIR}/${f.name}`) });
-  if (!files.length) throw new Error("no logs on the device");
-  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
-  download(`pockimusi-logs-${stamp}.zip`, makeZip(files));
-});
-$("discard").onclick = () => { pending = {}; renderAll(); };
+$("libsearch").oninput = renderLib;
 $("libimport").onclick = () => $("libfile").click();
 $("libfile").onchange = async (e) => {
   for (const f of [...e.target.files]) {
     const text = await f.text();
-    if (!isPattern(text)) { log(`${f.name} isn't a Pockimusi pattern file`); continue; }
-    const from = (text.match(/slot="([A-Z])"/) || [])[1] || "?";
-    addToLib(text, from, f.name.replace(/\.txt$/i, ""));
+    if (!isPattern(text)) { log(`${f.name} isn't a Pockimusi pattern file`, "bad"); continue; }
+    addToLib(text, (text.match(/slot="([A-Z])"/) || [])[1] || "?", f.name.replace(/\.txt$/i, ""));
   }
-  e.target.value = "";
-  renderAll();
+  e.target.value = ""; renderAllViews();
 };
 $("libexport").onclick = () => {
   const lib = loadLib();
   if (!lib.length) { log("The library is empty"); return; }
   const used = new Set();
-  const files = lib.map((p) => {
-    let n = (p.label.replace(/[^\w\- ]+/g, "").trim() || "pattern"), name = `${n}.txt`, i = 2;
+  download("pockimusi-pattern-library.zip", makeZip(lib.map((p) => {
+    const n = p.label.replace(/[^\w\- ]+/g, "").trim() || "pattern"; let name = `${n}.txt`, i = 2;
     while (used.has(name)) name = `${n} ${i++}.txt`;
     used.add(name);
     return { name, bytes: enc.encode(p.text) };
-  });
-  download("pockimusi-pattern-library.zip", makeZip(files));
+  })));
 };
-
-$("backup").onclick = () => run("Backup", async () => {
+$("backupnow").onclick = () => makeBackup(`Backup ${fmtDate(Date.now())}`);
+$("backupimport").onclick = () => $("backupfile").click();
+$("backupfile").onchange = async (e) => {
+  const picked = [...e.target.files]; e.target.value = "";
   const files = [];
-  for (const f of saves) files.push({ name: f.name, bytes: await getFile(`${SAVE_DIR}/${f.name}`) });
-  if (!files.length) throw new Error("no saves on the device");
-  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
-  download(`pockimusi-saves-${stamp}.zip`, makeZip(files));
-  log(`Backed up ${files.length} files`);
-});
-
-$("restore").onclick = () => $("restorefile").click();
-$("restorefile").onchange = async (e) => {
-  const picked = [...e.target.files];
-  e.target.value = "";
-  if (!picked.length) return;
-  let files = [];
   try {
     for (const f of picked) {
       const bytes = new Uint8Array(await f.arrayBuffer());
-      if (f.name.toLowerCase().endsWith(".zip")) files.push(...readZip(bytes));
-      else files.push({ name: f.name, bytes });
+      const entries = f.name.toLowerCase().endsWith(".zip") ? readZip(bytes) : [{ name: f.name, bytes }];
+      for (const x of entries) { const path = backupPath(x.name); if (path) files.push({ path, bytes: x.bytes }); }
     }
-  } catch (err) { log(`Restore failed: ${err.message}`); return; }
-  files = files.filter((f) => /^[\w.\-]+$/.test(f.name) && !f.name.startsWith("."));
-  if (!files.length) { log("Nothing to restore in that file"); return; }
-  if (!confirm(`Restore ${files.length} file(s) (${files.map((f) => f.name).join(", ")})? Files with the same name on the device are replaced and the game restarts.`)) return;
-  run("Restore", async () => {
-    for (const f of files) await putFile(`${SAVE_DIR}/${f.name}`, f.bytes);
-    await commit();
-    log(`Restored ${files.length} files`);
-    setTimeout(refresh, 6000);
-  });
+  } catch (err) { log(`Import failed: ${err.message}`, "bad"); return; }
+  if (!files.length) { log("Nothing to restore in that file", "bad"); return; }
+  try {
+    await DB.put({ id: `${Date.now()}`, created: Date.now(), label: `Imported ${picked.map((f) => f.name).join(", ")}`.slice(0, 80), auto: false, files });
+    log(`Imported ${files.length} files as a backup`, "ok");
+    loadBackups();
+  } catch (err) {
+    log(`Couldn't save backup in this browser: ${err.message}`, "bad");
+    toastMsg(`Couldn't save backup: ${err.message}`, "bad");
+  }
+};
+$("opt-backup-apply").onchange = (e) => opt.set("backupBeforeApply", e.target.checked);
+$("resetsaves").onclick = async () => {
+  if (!confirm("Remove every pattern, both autosaves, the song and stats from the device? Settings and recordings stay. A backup goes to this browser first, and nothing is removed until you apply.")) return;
+  const b = await makeBackup("Before reset", false, true);
+  if (!b) return;
+  for (const f of S.saves) if (/^(pattern_[a-z]|session_[ab]|song|stats)\.txt$/.test(f.name)) S.pending.set(`${SAVE_DIR}/${f.name}`, { del: true, label: friendly(f.name).name, why: "reset" });
+  renderAllViews();
 };
 
-renderAll();
+// logs
+$("copylogs").onclick = () => copyLogs(S.logFiles);
+$("dllogs").onclick = () => run("Download logs", async () => {
+  const files = [];
+  for (const f of S.logFiles) files.push({ name: f.name, bytes: await getFile(`${LOG_DIR}/${f.name}`) });
+  download(`pockimusi-logs-${stamp()}.zip`, makeZip(files));
+});
+$("clearlogs").onclick = () => { for (const f of S.logFiles) S.pending.set(`${LOG_DIR}/${f.name}`, { del: true, label: `Log ${f.name}`, why: "logs" }); renderAllViews(); };
+$("logsummaryrefresh").onclick = () => run("Read logs", async () => { S.logFiles = sortLogs(await list(LOG_DIR)); await loadLogs(); });
+$("logfilter").oninput = renderViewer;
+$("logfollow").onchange = (e) => setFollow(e.target.checked);
+$("logcopy").onclick = () => navigator.clipboard.writeText(S.logText)
+  .then(() => toastMsg(`Copied ${S.logSel}.`, "ok"))
+  .catch((e) => toastMsg(`Couldn't copy: ${e.message}. Use Download instead.`, "bad"));
+$("logdl").onclick = () => download(S.logSel, enc.encode(S.logText));
+
+// developer
+document.querySelectorAll("#refkind button").forEach((b) => { b.onclick = () => { GH.kind = b.dataset.kind; loadRefs(); }; });
+$("reffilter").oninput = renderRefs;
+$("refreload").onclick = () => loadRefs(true);
+$("flagsraw").onclick = editRawFlags;
+$("flagsreset").onclick = () => {
+  if (!confirm("Put every game flag back to its default? (Looks, font and audio settings are kept.)")) return;
+  const kv = parseKV(displayText());
+  for (const k of Object.keys(FLAG_OPTS)) kv.delete(k.toLowerCase());
+  const t = formatDisplayKV(kv);
+  if (t === (S.files[DISPLAY] || "")) unqueue(DISPLAY); else queuePut(DISPLAY, t, "Game settings (display.txt)", "flags");
+};
+$("fsupload").onclick = () => $("fsfile").click();
+$("fsfile").onchange = async (e) => {
+  for (const f of [...e.target.files]) {
+    const path = (S.fsDir ? `${S.fsDir}/` : "") + f.name;
+    if (!/^[\w.\-()]+$/.test(f.name) || f.name.startsWith(".") || path.includes("..") || /\s/.test(path) || path.length > 200 || path.startsWith(".incoming")) {
+      log(`Skipped ${f.name}: unsupported file name (no spaces, leading dots, or special characters)`, "bad");
+      toastMsg(`Skipped ${f.name}: file names cannot contain spaces or special characters.`, "bad");
+      continue;
+    }
+    queuePut(path, new Uint8Array(await f.arrayBuffer()), `Upload ${f.name}`, "files");
+  }
+  e.target.value = "";
+};
+$("consolego").onclick = () => run("Console", async () => {
+  const line = $("consolein").value.trim();
+  if (!/^(HELLO|LIST( .*)?)$/.test(line)) throw new Error("the console sends HELLO or LIST <dir>");
+  const out = [`> ${line}`];
+  const first = await command(line);
+  out.push(first);
+  if (line.startsWith("LIST")) for (;;) { const l = await readLine(); out.push(l); if (l === "END") break; }
+  $("consoleout").textContent = out.join("\n"); $("consoleout").classList.remove("hidden");
+});
+$("consolein").onkeydown = (e) => { if (e.key === "Enter") $("consolego").click(); };
+$("opt-verbose").checked = verbose;
+$("opt-verbose").onchange = (e) => { verbose = e.target.checked; opt.set("verbose", verbose); };
+$("forget").onclick = async () => {
+  if (!confirm("Delete this browser's pattern library, backups, install history and settings for this page?")) return;
+  for (const k of Object.keys(localStorage)) if (k.startsWith("pockimusi.")) localStorage.removeItem(k);
+  try { for (const b of await DB.all()) await DB.del(b.id); } catch {}
+  loadBackups(); renderAllViews();
+};
+
+// pending bar
+$("apply").onclick = applyPending;
+$("discard").onclick = () => { S.pending.clear(); renderAllViews(); };
+$("pendingmore").onclick = () => {
+  const ul = $("pendinglist"); ul.classList.toggle("hidden");
+  $("pendingmore").textContent = ul.classList.contains("hidden") ? "Show" : "Hide";
+};
+window.addEventListener("beforeunload", (e) => { if (S.pending.size) { e.preventDefault(); e.returnValue = ""; } });
+
+if (new URLSearchParams(location.search).has("mock")) { $("demo").classList.remove("hidden"); $("demolink").classList.add("hidden"); }
+loadBackups();
+setTab(location.hash.slice(1) || "game");
 </script>
 </body>
 </html>

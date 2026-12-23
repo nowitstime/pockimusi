@@ -338,6 +338,19 @@ return {
         H.truthy(Pad:newState().latch, "LATCH ON")
     end },
 
+    { "the stage look starts on BACKDROP; the other looks stay on the LOOK (TEST) row", function()
+        local M = H.fresh()
+        local Pad = M.Instruments:getDefinition("pad")
+        local st = Pad:newState()
+        H.eq(st.look, "BACKDROP", "default look")
+        H.eq(table.concat(Pad.LOOKS, " "), "BACKDROP SIDE BANDS CORNER CLASSIC", "looks kept")
+        Pad:cycleSetting(st, "LOOK", 1)
+        H.eq(st.look, "SIDE", "the row steps to the next look")
+        local s2 = Pad:newState()
+        Pad:loadState(s2, Pad:saveState(st))
+        H.eq(s2.look, "SIDE", "the look is saved")
+    end },
+
     { "LATCH: a tap holds the chord, the same button again lets it go", function()
         local M, L, st = boot({ latch = true })
         local Pad = M.Instruments:getDefinition("pad")

@@ -90,8 +90,10 @@ void pocki_drum_init_voice(PockiEngine *eng, PockiVoice *v, const PockiCmd *c, f
         v->pcm_offset = off;
         v->pcm_length = len;
         v->pcm_pos    = 0.0f;
-        v->pcm_step   = pocki_sanitize(pitch_scale, 1.0f, 0.25f, 4.0f);
-        float nat_dur = (float)v->pcm_length / (sr * v->pcm_step);
+        float pcm_sr = (sr > 44100.0f) ? 44100.0f : sr;
+        float ps_clamped = pocki_sanitize(pitch_scale, 1.0f, 0.25f, 4.0f);
+        v->pcm_step   = ps_clamped * (pcm_sr / sr);
+        float nat_dur = (float)v->pcm_length / (pcm_sr * ps_clamped);
         v->fparam[0]  = nat_dur;
         v->drum_dur   = nat_dur * decay_mod;
         float lp_fc   = pocki_clampf(6500.0f + (0.45f + 0.55f * v->vel) * v->drum_tone * 12500.0f, 1200.0f, 19500.0f);
@@ -282,6 +284,7 @@ void pocki_drum_render_voice(PockiEngine *eng, PockiVoice *v, float *bl, float *
         float swp = pocki_expf(-t * v->drum_sweep_k);
         const float swp_m = pocki_expf(-dt * v->drum_sweep_k);
         const float tone_boost = 0.55f + 0.55f * v->drum_tone;
+        const int use_lp = (v->drum_tone < 0.80f);
 
         for (uint32_t n = 0; n < frames; n++) {
             t += dt;
@@ -317,6 +320,11 @@ void pocki_drum_render_voice(PockiEngine *eng, PockiVoice *v, float *bl, float *
             } else { /* kick_gabber */
                 float raw = pocki_sinf(phase * POCKI_TWO_PI) * 3.8f + pocki_sinf(phase * (POCKI_TWO_PI * 2.0f)) * 1.2f;
                 s = pocki_tanhf(raw * dec) * 0.86f;
+            }
+            if (use_lp) {
+                float lp = 0.0f;
+                pocki_svf_step(&v->filter_l, s, &lp, NULL, NULL);
+                s = lp;
             }
             bl[n] += s * fade * vel_l;
             br[n] += s * fade * vel_r;
@@ -572,7 +580,13 @@ void pocki_drum_render_voice(PockiEngine *eng, PockiVoice *v, float *bl, float *
             float w1 = pocki_sinf(t * (POCKI_TWO_PI * 840.0f * ps));
             float w2 = pocki_sinf(t * (POCKI_TWO_PI * 1380.0f * ps)) * e_a;
             float clk = (t < 0.002f) ? pocki_noise(&eng->rng) * 0.55f : 0.0f;
-            sl = sr_ = pocki_tanhf((w1 * 0.75f + w2 * 0.55f + clk) * e_b * 1.50f) * 0.86f;
+            float s = pocki_tanhf((w1 * 0.75f + w2 * 0.55f + clk) * e_b * 1.50f) * 0.86f;
+            if (v->drum_tone < 0.80f) {
+                float lp = 0.0f;
+                pocki_svf_step(&v->filter_l, s, &lp, NULL, NULL);
+                s = lp;
+            }
+            sl = sr_ = s;
         } else if (idx == 30u) { /* perc_tom (crisp FM synth tom) */
             float f = v->drum_f1 + (v->drum_f0 - v->drum_f1) * e_a;
             v->phase[0] += pocki_clampf(f * dt, 0.0001f, 0.45f); if (v->phase[0] >= 1.0f) v->phase[0] -= 1.0f;

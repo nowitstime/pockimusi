@@ -10,7 +10,7 @@ LOVE_SITE = https://github.com/love2d/love/releases/download/$(LOVE_VERSION)
 LOVE_LICENSE = Zlib
 LOVE_LICENSE_FILES = license.txt
 LOVE_DEPENDENCIES = host-pkgconf luajit sdl2 openal freetype zlib libmodplug \
-	libvorbis libtheora mpg123
+	libvorbis libtheora
 # configure picks the Objective-C++ linker (for macOS) for the executable:
 # point it at the cross compiler too
 LOVE_CONF_ENV = OBJCXX="$(TARGET_CXX)"

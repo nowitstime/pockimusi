@@ -117,7 +117,7 @@ void pocki_ks_render_voice(PockiEngine *eng, PockiVoice *v, float *bl, float *br
     const float mask = (float)(POCKI_KS_MAX_LEN - 1u); (void)mask;
     const uint32_t M = POCKI_KS_MAX_LEN - 1u;
 
-    const float atk_step = dt / 0.001f;
+    const float atk_step = (v->attack_sec > 0.001f) ? (dt / v->attack_sec) : 1.0f;
     const float rel_step = dt / pocki_maxf(v->release_sec, 0.005f);
     const float max_dur  = pocki_clampf(v->decay_sec, 0.4f, 3.0f);
     const float gain_l = v->vel * v->out_gain * v->pan_l;
@@ -146,6 +146,8 @@ void pocki_ks_render_voice(PockiEngine *eng, PockiVoice *v, float *bl, float *br
         if (stage == ENV_ATTACK) {
             env += atk_step;
             if (env >= 1.0f) { env = 1.0f; stage = ENV_SUSTAIN; }
+        } else if (stage == ENV_SUSTAIN) {
+            if (env < 1.0f) env = pocki_minf(1.0f, env + dt * 125.0f);
         } else if (stage == ENV_RELEASE) {
             env -= rel_from * rel_step;
             if (env <= 0.0002f) { env = 0.0f; v->kind = VOICE_OFF; break; }

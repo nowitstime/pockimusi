@@ -4,6 +4,7 @@ const core_cflags = [_][]const u8{
     "-std=c11",
     "-ffp-contract=off",
     "-fno-math-errno",
+    "-fvisibility=hidden",
     "-Wall",
     "-Wextra",
     "-Werror=implicit-function-declaration",
@@ -13,13 +14,14 @@ const host_cflags = [_][]const u8{
     "-std=c11",
     "-ffp-contract=off",
     "-fno-math-errno",
+    "-fvisibility=hidden",
     "-Wall",
     "-Wextra",
     "-Wno-unused-function",
     "-Wno-unused-parameter",
 };
 
-fn addCoreSources(b: *std.Build, mod: *std.Build.Module, include_host_miniaudio: bool, is_windows_dll: bool) void {
+fn addCoreSources(b: *std.Build, mod: *std.Build.Module, include_host_miniaudio: bool, is_windows_dll: bool, tune_a53: bool) void {
     mod.addIncludePath(b.path("include"));
     mod.addIncludePath(b.path("src"));
     mod.addIncludePath(b.path("third_party"));
@@ -28,6 +30,9 @@ fn addCoreSources(b: *std.Build, mod: *std.Build.Module, include_host_miniaudio:
     flags.appendSlice(&core_cflags) catch @panic("OOM");
     if (is_windows_dll) {
         flags.append("-DPOCKIDSP_BUILDING_DLL=1") catch @panic("OOM");
+    }
+    if (tune_a53) {
+        flags.append("-mtune=cortex-a53") catch @panic("OOM");
     }
 
     const core_sources = [_][]const u8{
@@ -55,6 +60,9 @@ fn addCoreSources(b: *std.Build, mod: *std.Build.Module, include_host_miniaudio:
         hflags.appendSlice(&host_cflags) catch @panic("OOM");
         if (is_windows_dll) {
             hflags.append("-DPOCKIDSP_BUILDING_DLL=1") catch @panic("OOM");
+        }
+        if (tune_a53) {
+            hflags.append("-mtune=cortex-a53") catch @panic("OOM");
         }
         mod.addCSourceFile(.{
             .file = b.path("src/host_miniaudio.c"),
@@ -95,7 +103,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     const is_win = target.result.os.tag == .windows;
-    addCoreSources(b, host_mod, true, is_win);
+    addCoreSources(b, host_mod, true, is_win, false);
     const host_lib = b.addLibrary(.{
         .linkage = .dynamic,
         .name = "pockidsp",
@@ -112,7 +120,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = .ReleaseSafe,
     });
-    addCoreSources(b, test_mod, false, false);
+    addCoreSources(b, test_mod, false, false, false);
     test_mod.addCSourceFile(.{
         .file = b.path("tests/test_dsp.c"),
         .flags = &core_cflags,
@@ -135,7 +143,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = .ReleaseFast,
     });
-    addCoreSources(b, bench_mod, false, false);
+    addCoreSources(b, bench_mod, false, false, false);
     bench_mod.addCSourceFile(.{
         .file = b.path("tests/bench_dsp.c"),
         .flags = &core_cflags,
@@ -161,6 +169,7 @@ pub fn build(b: *std.Build) void {
         dir: []const u8,
         query: std.Target.Query,
         with_miniaudio: bool,
+        tune_a53: bool = false,
     };
 
     const targets = [_]CrossTarget{
@@ -173,6 +182,7 @@ pub fn build(b: *std.Build) void {
             .dir = "linux-aarch64",
             .query = .{ .cpu_arch = .aarch64, .os_tag = .linux, .abi = .gnu, .glibc_version = .{ .major = 2, .minor = 31, .patch = 0 } },
             .with_miniaudio = true,
+            .tune_a53 = true,
         },
         .{
             .dir = "windows-x64",
@@ -198,7 +208,7 @@ pub fn build(b: *std.Build) void {
             .optimize = .ReleaseFast,
             .strip = true,
         });
-        addCoreSources(b, m, ct.with_miniaudio, rt.result.os.tag == .windows);
+        addCoreSources(b, m, ct.with_miniaudio, rt.result.os.tag == .windows, ct.tune_a53);
         if (!ct.with_miniaudio) {
             m.addCSourceFile(.{
                 .file = b.path("src/host_stub.c"),
@@ -234,7 +244,7 @@ pub fn build(b: *std.Build) void {
         .strip = true,
         .pic = true,
     });
-    addCoreSources(b, android_mod, false, false);
+    addCoreSources(b, android_mod, false, false, false);
     android_mod.addCSourceFile(.{
         .file = b.path("src/host_stub.c"),
         .flags = &core_cflags,
@@ -264,7 +274,7 @@ pub fn build(b: *std.Build) void {
         .target = rg_target,
         .optimize = .ReleaseFast,
     });
-    addCoreSources(b, rg_bench_mod, false, false);
+    addCoreSources(b, rg_bench_mod, false, false, true);
     rg_bench_mod.addCSourceFile(.{
         .file = b.path("tests/bench_dsp.c"),
         .flags = &core_cflags,
@@ -280,15 +290,23 @@ pub fn build(b: *std.Build) void {
     libs_step.dependOn(&rg_inst.step);
 
     // WebAssembly freestanding core (zero imports, zero libc!)
+    // ReleaseFast + modern universally-supported WASM features (bulk-memory,
+    // nontrapping-fptoint, sign-ext) for 2-3x faster AudioWorklet DSP.
     const wasm_target = b.resolveTargetQuery(.{
         .cpu_arch = .wasm32,
         .os_tag = .freestanding,
+        .cpu_features_add = std.Target.wasm.featureSet(&.{
+            .bulk_memory,
+            .nontrapping_fptoint,
+            .sign_ext,
+        }),
     });
     const wasm_mod = b.createModule(.{
         .target = wasm_target,
-        .optimize = .ReleaseSmall,
+        .optimize = .ReleaseFast,
+        .strip = true,
     });
-    addCoreSources(b, wasm_mod, false, false);
+    addCoreSources(b, wasm_mod, false, false, false);
     wasm_mod.addCSourceFile(.{
         .file = b.path("src/wasm_exports.c"),
         .flags = &core_cflags,

@@ -49,6 +49,7 @@ local Modes = {
 
     newHold = 0.0,                       -- seconds the fresh-session combo has been held
     newFired = false,                    -- fired during this hold (once per hold)
+    menuHoldTime = 0.0,                  -- seconds MENU_HOLD has been active this press
 }
 
 local FACE = { "B", "A", "Y", "X" }
@@ -187,6 +188,11 @@ local function offerUndo()
     end
 end
 
+local BLOCKING_REC_MODES = {
+    MENU = true, NEW = true, ERASE = true, MENU_HOLD = true,
+    MIX = true, TRACK = true, TRANSPORT = true,
+}
+
 local function updateRecord()
     if Menu:isActive() then
         if Modes.arm then cancelCountIn() end
@@ -194,6 +200,10 @@ local function updateRecord()
     end
     updateCountIn()
     updateRecPass()
+    if BLOCKING_REC_MODES[Modes:resolve()] then
+        if Input.down.L2 or Input.pressed.L2 then Input.comboUsed.L2 = true end
+        return
+    end
     if Input.pressed.L2 then
         Modes.undoHint = 0
         Looper:beginRecordingTake()
@@ -246,14 +256,22 @@ function Modes:resolve()
     if d.L2 and d.R2 then return "ERASE" end
     if d.SELECT and d.START then
         -- On the Clock page a quick SELECT tap still changes track; only a
-        -- SELECT held past a tap counts towards the menu
-        local st, sl = Input.startHoldTime, Input.selectHoldTime
-        if st > sl and st >= self.TRANSPORT_HOLD and sl < self.TAP_MAX then return "TRANSPORT" end
+        -- SELECT held past a tap counts towards the menu. Once MENU_HOLD has
+        -- started, never let START crossing TRANSPORT_HOLD yank us into Clock.
+        if self.current == "TRANSPORT" and Input.selectHoldTime < self.TAP_MAX then
+            return "TRANSPORT"
+        end
         return "MENU_HOLD"
     end
     if d.SELECT and d.R2 then return "MIX" end
-    if d.SELECT and Input.selectHoldTime >= self.TRACK_HOLD then return "TRACK" end
-    if d.START and Input.startHoldTime >= self.TRANSPORT_HOLD then return "TRANSPORT" end
+    if d.SELECT and Input.selectHoldTime >= self.TRACK_HOLD
+            and (not Input.comboUsed.SELECT or self.current == "TRACK") then
+        return "TRACK"
+    end
+    if d.START and Input.startHoldTime >= self.TRANSPORT_HOLD
+            and (not Input.comboUsed.START or self.current == "TRANSPORT") then
+        return "TRANSPORT"
+    end
     if d.R2 then return "FX" end
     if d.L2 and not Input.comboUsed.L2 then return "REC_HOLD" end
     if Input.recLatched then return "REC_LATCH" end
@@ -337,15 +355,13 @@ function handlers.NEW(ctx, dt)
     return true
 end
 
--- Seconds SELECT and START have both been held
-local function menuHeld()
-    return math.min(Input.selectHoldTime, Input.startHoldTime)
-end
-
--- SELECT + START held: the menu opens once both have been down Menu.HOLD seconds
-function handlers.MENU_HOLD()
+-- SELECT + START held: the menu opens once MENU_HOLD has lasted Menu.HOLD seconds
+function handlers.MENU_HOLD(ctx, dt)
     Input.comboUsed.SELECT, Input.comboUsed.START = true, true
-    if menuHeld() >= Menu.HOLD then
+    if Modes.previous == "MENU_HOLD" then
+        Modes.menuHoldTime = Modes.menuHoldTime + (dt or 0)
+    end
+    if Modes.menuHoldTime >= Menu.HOLD then
         -- a swap previewed on the Track page is dropped, not applied
         Modes.trackPage.pending, Modes.trackPage.pendingSlot = nil, nil
         Modes.trackPage.picker, Modes.trackPage.previewIn = nil, nil
@@ -543,7 +559,7 @@ end
 
 function handlers.TRANSPORT(ctx, dt)
     Input.comboUsed.START = true
-    updateSelectTap()
+    updateSelectTap(true)
     local tIdx = Looper.activeTrack
     local lane = Looper.tracks[tIdx] and Looper.tracks[tIdx].isLane
 
@@ -603,12 +619,22 @@ end
 -- ---------------------------------------------------------------------------
 -- Taps and always-on combos (only when no page owns the frame)
 -- ---------------------------------------------------------------------------
-function updateSelectTap()
+function updateSelectTap(fromTransport)
     if not Input.released.SELECT then return end
     if not Input.comboUsed.SELECT and not Input.comboUsed.L2 and Input.selectHoldTime < Modes.TAP_MAX then
-        -- 1 -> 2 -> 3 -> 4 -> C (the chord lane) -> 1. In song mode the face
-        -- buttons on S reach the tracks, so SELECT goes home to S, and from S
-        -- to track C (the one track the face buttons don't reach).
+        -- 1 -> 2 -> 3 -> 4 -> C (the chord lane) -> 1.
+        -- On TRANSPORT (Clock page), always cycle through every track (1..4, C)
+        -- even in song mode so grid and swing on tracks 1-4 remain reachable.
+        if fromTransport then
+            if Song.page then
+                Song:leavePage(1)
+            else
+                Looper.activeTrack = (Looper.activeTrack % #Looper.tracks) + 1
+            end
+            return
+        end
+        -- In song mode the face buttons on S reach the tracks, so SELECT goes
+        -- home to S, and from S to track C (the one track the face buttons don't reach).
         if Song:isOn() then
             if Song.page then
                 Song:leavePage(Looper.LANE)
@@ -661,11 +687,13 @@ local function updateStartTap()
     Input.lastStartTapTime = now
 end
 
--- L2 + START: clear the active track
+-- L2 + START: clear the active track (ignored on the S page so it never
+-- silently clears a hidden track with no undo)
 local function updateClearCombo()
     if Input.down.L2 and Input.pressed.START then
-        Looper:clearTrack(Looper.activeTrack)
         Input.comboUsed.L2, Input.comboUsed.START = true, true
+        if Song.page then return true end
+        Looper:clearTrack(Looper.activeTrack)
         return true
     end
     return false
@@ -674,14 +702,16 @@ end
 -- ---------------------------------------------------------------------------
 -- Frame entry point
 -- ---------------------------------------------------------------------------
--- Apply a previewed instrument swap once SELECT is let go
+-- Apply a previewed instrument swap once SELECT is let go cleanly from TRACK
 local function applyPendingSwap()
     local page = Modes.trackPage
     if page.pending and Input.released.SELECT then
-        Instruments:swapTrackInstrument(page.pendingSlot, page.pending)
+        if Modes.current == "TRACK" and not Input.down.START and not Input.down.R2 then
+            Instruments:swapTrackInstrument(page.pendingSlot, page.pending)
+            page.row = 1
+        end
         page.pending, page.pendingSlot = nil, nil
         page.picker, page.previewIn = nil, nil
-        page.row = 1
     end
 end
 
@@ -695,6 +725,18 @@ function Modes:update(dt)
 
     self.previous = self.current
     self.current = self:resolve()
+    if self.current ~= "TRACK" and self.trackPage.pending then
+        -- Leaving TRACK for MENU_HOLD, MIX, NEW, etc. cancels any previewed swap
+        self.trackPage.pending, self.trackPage.pendingSlot = nil, nil
+        self.trackPage.picker, self.trackPage.previewIn = nil, nil
+    end
+    if self.current == "MENU_HOLD" and self.previous ~= "MENU_HOLD" then
+        self.menuHoldFrom = self.previous
+        self.menuHoldTime = 0.0
+    elseif self.current ~= "MENU_HOLD" then
+        self.menuHoldFrom = nil
+        self.menuHoldTime = 0.0
+    end
 
     -- A quick SELECT + START tap (let go before the menu opens): to S
     if self.previous == "MENU_HOLD" and self.current ~= "MENU_HOLD"

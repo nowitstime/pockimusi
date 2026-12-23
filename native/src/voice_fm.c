@@ -124,6 +124,8 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
                     }
                 } else if (dec_coef > 0.0f && env > sus) {
                     env += (sus - env) * dec_coef;
+                } else if (env < sus) {
+                    env = pocki_minf(sus, env + dt * 125.0f);
                 }
             } else {
                 env -= rel_from * rel_step;
@@ -224,6 +226,8 @@ void pocki_fm_render_voice(PockiVoice *v, float *bl, float *br, uint32_t frames,
             if (stage == ENV_ATTACK) {
                 env += atk_step;
                 if (env >= 1.0f) { env = 1.0f; stage = ENV_SUSTAIN; }
+            } else if (stage == ENV_SUSTAIN) {
+                if (env < 1.0f) env = pocki_minf(1.0f, env + dt * 125.0f);
             } else if (stage == ENV_RELEASE) {
                 env -= rel_from * rel_step;
                 if (env <= 0.0002f) { env = 0.0f; v->kind = VOICE_OFF; break; }

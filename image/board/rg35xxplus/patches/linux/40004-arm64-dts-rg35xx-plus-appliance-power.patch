@@ -1,0 +1,92 @@
+From: Pockimusi appliance image
+Subject: [PATCH] arm64: dts: allwinner: rg35xx-plus: appliance power optimizations
+
+Trim unused handheld peripherals and add lower Mali-G31 GPU OPPs for the
+dedicated Pockimusi appliance image:
+
+- Disable RTL8821CS Wi-Fi SDIO (&mmc1, removing keep-power-in-suspend),
+  &wifi_pwrseq, and Bluetooth (&uart1) so the wireless radio rails stay
+  powered off (including during s2idle sleep).
+- Disable HDMI (&hdmi) and the second SD card slot controller (&mmc2) to
+  eliminate unused clocks, probing, and card-detect polling (reg_vcc3v3_mmc2
+  stays always-on per patch 20159 to avoid back-powering an inserted card).
+- Keep aldo4 ("avcc", 1.8 V) always on. Its only consumers were Wi-Fi
+  (mmc1 vqmmc) and the PG pins of Wi-Fi/Bluetooth (vcc-pg); with those
+  disabled, regulator late cleanup switched it off about 30 s after boot
+  and the handheld went to a black screen and hung, also in USB-drive mode.
+- Add 216 MHz and 312 MHz @ 0.90 V OPPs to gpu_opp_table so Panfrost devfreq
+  can clock down below 420 MHz when idle or throttled.
+---
+--- a/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-2024.dts
++++ b/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-2024.dts
+@@ -252,6 +252,14 @@
+ 	gpu_opp_table: opp-table-1 {
+ 		compatible = "operating-points-v2";
+ 
++		opp-216000000 {
++			opp-hz = /bits/ 64 <216000000>;
++			opp-microvolt = <900000>;
++		};
++		opp-312000000 {
++			opp-hz = /bits/ 64 <312000000>;
++			opp-microvolt = <900000>;
++		};
+ 		opp-420000000 {
+ 			opp-hz = /bits/ 64 <420000000>;
+ 			opp-microvolt = <900000>;
+@@ -330,7 +338,7 @@
+ 
+ &hdmi {
+ 	// hvcc-supply = <&reg_aldo1>;
+-	status = "okay";
++	status = "disabled";
+ };
+ 
+ &hdmi_out {
+@@ -351,10 +359,9 @@
+ &mmc1 {
+ 	vmmc-supply = <&reg_cldo4>;
+ 	vqmmc-supply = <&reg_aldo4>;
+-	keep-power-in-suspend;
+ 	bus-width = <4>;
+ 	non-removable;
+-	status = "okay";
++	status = "disabled";
+ };
+ 
+ &mmc2 {
+@@ -455,6 +462,7 @@
+ 			};
+ 
+ 			reg_aldo4: aldo4 {
++				regulator-always-on;
+ 				regulator-min-microvolt = <1800000>;
+ 				regulator-max-microvolt = <1800000>;
+ 				regulator-name = "avcc";
+--- a/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-plus.dts
++++ b/arch/arm64/boot/dts/allwinner/sun50i-h700-anbernic-rg35xx-plus.dts
+@@ -23,6 +23,7 @@
+ 		pinctrl-names = "default";
+ 		post-power-on-delay-ms = <200>;
+ 		reset-gpios = <&pio 6 18 GPIO_ACTIVE_LOW>; /* PG18 */
++		status = "disabled";
+ 	};
+ };
+ 
+@@ -51,7 +52,7 @@
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&uart1_pins>, <&uart1_rts_cts_pins>;
+ 	uart-has-rtscts;
+-	status = "okay";
++	status = "disabled";
+ 
+ 	bluetooth {
+ 		compatible = "realtek,rtl8821cs-bt", "realtek,rtl8723bs-bt";
+@@ -60,3 +61,7 @@
+ 		host-wake-gpios = <&pio 6 16 GPIO_ACTIVE_HIGH>; /* PG16 */
+ 	};
+ };
++
++&mmc2 {
++	status = "disabled";
++};

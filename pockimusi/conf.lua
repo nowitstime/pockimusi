@@ -1,6 +1,11 @@
 -- Pockimusi — LÖVE (Love2D 11.x) Configuration
 -- Target: Anbernic RG35XX Plus (640x480 4:3 IPS) & Desktop PC
 
+-- Log lines reach logs/pockimusi.txt as they're printed, so the updater page
+-- can copy the log while the game runs. C only honours setvbuf before the
+-- first output, and the first print happens below, so this must stay first.
+if io and io.stdout and io.stdout.setvbuf then io.stdout:setvbuf("line") end
+
 -- Boot timeline (src/boottime.lua): the device's uptime when LÖVE first runs
 -- Lua, and again when love.conf is done (the window opens after that)
 local function uptimeNow()
@@ -41,6 +46,38 @@ local function fileExists(path)
     return false
 end
 
+local cachedDisplayTxt, cachedDisplayDir, displayTxtRead = nil, nil, false
+local function readDisplayTxt()
+    if displayTxtRead then return cachedDisplayTxt, cachedDisplayDir end
+    displayTxtRead = true
+    local getenv = os and os.getenv
+    if not (getenv and io and io.open) then return nil, nil end
+    local xdg, home, appdata = getenv("XDG_DATA_HOME"), getenv("HOME"), getenv("APPDATA")
+    local dirs = {}
+    if xdg and xdg ~= "" then
+        dirs[#dirs + 1] = xdg .. "/love/pockimusi"
+        dirs[#dirs + 1] = xdg .. "/pockimusi"
+    end
+    if home and home ~= "" then
+        dirs[#dirs + 1] = home .. "/.local/share/love/pockimusi"
+        dirs[#dirs + 1] = home .. "/.local/share/pockimusi"
+        dirs[#dirs + 1] = home .. "/Library/Application Support/LOVE/pockimusi"
+    end
+    if appdata and appdata ~= "" then
+        dirs[#dirs + 1] = appdata .. "/LOVE/pockimusi"
+    end
+    for _, dir in ipairs(dirs) do
+        local f = io.open(dir .. "/display.txt", "rb")
+        if f then
+            cachedDisplayTxt = f:read("*a")
+            f:close()
+            cachedDisplayDir = dir
+            break
+        end
+    end
+    return cachedDisplayTxt, cachedDisplayDir
+end
+
 local function wantsNativeMiniaudio()
     if not (os and os.getenv and io and io.open) then return false end
     if not (jit and jit.os == "Linux") then return false end
@@ -59,16 +96,7 @@ local function wantsNativeMiniaudio()
         saveDirs[#saveDirs + 1] = home .. "/.local/share/pockimusi"
     end
 
-    local text, foundSaveDir = nil, nil
-    for _, dir in ipairs(saveDirs) do
-        local f = io.open(dir .. "/display.txt", "rb")
-        if f then
-            text = f:read("*a")
-            f:close()
-            foundSaveDir = dir
-            break
-        end
-    end
+    local text, foundSaveDir = readDisplayTxt()
     text = text or ""
     if text:match("audio_v2=0") then return false end            -- the player chose v1
     if text:match("audio_shim=QUEUEABLE") then return false end  -- v2 through OpenAL
@@ -105,30 +133,18 @@ local function wantsNativeMiniaudio()
     return false
 end
 
--- Window MSAA: 4x smooths shape edges on desktops and phones. On a Linux
--- handheld (started by its launcher, which sets POCKIMUSI_UP0) the small GPU
--- pays for every edge sample and the resolve each frame, so it is off there.
--- display.txt "msaa=0|2|4" picks it anywhere.
+-- Window MSAA: 2x on the handheld (cuts Mali-G31 sample/fragment work in half
+-- while staying crisp on the 3.5" 640x480 IPS), 4x on desktop.
+-- display.txt "msaa=0|2|4" overrides it anywhere.
 local function windowMSAA()
-    local getenv = os and os.getenv
-    if getenv and io and io.open then
-        local xdg, home = getenv("XDG_DATA_HOME"), getenv("HOME")
-        local files = {}
-        if xdg and xdg ~= "" then files[#files + 1] = xdg .. "/love/pockimusi/display.txt" end
-        if home and home ~= "" then files[#files + 1] = home .. "/.local/share/love/pockimusi/display.txt" end
-        for _, path in ipairs(files) do
-            local f = io.open(path, "rb")
-            if f then
-                local n = tonumber((f:read("*a") or ""):match("msaa=(%d+)") or "")
-                f:close()
-                if n then return n end
-                break
-            end
-        end
+    local text = readDisplayTxt()
+    if text then
+        local n = tonumber(text:match("msaa=(%d+)") or "")
+        if n then return n end
     end
-    if jit and jit.os == "Linux" and os and os.getenv and os.getenv("POCKIMUSI_UP0")
-        and not (os.getenv("ANDROID_ROOT") or os.getenv("ANDROID_DATA")) then
-        return 0
+    local getenv = os and os.getenv
+    if getenv and (getenv("POCKIMUSI_UP0") or "") ~= "" then
+        return 2
     end
     return 4
 end

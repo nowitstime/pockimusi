@@ -1,14 +1,19 @@
 /*
- * pocki-powerd: the hardware keys and the battery for the Pockimusi image.
+ * pocki-powerd: the hardware keys, sleep/dimming and battery for Pockimusi.
  *
- *   Power key (PMIC), held  save and turn off: SIGTERM to LÖVE (Pockimusi
+ *   Power key, short tap    sleep (s2idle "freeze", backlight & amp off;
+ *   (< 0.5 s)               30 min RTC wakealarm cleanly powers off if idle)
+ *   Power key, held         save and turn off: SIGTERM to LÖVE (Pockimusi
  *   for 0.5 s               saves on quit), wait up to 5 s, then PID 1 powers off
- *   Volume +/-              speaker/headphone level (ALSA "Line Out")
- *   Menu + volume +/-       screen brightness
+ *   Volume +/-              speaker/headphone level (ALSA "Line Out"), and
+ *                           a USB sound card's level when one is plugged in
+ *   Menu + volume +/-       screen brightness (5% steps <=30%, 10% above)
+ *   60 s idle               auto-dim screen to 10% (restores on any key)
  *   Battery <= 3 %, not     same as the power key
  *   charging
  *
  *   Headphones in/out       speaker off/on (ALSA "Speaker" pin switch)
+ *   USB audio hotplug       watched via Linux inotify on /dev/snd (0 idle poll)
  *
  * Volume and brightness repeat while held (in software if the kernel doesn't
  * auto-repeat), and every change is written to /run/pocki-osd for Pockimusi's
@@ -41,12 +46,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
 #include <sys/reboot.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
-#define MAX_DEV 16
+#define MAX_DEV 18
 #define BACKLIGHT "/sys/class/backlight/backlight"
 #define BATTERY "/sys/class/power_supply/battery"
 #define VOL_CTL "Line Out"
@@ -54,15 +62,29 @@
 #define LOW_BATTERY 3       /* percent */
 #define SPK_CTL "Speaker"   /* speaker pin switch, off while headphones are in */
 
+#define IDLE_DIM_MS 60000LL         /* auto-dim backlight after 60 s idle */
+#define IDLE_DIM_BRIGHTNESS 10      /* percent while dimmed */
+#define SLEEP_AUTO_OFF_SEC 1800LL   /* auto-poweroff after 30 min in s2idle */
+#define BATTERY_POLL_MS 30000LL     /* battery check cadence */
+#define LOG_PERSIST_MS 60000LL      /* copy changed live logs to the card */
+#define SAVE_DEBOUNCE_MS 3000LL     /* coalesce rapid vol/brightness writes */
+#define USB_SETTLE_MS 1000LL        /* follow-up scan after /dev/snd event */
+
 static const char *data_dir = "/mnt/POCKIMUSI";
 static int volume = 24;      /* 0..VOL_MAX */
-static int brightness = 60;  /* percent */
+static int brightness = 45;  /* percent (default 45% for handheld battery) */
 static int menu_down;
 static int dirty;
+static int dimmed;
+static int sleep_requested;
+static int hp_fd = -1;       /* Headphone Jack input fd, for resume re-check */
+static int snd_inotify_fd = -1;
 static snd_mixer_t *mixer;
+static snd_mixer_t *usb_mixer;   /* a USB sound card's mixer, or NULL */
+static int usb_card = -1;        /* its card number */
 static unsigned osd_seq;
 
-/* hold-to-repeat for the volume keys, and the power key hold */
+/* hold-to-repeat for the volume keys, power hold, idle dimming & timers */
 #define REPEAT_DELAY_MS 400
 #define REPEAT_RATE_MS 100
 #define POWER_HOLD_MS 500
@@ -70,6 +92,12 @@ static int held_key;                 /* KEY_VOLUMEUP/DOWN being held, or 0 */
 static long long held_next;          /* when the next software repeat is due */
 static int kernel_repeats;           /* the kernel sent value=2: no software repeat */
 static long long power_down_at;      /* when the power key went down, or 0 */
+static long long last_activity_ms;   /* last key/input event (for 60 s auto-dim) */
+static long long woke_at_ms;         /* last s2idle resume (debounce bouncy power wake) */
+static long long last_change_ms;     /* last vol/brightness change (for save debounce) */
+static long long last_battery_ms;    /* last battery check */
+static long long last_log_copy_ms;   /* last copy of /run/logs to the card */
+static long long usb_settle_at;      /* deferred USB card re-check, or 0 */
 
 static long long now_ms(void)
 {
@@ -106,15 +134,50 @@ static void read_str(const char *path, char *out, size_t len)
 	}
 }
 
+static long long boottime_sec(void)
+{
+	struct timespec ts;
+	if (clock_gettime(CLOCK_BOOTTIME, &ts) == 0)
+		return (long long)ts.tv_sec;
+	return (long long)time(NULL);
+}
+
+static long long read_ll(const char *path, long long fallback)
+{
+	char buf[48];
+	int fd = open(path, O_RDONLY | O_CLOEXEC), n;
+	if (fd < 0)
+		return fallback;
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0)
+		return fallback;
+	buf[n] = 0;
+	return strtoll(buf, NULL, 10);
+}
+
+static int write_str(const char *path, const char *s)
+{
+	int fd = open(path, O_WRONLY | O_CLOEXEC);
+	size_t len = strlen(s);
+	ssize_t n;
+	if (fd < 0)
+		return -1;
+	n = write(fd, s, len);
+	close(fd);
+	return n == (ssize_t)len ? 0 : -1;
+}
+
+static int write_ll(const char *path, long long v)
+{
+	char buf[48];
+	snprintf(buf, sizeof(buf), "%lld\n", v);
+	return write_str(path, buf);
+}
+
 static void write_int(const char *path, int v)
 {
-	char buf[32];
-	int fd = open(path, O_WRONLY | O_CLOEXEC), n;
-	if (fd < 0)
-		return;
-	n = snprintf(buf, sizeof(buf), "%d\n", v);
-	if (write(fd, buf, n) < 0) { /* nothing to do */ }
-	close(fd);
+	write_ll(path, v);
 }
 
 static snd_mixer_elem_t *mixer_elem(const char *name)
@@ -137,6 +200,28 @@ static snd_mixer_elem_t *mixer_elem(const char *name)
 	return snd_mixer_find_selem(mixer, sid);
 }
 
+static void apply_usb_volume(void);
+
+/* Unmute DAC / Speaker / Line Out and set DAC to 100% directly via libasound,
+ * avoiding 4 boot-time amixer forks in pocki-init. */
+static void init_codec_mixer(void)
+{
+	static const char *const unmute_ctls[] = { "DAC", SPK_CTL, VOL_CTL };
+	snd_mixer_elem_t *e;
+	long lo, hi;
+	size_t i;
+	for (i = 0; i < sizeof(unmute_ctls) / sizeof(unmute_ctls[0]); i++) {
+		e = mixer_elem(unmute_ctls[i]);
+		if (e && snd_mixer_selem_has_playback_switch(e))
+			snd_mixer_selem_set_playback_switch_all(e, 1);
+	}
+	e = mixer_elem("DAC");
+	if (e && snd_mixer_selem_has_playback_volume(e) &&
+	    snd_mixer_selem_get_playback_volume_range(e, &lo, &hi) == 0) {
+		snd_mixer_selem_set_playback_volume_all(e, hi);
+	}
+}
+
 static void apply_volume(void)
 {
 	snd_mixer_elem_t *e = mixer_elem(VOL_CTL);
@@ -145,6 +230,123 @@ static void apply_volume(void)
 	snd_mixer_selem_set_playback_volume_all(e, volume);
 	if (snd_mixer_selem_has_playback_switch(e))
 		snd_mixer_selem_set_playback_switch_all(e, volume > 0);
+	apply_usb_volume();
+}
+
+/* The first USB sound card (USB-C headphones/adapter), or -1. Pockimusi
+ * plays through it when there is one (POCKIDSP_PREFER_USB). */
+static int find_usb_card(void)
+{
+	char path[64];
+	int c;
+	for (c = 0; c < 8; c++) {
+		snprintf(path, sizeof(path), "/proc/asound/card%d/usbid", c);
+		if (access(path, F_OK) == 0)
+			return c;
+	}
+	return -1;
+}
+
+/* Its playback volume: the first control with its own playback volume
+ * ("PCM", "Headset", "Headphone"...); skips "Sidetone" (mic monitoring) */
+static snd_mixer_elem_t *usb_volume_elem(void)
+{
+	snd_mixer_elem_t *e;
+	if (!usb_mixer)
+		return NULL;
+	for (e = snd_mixer_first_elem(usb_mixer); e; e = snd_mixer_elem_next(e)) {
+		if (!snd_mixer_selem_is_active(e) ||
+		    !snd_mixer_selem_has_playback_volume(e) ||
+		    snd_mixer_selem_has_common_volume(e) ||
+		    strstr(snd_mixer_selem_get_name(e), "Sidetone"))
+			continue;
+		return e;
+	}
+	return NULL;
+}
+
+/* Same curve as the codec's Line Out: 1.5 dB a step, top step 0 dB */
+static void apply_usb_volume(void)
+{
+	snd_mixer_elem_t *e = usb_volume_elem();
+	long lo, hi;
+	int has_sw;
+	if (!e)
+		return;
+	has_sw = snd_mixer_selem_has_playback_switch(e);
+	if (volume == 0 && !has_sw &&
+	    snd_mixer_selem_get_playback_volume_range(e, &lo, &hi) == 0) {
+		snd_mixer_selem_set_playback_volume_all(e, lo);
+	} else if (snd_mixer_selem_set_playback_dB_all(e, (long)(volume - VOL_MAX) * 150, -1) < 0 &&
+	    snd_mixer_selem_get_playback_volume_range(e, &lo, &hi) == 0) {
+		snd_mixer_selem_set_playback_volume_all(e, lo + (hi - lo) * volume / VOL_MAX);
+	}
+	if (has_sw)
+		snd_mixer_selem_set_playback_switch_all(e, volume > 0);
+}
+
+/* Called often: notices a USB card coming and going, and sets its level */
+static void check_usb_card(void)
+{
+	char name[16];
+	int c = find_usb_card();
+	if (c == usb_card)
+		return;
+	if (usb_mixer) {
+		snd_mixer_close(usb_mixer);
+		usb_mixer = NULL;
+	}
+	usb_card = c;
+	if (c < 0) {
+		fprintf(stderr, "pocki-powerd: USB sound card gone\n");
+		return;
+	}
+	snprintf(name, sizeof(name), "hw:%d", c);
+	if (snd_mixer_open(&usb_mixer, 0) < 0)
+		return;
+	if (snd_mixer_attach(usb_mixer, name) < 0 ||
+	    snd_mixer_selem_register(usb_mixer, NULL, NULL) < 0 ||
+	    snd_mixer_load(usb_mixer) < 0) {
+		snd_mixer_close(usb_mixer);
+		usb_mixer = NULL;
+		usb_card = -1;   /* try again next time (the card may still be settling) */
+		return;
+	}
+	fprintf(stderr, "pocki-powerd: USB sound card %d, volume control '%s'\n", c,
+		usb_volume_elem() ? snd_mixer_selem_get_name(usb_volume_elem()) : "(none)");
+	apply_usb_volume();
+}
+
+static void set_speaker_enabled(int enabled)
+{
+	snd_mixer_elem_t *e = mixer_elem(SPK_CTL);
+	if (e && snd_mixer_selem_has_playback_switch(e))
+		snd_mixer_selem_set_playback_switch_all(e, enabled ? 1 : 0);
+}
+
+static void set_switch(const char *name, int on)
+{
+	snd_mixer_elem_t *e = mixer_elem(name);
+	if (e && snd_mixer_selem_has_playback_switch(e))
+		snd_mixer_selem_set_playback_switch_all(e, on ? 1 : 0);
+}
+
+static int read_headphones_inserted(int fd);
+
+/* Mute (1) the whole codec path for sleep, or (0) put it back as it was:
+ * DAC on, Line Out on unless the volume is 0, Speaker off while headphones
+ * are in. */
+static void set_codec_muted(int muted)
+{
+	if (muted) {
+		set_switch("DAC", 0);
+		set_switch(VOL_CTL, 0);
+		set_switch(SPK_CTL, 0);
+		return;
+	}
+	set_switch("DAC", 1);
+	apply_volume();
+	set_speaker_enabled(!read_headphones_inserted(hp_fd));
 }
 
 /* Headphones in: turn the "Speaker" pin off. The codec then drops the
@@ -152,10 +354,8 @@ static void apply_volume(void)
  * keeps the jack's supply, cldo1, on; without it the jack went silent). */
 static void apply_speaker(int headphones)
 {
-	snd_mixer_elem_t *e = mixer_elem(SPK_CTL);
 	fprintf(stderr, "pocki-powerd: headphones %s\n", headphones ? "in" : "out");
-	if (e && snd_mixer_selem_has_playback_switch(e))
-		snd_mixer_selem_set_playback_switch_all(e, !headphones);
+	set_speaker_enabled(!headphones);
 }
 
 /* Pockimusi polls this to show its volume/brightness pop-up */
@@ -173,11 +373,16 @@ static void write_osd(const char *kind, int value, int max, int muted)
 	rename("/run/pocki-osd.tmp", "/run/pocki-osd");
 }
 
-static void apply_brightness(void)
+static void apply_brightness_level(int pct)
 {
 	int max = read_int(BACKLIGHT "/max_brightness", 0);
 	if (max > 0)
-		write_int(BACKLIGHT "/brightness", max * brightness / 100);
+		write_int(BACKLIGHT "/brightness", max * pct / 100);
+}
+
+static void apply_brightness(void)
+{
+	apply_brightness_level(brightness);
 }
 
 static void settings_path(char *out, size_t len)
@@ -222,7 +427,7 @@ static void save_settings(void)
 	dirty = 0;
 }
 
-static pid_t find_love(void)
+static pid_t find_proc(const char *name)
 {
 	DIR *d = opendir("/proc");
 	struct dirent *e;
@@ -236,7 +441,7 @@ static pid_t find_love(void)
 			continue;
 		snprintf(path, sizeof(path), "/proc/%d/comm", pid);
 		read_str(path, comm, sizeof(comm));
-		if (strcmp(comm, "love") == 0) {
+		if (strcmp(comm, name) == 0) {
 			found = pid;
 			break;
 		}
@@ -245,9 +450,57 @@ static pid_t find_love(void)
 	return found;
 }
 
+static pid_t find_love(void)
+{
+	return find_proc("love");
+}
+
+/* Live logs sit in tmpfs (/run/logs, see pocki-init). Copy them to the data
+ * partition (only the files that changed since the last copy) and fsync them,
+ * so a hard freeze or a hang in sleep still leaves the last minute of logs on
+ * the card instead of losing the whole session. Best effort. */
+static void copy_live_logs(void)
+{
+	char src[320], dst[320], buf[4096];
+	DIR *d = opendir("/run/logs");
+	struct dirent *e;
+	if (!d || !data_dir || !*data_dir) {
+		if (d)
+			closedir(d);
+		return;
+	}
+	while ((e = readdir(d))) {
+		struct stat ss, ds;
+		int in, out;
+		ssize_t r;
+		if (e->d_name[0] == '.')
+			continue;
+		snprintf(src, sizeof(src), "/run/logs/%s", e->d_name);
+		snprintf(dst, sizeof(dst), "%s/logs/%s", data_dir, e->d_name);
+		if (stat(src, &ss) != 0 || !S_ISREG(ss.st_mode))
+			continue;
+		if (stat(dst, &ds) == 0 && ds.st_size == ss.st_size &&
+		    ds.st_mtime >= ss.st_mtime)
+			continue;   /* unchanged since the last copy */
+		in = open(src, O_RDONLY | O_CLOEXEC);
+		if (in < 0)
+			continue;
+		out = open(dst, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+		if (out >= 0) {
+			while ((r = read(in, buf, sizeof(buf))) > 0)
+				if (write(out, buf, (size_t)r) != r)
+					break;
+			fsync(out);
+			close(out);
+		}
+		close(in);
+	}
+	closedir(d);
+}
+
 static void shutdown_now(const char *why)
 {
-	pid_t love;
+	pid_t love, usbd;
 	int i, fd;
 	fprintf(stderr, "pocki-powerd: %s, turning off\n", why);
 	/* tell PID 1 to turn off once LÖVE is gone, not to treat it as a crash */
@@ -255,10 +508,44 @@ static void shutdown_now(const char *why)
 	if (fd >= 0)
 		close(fd);
 	save_settings();
+	/* If the web updater is mid-COMMIT, wait for /run/pocki-hold to clear
+	 * before stopping daemons or cutting power. */
+	for (i = 0; i < 300 && access("/run/pocki-hold", F_OK) == 0; i++)
+		usleep(100000);
 	love = find_love();
 	if (love <= 0) {
-		/* nothing for PID 1 to wait on: turn off here */
+		/* Brief grace pause in case pocki-init is mid-restart or already
+		 * handling /run/poweroff. */
+		usleep(500000);
+		love = find_love();
+	}
+	if (love <= 0) {
+		/* Nothing for PID 1 to wait on: stop pocki-usbd directly, release
+		 * our own log FDs on data_dir, cleanly unmount FAT32, and power off. */
+		usbd = find_proc("pocki-usbd");
+		if (usbd > 0) {
+			kill(usbd, SIGTERM);
+			for (i = 0; i < 10 && kill(usbd, 0) == 0; i++)
+				usleep(50000);
+			if (kill(usbd, 0) == 0) {
+				kill(usbd, SIGKILL);
+				usleep(50000);
+			}
+		}
+		if (chdir("/") != 0) { /* best effort */ }
+		fd = open("/dev/null", O_RDWR);
+		if (fd >= 0) {
+			dup2(fd, STDOUT_FILENO);
+			dup2(fd, STDERR_FILENO);
+			if (fd > STDERR_FILENO)
+				close(fd);
+		}
+		copy_live_logs();
 		sync();
+		if (data_dir && *data_dir) {
+			if (umount(data_dir) != 0)
+				mount(NULL, data_dir, NULL, MS_REMOUNT | MS_RDONLY, NULL);
+		}
 		reboot(LINUX_REBOOT_CMD_POWER_OFF);
 		_exit(0);
 	}
@@ -309,13 +596,125 @@ static void check_battery(void)
 		shutdown_now("battery low");
 }
 
+static int read_headphones_inserted(int fd)
+{
+	unsigned long sw[(SW_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = { 0 };
+	if (fd < 0)
+		return 0;
+	if (ioctl(fd, EVIOCGSW(sizeof(sw)), sw) < 0)
+		return 0;
+	return (sw[SW_HEADPHONE_INSERT / (8 * sizeof(long))] >>
+		(SW_HEADPHONE_INSERT % (8 * sizeof(long)))) & 1;
+}
+
+/* Prefer Allwinner SoC RTC (rtc1) which has a direct wakeup IRQ; fall back to rtc0 */
+static int find_wake_rtc(char *dir, size_t len)
+{
+	static const char *const devs[] = { "/sys/class/rtc/rtc1", "/sys/class/rtc/rtc0" };
+	char probe[96];
+	size_t i;
+	for (i = 0; i < sizeof(devs) / sizeof(devs[0]); i++) {
+		snprintf(probe, sizeof(probe), "%s/wakealarm", devs[i]);
+		if (access(probe, W_OK) == 0) {
+			snprintf(dir, len, "%s", devs[i]);
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* Short Power tap: enter s2idle ("freeze") with backlight & amp off, waking on
+ * next Power tap (patch 20157 suppresses the wake key press) or cleanly powering
+ * off after SLEEP_AUTO_OFF_SEC via RTC wakealarm if left unattended on battery. */
+static void enter_sleep(void)
+{
+	char rtc_dir[64], alarm_path[96], epoch_path[96];
+	int alarm_set = 0;
+	long long t_before, t_after;
+
+	if (access("/run/pocki-hold", F_OK) == 0) {
+		fprintf(stderr, "pocki-powerd: updater busy, skipping sleep\n");
+		return;
+	}
+	/* Screen off and sound muted first, before anything that can take time
+	 * (the sync below, then the kernel freezing tasks). Once the audio thread
+	 * is frozen the codec's DMA keeps replaying the last buffer until the
+	 * device suspends, which was a loud buzz for about half a second, and the
+	 * app's frozen last frame stayed on screen meanwhile. Muting the DAC and
+	 * Line Out silences the jack too, not only the speaker. */
+	apply_brightness_level(0);
+	set_codec_muted(1);
+	fprintf(stderr, "pocki-powerd: entering s2idle sleep\n");
+	fflush(stderr);
+	save_settings();
+	copy_live_logs();   /* a hang in sleep or resume still leaves these */
+	sync();
+	write_str("/sys/power/pm_async", "0\n");
+
+	for (;;) {
+		alarm_set = 0;
+		if (find_wake_rtc(rtc_dir, sizeof(rtc_dir))) {
+			snprintf(epoch_path, sizeof(epoch_path), "%s/since_epoch", rtc_dir);
+			snprintf(alarm_path, sizeof(alarm_path), "%s/wakealarm", rtc_dir);
+			long long now_rtc = read_ll(epoch_path, -1);
+			if (now_rtc >= 0) {
+				write_ll(alarm_path, 0);
+				if (write_ll(alarm_path, now_rtc + SLEEP_AUTO_OFF_SEC) == 0)
+					alarm_set = 1;
+			}
+		}
+
+		t_before = boottime_sec();
+		if (write_str("/sys/power/state", "freeze\n") < 0)
+			fprintf(stderr, "pocki-powerd: freeze failed: %s\n", strerror(errno));
+		t_after = boottime_sec();
+
+		if (alarm_set)
+			write_ll(alarm_path, 0);
+
+		/* Woken by the user (or the freeze failed): resume normally */
+		if (!alarm_set || (t_after - t_before) < (SLEEP_AUTO_OFF_SEC - 10))
+			break;
+		/* Woken by the 30 min alarm: power off on battery; on a charger the
+		 * user never woke it, so go straight back to sleep instead of leaving
+		 * the screen on until it is unplugged */
+		if (!external_power())
+			shutdown_now("sleep timeout");
+		fprintf(stderr, "pocki-powerd: sleep alarm on external power, sleeping again\n");
+	}
+
+	fprintf(stderr, "pocki-powerd: woke after %lld s\n", t_after - t_before);
+	fflush(stderr);
+	last_log_copy_ms = 0;   /* copy on the next loop, with the wake line */
+	dimmed = 0;
+	sleep_requested = 0;
+	power_down_at = 0;
+	held_key = 0;
+	last_activity_ms = now_ms();
+	woke_at_ms = last_activity_ms;
+	apply_brightness();
+	set_codec_muted(0);
+	check_usb_card();
+}
+
+static void note_activity(void)
+{
+	last_activity_ms = now_ms();
+	if (dimmed) {
+		dimmed = 0;
+		apply_brightness();
+	}
+}
+
 static void step_volume_or_brightness(int up)
 {
 	osd_seq++;
 	if (menu_down) {
-		brightness += up ? 10 : -10;
+		int step = (brightness < 30 || (!up && brightness == 30)) ? 5 : 10;
+		brightness += up ? step : -step;
 		if (brightness < 5) brightness = 5;
 		if (brightness > 100) brightness = 100;
+		dimmed = 0;
 		apply_brightness();
 		write_osd("brightness", brightness, 100, 0);
 	} else {
@@ -326,17 +725,27 @@ static void step_volume_or_brightness(int up)
 		write_osd("volume", volume, VOL_MAX, volume == 0);
 	}
 	dirty = 1;
+	last_change_ms = now_ms();
 }
 
 static void on_key(int code, int value)
 {
+	if (value != 0)
+		note_activity();
 	switch (code) {
 	case BTN_MODE:
 		menu_down = value != 0;
 		break;
 	case KEY_POWER:
-		/* act once it has been held POWER_HOLD_MS (see the poll loop) */
-		power_down_at = value == 1 ? now_ms() : (value == 0 ? 0 : power_down_at);
+		if (value == 1) {
+			power_down_at = now_ms();
+		} else if (value == 0) {
+			long long now = now_ms();
+			if (power_down_at && (now - power_down_at) < POWER_HOLD_MS &&
+			    (!woke_at_ms || (now - woke_at_ms) >= 500))
+				sleep_requested = 1;
+			power_down_at = 0;
+		}
 		break;
 	case KEY_VOLUMEUP:
 	case KEY_VOLUMEDOWN:
@@ -354,16 +763,24 @@ static void on_key(int code, int value)
 	}
 }
 
-/* ms until the next timed thing (software repeat, power hold), or -1 */
+/* ms until the next timed event (repeat, power hold, save, USB settle, idle dim, battery) */
 static int next_timeout(void)
 {
-	long long now = now_ms(), due = -1;
-	if (held_key && !kernel_repeats)
+	long long now = now_ms(), due = last_battery_ms + BATTERY_POLL_MS;
+	if (held_key && !kernel_repeats && held_next < due)
 		due = held_next;
-	if (power_down_at && (due < 0 || power_down_at + POWER_HOLD_MS < due))
+	if (power_down_at && power_down_at + POWER_HOLD_MS < due)
 		due = power_down_at + POWER_HOLD_MS;
-	if (due < 0)
-		return 5000;
+	if (usb_settle_at && usb_settle_at < due)
+		due = usb_settle_at;
+	if (dirty && last_change_ms + SAVE_DEBOUNCE_MS < due)
+		due = last_change_ms + SAVE_DEBOUNCE_MS;
+	if (!dimmed && brightness > IDLE_DIM_BRIGHTNESS && last_activity_ms + IDLE_DIM_MS < due)
+		due = last_activity_ms + IDLE_DIM_MS;
+	if (last_log_copy_ms + LOG_PERSIST_MS < due)
+		due = last_log_copy_ms + LOG_PERSIST_MS;
+	if (snd_inotify_fd < 0 && now + 1000 < due)
+		due = now + 1000; /* fallback if /dev/snd inotify unavailable */
 	return due > now ? (int)(due - now) : 0;
 }
 
@@ -372,9 +789,32 @@ static void run_timers(void)
 	long long now = now_ms();
 	if (power_down_at && now - power_down_at >= POWER_HOLD_MS)
 		shutdown_now("power key");
+	if (sleep_requested) {
+		sleep_requested = 0;
+		enter_sleep();
+		return;
+	}
 	if (held_key && !kernel_repeats && now >= held_next) {
 		held_next = now + REPEAT_RATE_MS;
 		step_volume_or_brightness(held_key == KEY_VOLUMEUP);
+	}
+	if (usb_settle_at && now >= usb_settle_at) {
+		usb_settle_at = 0;
+		check_usb_card();
+	}
+	if (!dimmed && brightness > IDLE_DIM_BRIGHTNESS && (now - last_activity_ms) >= IDLE_DIM_MS) {
+		dimmed = 1;
+		apply_brightness_level(IDLE_DIM_BRIGHTNESS);
+	}
+	if (dirty && (now - last_change_ms) >= SAVE_DEBOUNCE_MS)
+		save_settings();
+	if ((now - last_battery_ms) >= BATTERY_POLL_MS) {
+		last_battery_ms = now;
+		check_battery();
+	}
+	if ((now - last_log_copy_ms) >= LOG_PERSIST_MS) {
+		last_log_copy_ms = now;
+		copy_live_logs();
 	}
 }
 
@@ -435,7 +875,7 @@ int main(int argc, char **argv)
 {
 	struct pollfd fds[MAX_DEV];
 	int n = 0, i;
-	time_t last_battery = 0, last_change = 0;
+	int snd_idx = -1;
 	DIR *d;
 	struct dirent *e;
 
@@ -447,12 +887,17 @@ int main(int argc, char **argv)
 		data_dir = argv[1];
 	signal(SIGCHLD, SIG_DFL);
 
+	last_activity_ms = now_ms();
+	last_battery_ms = last_activity_ms - BATTERY_POLL_MS;
+	/* first copy 20 s in, once pocki-init has written boot.txt */
+	last_log_copy_ms = last_activity_ms - LOG_PERSIST_MS + 20000;
+	init_codec_mixer();
 	load_settings();
 	apply_volume();
 	apply_brightness();
 
 	d = opendir("/dev/input");
-	while (d && (e = readdir(d)) && n < MAX_DEV) {
+	while (d && (e = readdir(d)) && n < MAX_DEV - 1) {
 		char path[300], name[64] = "";
 		int fd;
 		if (strncmp(e->d_name, "event", 5) != 0)
@@ -463,10 +908,8 @@ int main(int argc, char **argv)
 			continue;
 		ioctl(fd, EVIOCGNAME(sizeof(name)), name);
 		if (is_headphone_jack(fd, name)) {
-			unsigned long sw[(SW_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = { 0 };
-			ioctl(fd, EVIOCGSW(sizeof(sw)), sw);
-			apply_speaker((sw[SW_HEADPHONE_INSERT / (8 * sizeof(long))] >>
-				       (SW_HEADPHONE_INSERT % (8 * sizeof(long)))) & 1);
+			hp_fd = fd;
+			apply_speaker(read_headphones_inserted(fd));
 		} else if (strcmp(name, "axp20x-pek") && strcmp(name, "gpio-keys-volume") &&
 			   strcmp(name, "gpio-keys-gamepad")) {
 			close(fd);
@@ -479,36 +922,52 @@ int main(int argc, char **argv)
 	if (d)
 		closedir(d);
 
+	/* Watch /dev/snd via inotify for event-driven USB audio card hotplug */
+	snd_inotify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	if (snd_inotify_fd >= 0) {
+		if (inotify_add_watch(snd_inotify_fd, "/dev/snd", IN_CREATE | IN_DELETE) >= 0 && n < MAX_DEV) {
+			snd_idx = n;
+			fds[n].fd = snd_inotify_fd;
+			fds[n].events = POLLIN;
+			n++;
+		} else {
+			close(snd_inotify_fd);
+			snd_inotify_fd = -1;
+		}
+	}
+	check_usb_card();
+
 	for (;;) {
-		time_t now;
 		int r = poll(fds, n, next_timeout());
 		if (r < 0 && errno != EINTR)
 			break;
 		for (i = 0; r > 0 && i < n; i++) {
-			struct input_event ev[16];
-			ssize_t len;
 			if (!(fds[i].revents & POLLIN))
 				continue;
+			if (i == snd_idx) {
+				char ibuf[512];
+				while (read(snd_inotify_fd, ibuf, sizeof(ibuf)) > 0) { /* drain */ }
+				check_usb_card();
+				usb_settle_at = now_ms() + USB_SETTLE_MS;
+				continue;
+			}
+			struct input_event ev[16];
+			ssize_t len;
 			while ((len = read(fds[i].fd, ev, sizeof(ev))) > 0) {
 				int k;
-				for (k = 0; k < (int)(len / sizeof(ev[0])); k++)
+				for (k = 0; k < (int)(len / sizeof(ev[0])); k++) {
 					if (ev[k].type == EV_SW && ev[k].code == SW_HEADPHONE_INSERT)
 						apply_speaker(ev[k].value != 0);
-					else if (ev[k].type == EV_KEY) {
+					else if (ev[k].type == EV_KEY)
 						on_key(ev[k].code, ev[k].value);
-						if (dirty)
-							last_change = time(NULL);
-					}
+					else if (ev[k].type == EV_ABS)
+						note_activity();
+				}
 			}
 		}
+		if (snd_inotify_fd < 0)
+			check_usb_card();
 		run_timers();
-		now = time(NULL);
-		if (dirty && now - last_change >= 3)
-			save_settings();
-		if (now - last_battery >= 30) {
-			last_battery = now;
-			check_battery();
-		}
 	}
 	return 0;
 }

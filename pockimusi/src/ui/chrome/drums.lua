@@ -27,12 +27,25 @@ return function(Chrome)
 -- ============================================================================
 -- DRUM LANES: one lane per pad, ordered like the button diamond (X, Y, A, B)
 -- ============================================================================
+local MINI_DIAMOND_POS = {
+    { "X", 0, -4 },
+    { "Y", -4, 0 },
+    { "A", 4, 0 },
+    { "B", 0, 4 },
+}
+local drumLaneLit   = {}
+local drumLaneShort = {}
+local drumLaneExtra = {}
+local drumLaneInfo  = {}
+local drumCapItems  = {}
+
 function Chrome:drawMiniDiamond(x, y, pad, col)
     local C = Config.COLORS
-    local pos = { X = { 0, -4 }, Y = { -4, 0 }, A = { 4, 0 }, B = { 0, 4 } }
-    for k, o in pairs(pos) do
-        self:setColor(k == pad and col or C.DIM)
-        love.graphics.circle("fill", x + o[1], y + o[2], k == pad and 1.9 or 1.4)
+    for i = 1, 4 do
+        local p = MINI_DIAMOND_POS[i]
+        local match = (p[1] == pad)
+        self:setColor(match and col or C.DIM)
+        love.graphics.circle("fill", x + p[2], y + p[3], match and 1.9 or 1.4)
     end
 end
 
@@ -41,13 +54,19 @@ function Chrome:drawDrumLanes(def, state, track, col)
     local lx, lw = 205, 230
     local totalSteps = Looper:getTotalSixteenths()
     local isRec = Input:isRecording()
+    local pads = def.PADS
+    local nPads = #pads
+    local bw = (totalSteps > 32) and 2.5 or 4
 
-    for i, pad in ipairs(def.PADS) do
+    -- Pass 1: all shapes (highlights, mini diamonds, step strips, grid lines, hits, playhead)
+    for i = 1, nPads do
+        local pad = pads[i]
         local top = 88 + (i - 1) * 44
         local flash = state.padFlash[pad] or 0.0
         local down = Input.down[pad]
         if def.padDown then down = def:padDown(pad) end
         local lit = flash > 0.05 or (down and Modes.current ~= "FX")
+        drumLaneLit[i] = lit
 
         if lit then
             self:setColor(col, 0.16 + flash * 0.12)
@@ -56,35 +75,7 @@ function Chrome:drawDrumLanes(def, state, track, col)
             love.graphics.rectangle("line", 204, top, 232, 40, 4, 4)
         end
 
-        -- Header: mini diamond, pad letter, sound name, info
         self:drawMiniDiamond(212, top + 8, pad, col)
-        love.graphics.setFont(self.fontTiny)
-        self:setColor(col)
-        love.graphics.print(pad, 221, top + 2)
-        love.graphics.setFont(self.fontSmall)
-        self:setColor(C.TEXT)
-        local short = def:getPadSound(state, pad).short
-        love.graphics.print(short, 232, top)
-        -- tune and level, when they aren't the defaults
-        local tune, level = state.padTune[pad] or 0, state.padLevel[pad] or 1.0
-        local extra = {}
-        if tune ~= 0 then extra[#extra + 1] = string.format("%+d", tune) end
-        if math_abs(level - 1.0) > 0.001 then extra[#extra + 1] = math_floor(level * 100 + 0.5) .. "%" end
-        if #extra > 0 then
-            love.graphics.setFont(self.fontTiny)
-            self:setColor(C.MUTED)
-            love.graphics.print(table.concat(extra, " "), 232 + self.fontSmall:getWidth(short) + 6, top + 2)
-        end
-
-        local count = Looper:countTrackAction(track.slot, pad)
-        local info = (count > 0) and (count .. (count == 1 and " HIT" or " HITS")) or nil
-        if lit and state.expressionName ~= "NORMAL" then info = state.expressionName end
-        if info then
-            love.graphics.setFont(self.fontTiny)
-            self:setColor(lit and col or C.MUTED)
-            local iw = self.fontTiny:getWidth(info)
-            love.graphics.print(info, math_floor(434 - iw), top + 2)
-        end
 
         -- Step strip
         local sy = top + 16
@@ -100,7 +91,6 @@ function Chrome:drawDrumLanes(def, state, track, col)
 
         -- Hits: height = dynamics, tick before = flam, slivers = ratchet
         local base = sy + 20
-        local bw = (totalSteps > 32) and 2.5 or 4
         for _, ev in ipairs(track.events) do
             if ev.action == pad then
                 local x = lx + Looper:evPhase(ev) * lw + 0.5
@@ -141,22 +131,84 @@ function Chrome:drawDrumLanes(def, state, track, col)
     love.graphics.setLineWidth(1)
     love.graphics.polygon("fill", px - 3.5, 97, px + 3.5, 97, px, 102)
 
+    -- Pass 2A: fontSmall sound short names
+    love.graphics.setFont(self.fontSmall)
+    self:setColor(C.TEXT)
+    for i = 1, nPads do
+        local pad = pads[i]
+        local top = 88 + (i - 1) * 44
+        local short = def:getPadSound(state, pad).short
+        drumLaneShort[i] = short
+        love.graphics.print(short, 232, top)
+
+        local tune, level = state.padTune[pad] or 0, state.padLevel[pad] or 1.0
+        local hasTune = (tune ~= 0)
+        local hasLvl = (math_abs(level - 1.0) > 0.001)
+        if hasTune and hasLvl then
+            drumLaneExtra[i] = string.format("%+d %d%%", tune, math_floor(level * 100 + 0.5))
+        elseif hasTune then
+            drumLaneExtra[i] = string.format("%+d", tune)
+        elseif hasLvl then
+            drumLaneExtra[i] = math_floor(level * 100 + 0.5) .. "%"
+        else
+            drumLaneExtra[i] = nil
+        end
+
+        local count = Looper:countTrackAction(track.slot, pad)
+        local info = (count > 0) and (count .. (count == 1 and " HIT" or " HITS")) or nil
+        if drumLaneLit[i] and state.expressionName ~= "NORMAL" then info = state.expressionName end
+        drumLaneInfo[i] = info
+    end
+
+    -- Pass 2B: fontTiny pad letters, tune/level extras, and hit counts
+    love.graphics.setFont(self.fontTiny)
+    for i = 1, nPads do
+        local pad = pads[i]
+        local top = 88 + (i - 1) * 44
+        self:setColor(col)
+        love.graphics.print(pad, 221, top + 2)
+        local extra = drumLaneExtra[i]
+        if extra then
+            self:setColor(C.MUTED)
+            love.graphics.print(extra, 232 + self.fontSmall:getWidth(drumLaneShort[i]) + 6, top + 2)
+        end
+        local info = drumLaneInfo[i]
+        if info then
+            self:setColor(drumLaneLit[i] and col or C.MUTED)
+            local iw = self.fontTiny:getWidth(info)
+            love.graphics.print(info, math_floor(434 - iw), top + 2)
+        end
+    end
+
     -- Status capsules (only show active / non-default states)
-    local items = {}
+    local nItems = 0
     if state.expressionName ~= "NORMAL" then
-        table.insert(items, { state.expressionName, col, col, C.BG })
+        nItems = nItems + 1
+        local it = drumCapItems[nItems] or {}
+        it[1], it[2], it[3], it[4] = state.expressionName, col, col, C.BG
+        drumCapItems[nItems] = it
     end
     if state.repeatLabel ~= "OFF" then
-        table.insert(items, { "REPEAT " .. state.repeatLabel, col, col, C.BG })
+        nItems = nItems + 1
+        local it = drumCapItems[nItems] or {}
+        it[1], it[2], it[3], it[4] = "REPEAT " .. state.repeatLabel, col, col, C.BG
+        drumCapItems[nItems] = it
     end
     if state.variation ~= "OFF" then
-        table.insert(items, { "VAR " .. state.variation, C.GRID, C.PANEL_HI, col })
+        nItems = nItems + 1
+        local it = drumCapItems[nItems] or {}
+        it[1], it[2], it[3], it[4] = "VAR " .. state.variation, C.GRID, C.PANEL_HI, col
+        drumCapItems[nItems] = it
     end
     if (track.swing or 0.5) > 0.5 then
-        table.insert(items, { string.format("SWING %d%%", math_floor(track.swing * 100 + 0.5)), C.GRID, C.PANEL_HI, C.TEXT })
+        nItems = nItems + 1
+        local it = drumCapItems[nItems] or {}
+        it[1], it[2], it[3], it[4] = string.format("SWING %d%%", math_floor(track.swing * 100 + 0.5)), C.GRID, C.PANEL_HI, C.TEXT
+        drumCapItems[nItems] = it
     end
-    if #items > 0 then
-        self:drawCapsuleRow(320, 274, 18, items)
+    for i = #drumCapItems, nItems + 1, -1 do drumCapItems[i] = nil end
+    if nItems > 0 then
+        self:drawCapsuleRow(320, 274, 18, drumCapItems)
     end
 end
 

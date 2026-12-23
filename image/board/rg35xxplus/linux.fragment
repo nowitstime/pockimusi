@@ -15,3 +15,7 @@ CONFIG_HW_RANDOM=y
 # /sbin/pocki-usb): a serial port for the web updater, and USB-drive mode
 # (mass storage, already on in linux.config)
 CONFIG_USB_CONFIGFS_ACM=y
+# Allow schedutil to cap SCHED_FIFO audio thread frequency via
+# /proc/sys/kernel/sched_util_clamp_min_rt_default instead of pinning all
+# Cortex-A53 cores to 1.5 GHz on every 5.8 ms ALSA callback
+CONFIG_UCLAMP_TASK=y

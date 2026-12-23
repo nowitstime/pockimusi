@@ -22,6 +22,8 @@ local Drums = {
     group = "RHYTHM",
     name = "DRUMS",
     shortName = "DRUMS",
+    desc = "4-PAD DRUM KIT WITH ACCENTS, FLAMS & RATCHETS",
+    cue  = "FACE: PADS · D-PAD: FEEL",
     defaultGridIndex = 3, -- 1/16
     eventClass = "drums",    -- instruments built on Drums keep each other's hits on a swap
 

@@ -122,6 +122,7 @@ function Song:advance(d)
             table.remove(self.sounding, j)
         end
     end
+    local loop = Looper:getLoopTicks()
     for t, list in pairs(step.takes) do
         local track = Looper.tracks[t]
         if track and not track.muted then
@@ -130,11 +131,10 @@ function Song:advance(d)
                     if ev.skipOnce then
                         ev.skipOnce = nil
                     elseif handler then
+                        ev.tick = ((step.start or 0) + ev.at) % loop
                         handler("on", ev, track)
                         if (ev.len or 0) > 0 then
                             self.sounding[#self.sounding + 1] = { ev = ev, track = track, off = ev.at + ev.len }
-                        else
-                            handler("off", ev, track)
                         end
                     end
                 end
@@ -219,7 +219,7 @@ function Song:captureNote(trackIdx, ev)
     local now = Looper.tick
     local snapped = grid and (math.floor(now / grid + 0.5) * grid) or math.floor(now + 0.5)
     ev.at = math.max(0, self.stepPos + (snapped - now))
-    ev.tick = 0
+    ev.tick = snapped % loop
     ev.len = ev.len or 0
     ev.grid = grid
     ev.takeId = Looper.currentTakeId
@@ -245,6 +245,7 @@ function Song:nextStep(at)
         -- the end: stop
         self:takesOff()
         self.playing = false
+        self:restoreOwnMutes()
         self.playFx = { s = false, h = false, d = false, c = false }
         Looper:setPlaying(false)
         Looper:showToast("SONG END", "state", require("src.toast").HINT_PLAY_S)
@@ -253,9 +254,17 @@ function Song:nextStep(at)
     if looped then self.touched = {} end
     local data = self.nextData
     if not data or data.slot ~= step.slot then
-        data = { data = (Song._prepare(step.slot)) or nil, writes = Patterns.writes[step.slot] or 0 }
+        local prepared = Song._prepare(step.slot)
+        data = { data = prepared, writes = Patterns.writes[step.slot] or 0 }
     end
-    self:switchTo(step.slot, data.data or nil, data.writes)
+    if not self:switchTo(step.slot, data.data, data.writes) then
+        self:takesOff()
+        self.playing = false
+        self:restoreOwnMutes()
+        self.playFx = { s = false, h = false, d = false, c = false }
+        Looper:setPlaying(false)
+        return at
+    end
     setMutes(step.mutes)
     self.stepIdx, self.stepPos, self.stepFresh = nextIdx, 0, true
     self.cursor = nextIdx
@@ -267,7 +276,12 @@ end
 
 function Song:readAhead()
     local n = self.data.steps[self.stepIdx + 1]
-    self.nextData = n and { slot = n.slot, data = (Song._prepare(n.slot)) or nil, writes = Patterns.writes[n.slot] or 0 } or nil
+    if not n then
+        self.nextData = nil
+        return
+    end
+    local prepared = Song._prepare(n.slot)
+    self.nextData = { slot = n.slot, data = prepared, writes = Patterns.writes[n.slot] or 0 }
 end
 
 -- A switch you made (queue or cut) while the song plays
@@ -282,6 +296,7 @@ function Song:userSwitched(slot, pos)
         self.nextData = nil
     elseif self.playing then
         self.playing = false
+        self:restoreOwnMutes()
         self:takesOff()
         self.playFx = { s = false, h = false, d = false, c = false }
         Looper:showToast("SONG STOPPED - YOU TOOK OVER", "state")
@@ -294,16 +309,21 @@ function Song:playFromTop()
         Looper:showToast("NO SONG YET", "warn", require("src.toast").HINT_REC_S)
         return false
     end
+    self.armed = false
     self:clearQueue()
     local step = self.data.steps[1]
     local data = Song._prepare(step.slot)
+    if data == false then
+        Looper:showToast("PATTERN " .. tostring(step.slot) .. " COULDN'T BE READ", "warn")
+        return false
+    end
     for _, st in ipairs(self.data.steps) do
         for _, m in ipairs(st.moves) do m.fresh = nil end
         for _, list in pairs(st.takes) do
             for _, ev in ipairs(list) do ev.skipOnce = nil end
         end
     end
-    self:switchTo(step.slot, data or nil)
+    if not self:switchTo(step.slot, data) then return false end
     setMutes(step.mutes)
     Synth:setFadeGain(1.0)
     self.playFx = { s = false, h = false, d = false, c = false }
@@ -323,6 +343,7 @@ end
 function Song:stop()
     if self.recording or self.armed then self:stopRecording() end
     self.playing = false
+    self:restoreOwnMutes()
     self:takesOff()
     self.playFx = { s = false, h = false, d = false, c = false }
     Looper:setPlaying(false)
@@ -339,7 +360,7 @@ function Song:startRecording()
         self:rolling(true)
         Looper:showToast("SONG REC - OVERDUB", "state")
     elseif self:hasSong() then
-        self:playFromTop()
+        if not self:playFromTop() then return end
         self.lastRecFx, self.lastRecFade = liveFx(), Synth.fadeGain or 1
         self:rolling(true)
         Looper:showToast("SONG REC FROM TOP - OVERDUB", "state")
@@ -380,6 +401,7 @@ function Song:stopRecording()
     -- go and the loop carries on, instead of ending at once mid-bar
     if self.playing and self.stepIdx == #self.data.steps then
         self.playing = false
+        self:restoreOwnMutes()
         self:takesOff()
         self.playFx = { s = false, h = false, d = false, c = false }
     end
@@ -400,7 +422,9 @@ function Song:undo()
     end
     if self.recording then self:rolling(false) end
     self.data, self.undoData = self.undoData, nil
-    self.playing = false
+    self.playing, self.armed = false, false
+    self.cursor = Config.clamp(self.cursor, 1, #self.data.steps + 1)
+    self:restoreOwnMutes()
     self:takesOff()
     self.playFx = { s = false, h = false, d = false, c = false }
     self:save()
@@ -413,6 +437,8 @@ function Song:clearSong()
     self.undoData = copy(self.data)
     self.data = { steps = {} }
     self.playing, self.armed = false, false
+    self.cursor = 1
+    self:restoreOwnMutes()
     self:takesOff()
     self.playFx = { s = false, h = false, d = false, c = false }
     self:save()

@@ -294,7 +294,8 @@ local function buildOfflineTracks(snap, bpm, bars)
     for slot = 1, 4 do
         local raw = type(rawTracks[slot]) == "table" and rawTracks[slot] or {}
         local instId = Session.REPLACED[raw.instrumentId] or raw.instrumentId
-        local missing = type(instId) == "string" and not Instruments.byId[instId]
+        local instDef = type(instId) == "string" and Instruments.byId[instId] or nil
+        local missing = (type(instId) == "string") and (not instDef or instDef.isLane)
         if type(instId) ~= "string" or missing then
             instId = Session.DEFAULT_INSTRUMENTS[slot]
         end
@@ -424,58 +425,27 @@ end
 -- Execute `fn()` with Synth, Looper, Theory, Harmony, Drums.random, and
 -- ChordKit.random temporarily pointed at the isolated offline context `ctx`.
 -- Restores every live singleton field unconditionally even if `fn()` errors.
+local SYNTH_KEYS = {
+    "backend", "backendName", "clock", "scheduled", "_eventSample", "_syncCache",
+    "masterVolume", "fadeGain", "fxBeatRepeat", "fxHalfSpeed", "fxLowPass",
+    "fxBitcrush", "pumpNow", "meters", "patches", "patchOrder", "drumCatalog",
+    "KICK_SOUNDS",
+}
+local LOOPER_KEYS = {
+    "bpm", "bars", "playing", "tick", "prevTick", "phase", "prevPhase", "pass",
+    "currentBeat", "currentStep", "tracks", "activeTrack", "resetPending",
+    "frameBaseSample", "_nextBaseSample", "frameStartTick", "frameSecPerTick",
+    "frameTicks", "boundaryTick", "boundaryHook", "silenceHook", "clickOn",
+    "countIn", "counting", "stutterAnchorTick", "noteHandler", "toastText",
+    "toastTimer",
+}
+
 local function withOfflineContext(ctx, fn)
-    -- Save live Synth fields
-    local sLive = {
-        backend      = Synth.backend,
-        backendName  = Synth.backendName,
-        clock        = Synth.clock,
-        scheduled    = Synth.scheduled,
-        _eventSample = Synth._eventSample,
-        _syncCache   = Synth._syncCache,
-        masterVolume = Synth.masterVolume,
-        fadeGain     = Synth.fadeGain,
-        fxBeatRepeat = Synth.fxBeatRepeat,
-        fxHalfSpeed  = Synth.fxHalfSpeed,
-        fxLowPass    = Synth.fxLowPass,
-        fxBitcrush   = Synth.fxBitcrush,
-        pumpNow      = Synth.pumpNow,
-        meters       = Synth.meters,
-        patches      = Synth.patches,
-        patchOrder   = Synth.patchOrder,
-        drumCatalog  = Synth.drumCatalog,
-        KICK_SOUNDS  = Synth.KICK_SOUNDS,
-    }
-    -- Save live Looper fields
-    local lLive = {
-        bpm               = Looper.bpm,
-        bars              = Looper.bars,
-        playing           = Looper.playing,
-        tick              = Looper.tick,
-        prevTick          = Looper.prevTick,
-        phase             = Looper.phase,
-        prevPhase         = Looper.prevPhase,
-        pass              = Looper.pass,
-        currentBeat       = Looper.currentBeat,
-        currentStep       = Looper.currentStep,
-        tracks            = Looper.tracks,
-        activeTrack       = Looper.activeTrack,
-        resetPending      = Looper.resetPending,
-        frameBaseSample   = Looper.frameBaseSample,
-        _nextBaseSample   = Looper._nextBaseSample,
-        frameStartTick    = Looper.frameStartTick,
-        frameSecPerTick   = Looper.frameSecPerTick,
-        frameTicks        = Looper.frameTicks,
-        boundaryTick      = Looper.boundaryTick,
-        boundaryHook      = Looper.boundaryHook,
-        clickOn           = Looper.clickOn,
-        countIn           = Looper.countIn,
-        counting          = Looper.counting,
-        stutterAnchorTick = Looper.stutterAnchorTick,
-        noteHandler       = Looper.noteHandler,
-        toastText         = Looper.toastText,
-        toastTimer        = Looper.toastTimer,
-    }
+    -- Save live Synth and Looper fields (by explicit key list so nil-valued
+    -- fields like _syncCache, boundaryHook, and silenceHook are restored too)
+    local sLive, lLive = {}, {}
+    for i = 1, #SYNTH_KEYS do local k = SYNTH_KEYS[i]; sLive[k] = Synth[k] end
+    for i = 1, #LOOPER_KEYS do local k = LOOPER_KEYS[i]; lLive[k] = Looper[k] end
     local tRoot, tScale  = Theory.rootIndex, Theory.scaleIndex
     local hCache         = Harmony.cache
     local dRand, cRand   = Drums.random, ChordKit.random
@@ -522,6 +492,7 @@ local function withOfflineContext(ctx, fn)
     Looper.frameTicks        = lc.frameTicks
     Looper.boundaryTick      = nil
     Looper.boundaryHook      = nil
+    Looper.silenceHook       = nil
     Looper.clickOn           = false
     Looper.countIn           = false
     Looper.counting          = false
@@ -558,9 +529,9 @@ local function withOfflineContext(ctx, fn)
 
     ctx.harmonyCache = Harmony.cache
 
-    -- Unconditionally restore live singletons
-    for k, v in pairs(sLive) do Synth[k] = v end
-    for k, v in pairs(lLive) do Looper[k] = v end
+    -- Unconditionally restore live singletons (including nil-valued keys)
+    for i = 1, #SYNTH_KEYS do local k = SYNTH_KEYS[i]; Synth[k] = sLive[k] end
+    for i = 1, #LOOPER_KEYS do local k = LOOPER_KEYS[i]; Looper[k] = lLive[k] end
     Theory.rootIndex  = tRoot
     Theory.scaleIndex = tScale
     Harmony.cache     = hCache
@@ -582,7 +553,6 @@ function WavExport.createContext(snap, opts)
     if not backend then return nil, libErr or "failed to create offline engine" end
 
     local info = WavExport.describeSnapshot(snap)
-    local tracks = buildOfflineTracks(snap, info.bpm, info.bars)
 
     -- Populate isolated catalog tables for Synth facade during offline steps
     local synthHolder = {
@@ -616,7 +586,7 @@ function WavExport.createContext(snap, opts)
         looper      = {
             bpm             = info.bpm,
             bars            = info.bars,
-            playing         = true,
+            playing         = false,
             tick            = 0.0,
             prevTick        = 0.0,
             phase           = 0.0,
@@ -624,7 +594,7 @@ function WavExport.createContext(snap, opts)
             pass            = 0,
             currentBeat     = 1,
             currentStep     = 1,
-            tracks          = tracks,
+            tracks          = {},
             activeTrack     = 1,
             resetPending    = true,
             frameBaseSample = 0,
@@ -640,6 +610,12 @@ function WavExport.createContext(snap, opts)
             Instruments:handleLooperNote(kind, ev, track)
         end,
     }
+    -- Build offline tracks inside the isolated offline context so Patches.load()
+    -- resolves against the offline native catalog and never mutates live Synth pools.
+    withOfflineContext(ctx, function()
+        ctx.looper.tracks = buildOfflineTracks(snap, info.bpm, info.bars)
+        Looper.tracks = ctx.looper.tracks
+    end)
     return ctx
 end
 
@@ -647,6 +623,18 @@ end
 local function stepOfflineSlice(ctx, curSample, sliceFrames, dt, stepLoop, targetTick, targetPass, silenceAt)
     local backend = ctx.backend
     backend._lastSamplePos = curSample
+
+    -- Roll Track C SPICE before Looper:stepOffline so tick-0 playback sees the
+    -- spiced chord on Pass 1 ("tail" mode) and across lane boundaries.
+    local lane = Looper.tracks[Looper.LANE]
+    if lane then
+        local laneDef = Instruments:getDefinition(lane.instrumentId)
+        if laneDef and laneDef.updateVoices then
+            Synth:withTimestamp(curSample, function()
+                laneDef:updateVoices(dt, lane.state, lane)
+            end)
+        end
+    end
 
     if stepLoop then
         Looper:stepOffline(dt, curSample, ctx.noteHandler, targetTick, targetPass)
@@ -822,13 +810,18 @@ function WavExport.startLoopExport(opts)
         end
 
         -- 1. Pre-roll: push initial mix + all 4 track FX racks and let smoothers settle
+        -- Keep transport stopped during pre-roll so GATE / fallback PUMP beat_phase
+        -- stays pinned at 0.0 until tick 0 begins at curSample == PRE_ROLL.
         job.phase = "PREPARING"
         withOfflineContext(ctx, function()
+            Looper.playing = false
             Synth:syncState(Looper)
             while curSample < PRE_ROLL do
                 ctx.lib.pocki_render(ctx.eng, ctx.floatBuf, SLICE)
                 curSample = curSample + SLICE
             end
+            Looper.playing = true
+            Synth:syncState(Looper)
         end)
         job.progress = clamp(curSample / totalWork, 0.0, 0.98)
         maybeYield()

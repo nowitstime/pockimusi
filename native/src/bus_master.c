@@ -18,26 +18,111 @@
 
 #include "pocki_internal.h"
 
-static inline float comb_step(float *buf, uint32_t len, uint32_t *idx, float *lp,
-                              float in, float fb, float damp) {
-    uint32_t i = *idx;
-    float y = buf[i];
-    float lpv = pocki_flush_zero(y * (1.0f - damp) + (*lp) * damp);
-    *lp = lpv;
-    buf[i] = pocki_flush_zero(in + lpv * fb);
-    if (++i >= len) i = 0u;
-    *idx = i;
-    return y;
+static void comb_block_init(float *buf, uint32_t len, uint32_t *idx_io, float *lp_io,
+                            const float *feed, float *out, uint32_t frames,
+                            float fb, float damp) {
+    uint32_t i = *idx_io;
+    float lpv = *lp_io;
+    const float one_m_damp = 1.0f - damp;
+    for (uint32_t n = 0; n < frames; n++) {
+        float y = buf[i];
+        lpv = pocki_flush_zero(y * one_m_damp + lpv * damp);
+        buf[i] = pocki_flush_zero(feed[n] + lpv * fb);
+        if (++i >= len) i = 0u;
+        out[n] = y;
+    }
+    *idx_io = i;
+    *lp_io  = lpv;
 }
 
-static inline float allpass_step(float *buf, uint32_t len, uint32_t *idx, float in) {
-    uint32_t i = *idx;
-    float d = buf[i];
-    float y = -in + d;
-    buf[i] = pocki_flush_zero(in + d * 0.5f);
-    if (++i >= len) i = 0u;
-    *idx = i;
-    return y;
+static void comb_block_add(float *buf, uint32_t len, uint32_t *idx_io, float *lp_io,
+                           const float *feed, float *out, uint32_t frames,
+                           float fb, float damp) {
+    uint32_t i = *idx_io;
+    float lpv = *lp_io;
+    const float one_m_damp = 1.0f - damp;
+    for (uint32_t n = 0; n < frames; n++) {
+        float y = buf[i];
+        lpv = pocki_flush_zero(y * one_m_damp + lpv * damp);
+        buf[i] = pocki_flush_zero(feed[n] + lpv * fb);
+        if (++i >= len) i = 0u;
+        out[n] += y;
+    }
+    *idx_io = i;
+    *lp_io  = lpv;
+}
+
+static void allpass_block(float *buf, uint32_t len, uint32_t *idx_io,
+                          float *io, uint32_t frames) {
+    uint32_t i = *idx_io;
+    for (uint32_t n = 0; n < frames; n++) {
+        float in = io[n];
+        float d  = buf[i];
+        io[n]    = -in + d;
+        buf[i]   = pocki_flush_zero(in + d * 0.5f);
+        if (++i >= len) i = 0u;
+    }
+    *idx_io = i;
+}
+
+/* Block-outer stereo hall reverb: runs each comb and allpass tightly across all
+ * <=64 samples in registers & L1D, preserving exact left-to-right arithmetic. */
+static float reverb_process_block(PockiReverb *r, const float *in_l, const float *in_r,
+                                  float *out_l, float *out_r, uint32_t frames,
+                                  float fb, float damp) {
+    float feed_l[64], feed_r[64];
+    float hp_xl = r->hp_xl, hp_yl = r->hp_yl;
+    float hp_xr = r->hp_xr, hp_yr = r->hp_yr;
+    uint32_t ip = r->ipre;
+
+    for (uint32_t n = 0; n < frames; n++) {
+        float il = in_l[n], ir = in_r[n];
+        float hl = pocki_flush_zero(il - hp_xl + 0.984f * hp_yl);
+        float hr = pocki_flush_zero(ir - hp_xr + 0.984f * hp_yr);
+        hp_xl = il; hp_yl = hl;
+        hp_xr = ir; hp_yr = hr;
+
+        float pl = r->pre_l[ip];
+        float pr = r->pre_r[ip];
+        r->pre_l[ip] = hl;
+        r->pre_r[ip] = hr;
+        if (++ip >= REV_PREDELAY) ip = 0u;
+
+        feed_l[n] = pl * 0.16f + pr * 0.06f;
+        feed_r[n] = pr * 0.16f + pl * 0.06f;
+    }
+    r->hp_xl = hp_xl; r->hp_yl = hp_yl;
+    r->hp_xr = hp_xr; r->hp_yr = hp_yr;
+    r->ipre  = ip;
+
+    comb_block_init(r->c0_l, REV_C0, &r->ic0_l, &r->lp0_l, feed_l, out_l, frames, fb, damp);
+    comb_block_add (r->c1_l, REV_C1, &r->ic1_l, &r->lp1_l, feed_l, out_l, frames, fb, damp);
+    comb_block_add (r->c2_l, REV_C2, &r->ic2_l, &r->lp2_l, feed_l, out_l, frames, fb, damp);
+    comb_block_add (r->c3_l, REV_C3, &r->ic3_l, &r->lp3_l, feed_l, out_l, frames, fb, damp);
+
+    comb_block_init(r->c0_r, REV_C0 + REV_SPREAD, &r->ic0_r, &r->lp0_r, feed_r, out_r, frames, fb, damp);
+    comb_block_add (r->c1_r, REV_C1 + REV_SPREAD, &r->ic1_r, &r->lp1_r, feed_r, out_r, frames, fb, damp);
+    comb_block_add (r->c2_r, REV_C2 + REV_SPREAD, &r->ic2_r, &r->lp2_r, feed_r, out_r, frames, fb, damp);
+    comb_block_add (r->c3_r, REV_C3 + REV_SPREAD, &r->ic3_r, &r->lp3_r, feed_r, out_r, frames, fb, damp);
+
+    allpass_block(r->a0_l, REV_A0, &r->ia0_l, out_l, frames);
+    allpass_block(r->a1_l, REV_A1, &r->ia1_l, out_l, frames);
+    allpass_block(r->a2_l, REV_A2, &r->ia2_l, out_l, frames);
+
+    allpass_block(r->a0_r, REV_A0 + REV_SPREAD, &r->ia0_r, out_r, frames);
+    allpass_block(r->a1_r, REV_A1 + REV_SPREAD, &r->ia1_r, out_r, frames);
+    allpass_block(r->a2_r, REV_A2 + REV_SPREAD, &r->ia2_r, out_r, frames);
+
+    float rev_pk = 0.0f;
+    for (uint32_t n = 0; n < frames; n++) {
+        float ol = out_l[n] * 0.42f;
+        float or_ = out_r[n] * 0.42f;
+        out_l[n] = ol;
+        out_r[n] = or_;
+        float a = pocki_maxf(pocki_fabsf(ol), pocki_fabsf(or_));
+        if (a > rev_pk) rev_pk = a;
+    }
+    return rev_pk;
 }
 
 static inline float shim_read_frac(const float *buf, uint32_t wp, float delay_samples) {
@@ -86,51 +171,6 @@ static void shimmer_step(PockiReverb *r, float in_l, float in_r,
     /* Blend input + +12st octave shimmer into hall reverb feed */
     *out_l = in_l * (1.0f - oct_mix * 0.35f) + r->shim_lp_l * (0.55f + oct_mix * 0.85f);
     *out_r = in_r * (1.0f - oct_mix * 0.35f) + r->shim_lp_r * (0.55f + oct_mix * 0.85f);
-}
-
-static void reverb_step(PockiReverb *r, float in_l, float in_r,
-                        float fb, float damp,
-                        float *out_l, float *out_r) {
-    /* 1. Gentle ~110 Hz input HPF so sub-bass doesn't muddy the hall tail */
-    float hl = pocki_flush_zero(in_l - r->hp_xl + 0.984f * r->hp_yl);
-    float hr = pocki_flush_zero(in_r - r->hp_xr + 0.984f * r->hp_yr);
-    r->hp_xl = in_l; r->hp_yl = hl;
-    r->hp_xr = in_r; r->hp_yr = hr;
-
-    /* 2. 18 ms stereo pre-delay (keeps dry transients punchy on small speakers) */
-    uint32_t ip = r->ipre;
-    float pl = r->pre_l[ip];
-    float pr = r->pre_r[ip];
-    r->pre_l[ip] = hl;
-    r->pre_r[ip] = hr;
-    if (++ip >= REV_PREDELAY) ip = 0u;
-    r->ipre = ip;
-
-    /* 3. Stereo cross-coupled hall feed (preserves L/R panning inside the hall) */
-    float feed_l = pl * 0.16f + pr * 0.06f;
-    float feed_r = pr * 0.16f + pl * 0.06f;
-
-    float sl = comb_step(r->c0_l, REV_C0, &r->ic0_l, &r->lp0_l, feed_l, fb, damp)
-             + comb_step(r->c1_l, REV_C1, &r->ic1_l, &r->lp1_l, feed_l, fb, damp)
-             + comb_step(r->c2_l, REV_C2, &r->ic2_l, &r->lp2_l, feed_l, fb, damp)
-             + comb_step(r->c3_l, REV_C3, &r->ic3_l, &r->lp3_l, feed_l, fb, damp);
-
-    float sr = comb_step(r->c0_r, REV_C0 + REV_SPREAD, &r->ic0_r, &r->lp0_r, feed_r, fb, damp)
-             + comb_step(r->c1_r, REV_C1 + REV_SPREAD, &r->ic1_r, &r->lp1_r, feed_r, fb, damp)
-             + comb_step(r->c2_r, REV_C2 + REV_SPREAD, &r->ic2_r, &r->lp2_r, feed_r, fb, damp)
-             + comb_step(r->c3_r, REV_C3 + REV_SPREAD, &r->ic3_r, &r->lp3_r, feed_r, fb, damp);
-
-    /* 4. Three cascaded allpass diffusers per channel for lush non-metallic tail */
-    sl = allpass_step(r->a0_l, REV_A0, &r->ia0_l, sl);
-    sl = allpass_step(r->a1_l, REV_A1, &r->ia1_l, sl);
-    sl = allpass_step(r->a2_l, REV_A2, &r->ia2_l, sl);
-
-    sr = allpass_step(r->a0_r, REV_A0 + REV_SPREAD, &r->ia0_r, sr);
-    sr = allpass_step(r->a1_r, REV_A1 + REV_SPREAD, &r->ia1_r, sr);
-    sr = allpass_step(r->a2_r, REV_A2 + REV_SPREAD, &r->ia2_r, sr);
-
-    *out_l = sl * 0.42f;
-    *out_r = sr * 0.42f;
 }
 
 static void limiter_step(PockiLimiter *lim, float in_l, float in_r,
@@ -311,7 +351,7 @@ void pocki_bus_master_process(PockiEngine *eng,
         float mfc = 18000.0f * pocki_exp2f(-eng->lp_env * 6.35f); /* 18 kHz -> ~220 Hz */
         float mq  = 1.05f + eng->lp_env * 0.55f;
         pocki_svf_set(&eng->master_lp_l, mfc, mq, sr);
-        pocki_svf_set(&eng->master_lp_r, mfc, mq, sr);
+        pocki_svf_copy_coeff(&eng->master_lp_r, &eng->master_lp_l);
     }
 
     /* R2+RIGHT: click-free bitcrush wet envelope */
@@ -325,6 +365,7 @@ void pocki_bus_master_process(PockiEngine *eng,
 
     float m_sq_l = 0.0f, m_sq_r = 0.0f;
     float m_pk_l = 0.0f, m_pk_r = 0.0f;
+    float pre_pk = 0.0f;
     float mvol   = eng->master_vol_now;
     float mfade  = eng->fade_now;
     const float mvol_t  = eng->master_vol_target;
@@ -336,25 +377,30 @@ void pocki_bus_master_process(PockiEngine *eng,
     const int run_rev = !eng->reverb.idle;
     float rev_pk = 0.0f;
     float shim_pk = 0.0f;
-    for (uint32_t n = 0; n < frames; n++) {
-        float rin_l = rev_l[n];
-        float rin_r = rev_r[n];
+    float rv_l_buf[64], rv_r_buf[64];
+    if (run_rev) {
+        const float *rin_l_ptr = rev_l;
+        const float *rin_r_ptr = rev_r;
+        float rin_l_tmp[64], rin_r_tmp[64];
         if (shim_active) {
-            float shl, shr;
-            shimmer_step(&eng->reverb, shim_l[n], shim_r[n], shim_oct, shim_fb, &shl, &shr);
-            float sa = pocki_maxf(pocki_fabsf(shl), pocki_fabsf(shr));
-            if (sa > shim_pk) shim_pk = sa;
-            rin_l += shl;
-            rin_r += shr;
+            for (uint32_t n = 0; n < frames; n++) {
+                float shl, shr;
+                shimmer_step(&eng->reverb, shim_l[n], shim_r[n], shim_oct, shim_fb, &shl, &shr);
+                float sa = pocki_maxf(pocki_fabsf(shl), pocki_fabsf(shr));
+                if (sa > shim_pk) shim_pk = sa;
+                rin_l_tmp[n] = rev_l[n] + shl;
+                rin_r_tmp[n] = rev_r[n] + shr;
+            }
+            rin_l_ptr = rin_l_tmp;
+            rin_r_ptr = rin_r_tmp;
         }
-        float rv_l = 0.0f, rv_r = 0.0f;
-        if (run_rev) {
-            reverb_step(&eng->reverb, rin_l, rin_r, rev_fb, rev_damp, &rv_l, &rv_r);
-            float a = pocki_maxf(pocki_fabsf(rv_l), pocki_fabsf(rv_r));
-            if (a > rev_pk) rev_pk = a;
-        }
-        float sum_l = mix_l[n] + rv_l;
-        float sum_r = mix_r[n] + rv_r;
+        rev_pk = reverb_process_block(&eng->reverb, rin_l_ptr, rin_r_ptr,
+                                      rv_l_buf, rv_r_buf, frames, rev_fb, rev_damp);
+    }
+
+    for (uint32_t n = 0; n < frames; n++) {
+        float sum_l = run_rev ? (mix_l[n] + rv_l_buf[n]) : mix_l[n];
+        float sum_r = run_rev ? (mix_r[n] + rv_r_buf[n]) : mix_r[n];
 
         if (use_lp) {
             float ol, or_;
@@ -373,6 +419,9 @@ void pocki_bus_master_process(PockiEngine *eng,
             sum_l += (eng->crush_hold_l - sum_l) * crush_wet;
             sum_r += (eng->crush_hold_r - sum_r) * crush_wet;
         }
+
+        float pre_a = pocki_maxf(pocki_fabsf(sum_l), pocki_fabsf(sum_r));
+        if (pre_a > pre_pk) pre_pk = pre_a;
 
         mvol  += (mvol_t  - mvol)  * 0.004f;
         mfade += (mfade_t - mfade) * 0.004f;
@@ -448,15 +497,20 @@ void pocki_bus_master_process(PockiEngine *eng,
     eng->master_peak_l = pocki_flush_zero(pocki_maxf(m_pk_l, eng->master_peak_l * fall));
     eng->master_peak_r = pocki_flush_zero(pocki_maxf(m_pk_r, eng->master_peak_r * fall));
 
-    if (!in_active && !shim_active && m_pk_l == 0.0f && m_pk_r == 0.0f) {
+    if (!in_active && eng->reverb.idle && eng->reverb.shim_idle &&
+        pre_pk < 1e-6f && m_pk_l < 1e-6f && m_pk_r < 1e-6f) {
         eng->master_idle_samples += frames;
         if (eng->master_idle_samples >= (uint32_t)(sr * 0.25f)) {
-            eng->master_is_idle  = 1u;
-            eng->limiter.env     = 1.0f;
-            eng->limiter.last_gr = 0.0f;
-            eng->limiter.win_max = 0.0f;
+            eng->master_is_idle    = 1u;
+            pocki_memzero(&eng->limiter, sizeof(eng->limiter));
+            eng->limiter.env       = 1.0f;
+            eng->master_lp_l.ic1eq = 0.0f; eng->master_lp_l.ic2eq = 0.0f;
+            eng->master_lp_r.ic1eq = 0.0f; eng->master_lp_r.ic2eq = 0.0f;
+            eng->crush_hold_l      = 0.0f;
+            eng->crush_hold_r      = 0.0f;
         }
-    } else if (m_pk_l > 0.0f || m_pk_r > 0.0f) {
+    } else if (pre_pk >= 1e-6f || m_pk_l >= 1e-6f || m_pk_r >= 1e-6f ||
+               !eng->reverb.idle || !eng->reverb.shim_idle) {
         eng->master_idle_samples = 0u;
     }
 }

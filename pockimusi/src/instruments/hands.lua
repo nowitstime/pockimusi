@@ -19,6 +19,8 @@ local Hands = setmetatable({
     group = "RHYTHM",
     name = "HAND DRUMS",
     shortName = "HANDS",
+    desc = "TWO-THUMB PERCUSSION; D-PAD MIRRORS ALL 4 PADS",
+    cue  = "FACE + D-PAD: 4 PADS EACH",
     viewKind = "drums",
     eventClass = "drums",            -- Drums <-> Hand Drums keep each other's hits
 

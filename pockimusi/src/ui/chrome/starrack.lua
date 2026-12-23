@@ -468,7 +468,8 @@ local function drawScope(self, sx, sy, sw, sh, mode, id, p0, p1, p2, customC, cu
 end
 
 function Chrome:drawStarRackShelf()
-    if Modes.current ~= "TRACK" or Song.page or Modes.trackPage.pending then return end
+    local mode = self:stageMode(Modes.current or "NORMAL")
+    if mode ~= "TRACK" or Song.page or Modes.trackPage.pending then return end
     -- Yield cleanly to the silver List Picker whenever a list item is actively cycling
     if Modes.trackPage.picker then return end
 
@@ -586,13 +587,17 @@ function Chrome:drawStarRackShelf()
     drawDiamondPip(self, hcx + dOff, Y + 10, 2.8, isOn and col or C.DIM, isOn and 0.95 or 0.55)
 
     -- 2. Wide Centered Live OLED Scope hugged by Twin Stereo VU Meters
+    -- When paused and silent, hold VU at 0 and freeze scope phase so idle
+    -- frame throttling doesn't keep redrawing decorative fake meter motion.
     local mtr = Synth.meters and Synth.meters[track.slot]
     local liveLvl = mtr and clamp((mtr.level or 0) * 1.45, 0, 1) or 0
-    local vuL = (liveLvl > 0.02) and liveLvl or (isOn and (0.28 + 0.18 * (0.5 + 0.5 * math_sin(t * 3.1))) or 0)
-    local vuR = (liveLvl > 0.02) and clamp(liveLvl * 0.94, 0, 1) or (isOn and (0.24 + 0.18 * (0.5 + 0.5 * math_cos(t * 2.7))) or 0)
+    local activeAudio = Looper.playing or liveLvl > 0.02
+    local vuL = (liveLvl > 0.02) and liveLvl or ((isOn and Looper.playing) and (0.28 + 0.18 * (0.5 + 0.5 * math_sin(t * 3.1))) or 0)
+    local vuR = (liveLvl > 0.02) and clamp(liveLvl * 0.94, 0, 1) or ((isOn and Looper.playing) and (0.24 + 0.18 * (0.5 + 0.5 * math_cos(t * 2.7))) or 0)
+    local scopeT = activeAudio and t or 0
 
     drawStereoVU(self, X + 204, Y + 28, 66, vuL, vuR, col, isOn)
-    drawScope(self, X + 228, Y + 24, 168, 76, scopeMode, scopeId, sp0, sp1, sp2, customC, customParamId, scopeTag, col, isOn, t)
+    drawScope(self, X + 228, Y + 24, 168, 76, scopeMode, scopeId, sp0, sp1, sp2, customC, customParamId, scopeTag, col, isOn, scopeT)
     drawStereoVU(self, X + 404, Y + 28, 66, vuR, vuL, col, isOn)
 
     -- 3. Symmetrical Left & Right Moon-Phase Dials (1 majestic dial per wing)

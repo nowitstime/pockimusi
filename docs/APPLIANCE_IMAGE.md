@@ -7,8 +7,8 @@ Part of [FUTURE_PLANS.md](FUTURE_PLANS.md) §10 (Hardware). 🚧 **Started 2026-
 1. ✅ **Measure and take stock.** Measured ~30 s to playing under muOS (~4–6 s bootloader + kernel, 17–19 s muOS, ~6 s menus, ~0.23 s app). Target: **≤ 6 s, stretch 4 s**. Notes: [image/notes/inventory.md](../image/notes/inventory.md).
 2. ✅ **Mainline card that boots.** Buildroot 2026.11 `br2-external` tree in [image/](../image/README.md): TF-A BL31, mainline U-Boot v2026.01 (ROCKNIX LPDDR4 settings + AXP717 charge-only boot), Linux 7.3.5 + ROCKNIX H700 patches + AXP717 power-off fix (`0x27`), LZ4 squashfs rootfs, `/sbin/pocki-init`.
 3. ✅ **Pockimusi runs.** Mesa Panfrost (+ persistent shader cache in `POCKIMUSI/cache/mesa`), SDL2 (KMS/DRM + button-only gamepad patch), LÖVE 11.5 (`image/package/love`), ALSA, controller mapping, saves on `POCKIMUSI`, and `pocki-powerd` (`image/package/pocki-powerd`) for power, volume, brightness, and 3 % low-battery shutdown.
-4. 🚧 **Review fixes, OSD pop-up, fast CI & kernel cleanup.** Fix runtime edge cases found in the review (Boot 1 ALSA contention, `pocki-powerd` shutdown/unmount race & repeat handling, FAT32 `fsck.fat`, SDL2 patch ordering), add a volume/brightness pop-up OSD in Pockimusi, split CI so app/init tweaks rebuild in ~1–2 min instead of 4+ hours, and trim orphaned kernel/Wi-Fi baggage.
-5. 🚧 **Speed pass & release.** Verify headphone jack routing, off-state charging, `schedutil` governor, full kernel trim to hit ≤ 6 s boot, optional dev variant, CI release attachment + GPL `legal-info`.
+4. ✅ **Review fixes, OSD pop-up, fast CI & kernel cleanup.** Fixed runtime edge cases found in the review (Boot 1 ALSA contention, `pocki-powerd` shutdown/unmount handoff & repeat handling, FAT32 `fsck.fat`, SDL2 patch ordering), added the volume/brightness pop-up OSD in Pockimusi, split CI into a cached base bundle + ~1 min assemble stage, and trimmed orphaned kernel/Wi-Fi baggage.
+5. 🚧 **Speed pass, USB-C audio & release (`v0.3.0` shipped).** First tagged release (`v0.3.0`) attaches `Pockimusi-RG35XXPlus.img.gz` + GPL `legal-info`; hotplug USB-C headphones + USB volume keys + crash log/auto-restart (PR #81) and live `pockimusi.txt` logging (PR #82) are on `main`. Remaining: verify USB-C EarPods/hotplug, off-state charging, and 4× MSAA frame time on device, and land the `image/audit-fixes-and-perf` boot/battery/unmount hardening pass.
 
 **Goal:** an SD card image for the RG35XX Plus that boots straight into Pockimusi in **≤ 6 s** (stretch **4 s**). Today muOS takes ~30 s plus menus. The device becomes a single-purpose instrument: every button belongs to Pockimusi, and the power button means "save and turn off".
 
@@ -106,7 +106,7 @@ On boot, `/sbin/pocki-init` runs `POCKIMUSI/Pockimusi.love` if present; otherwis
 
 - Added Mesa Panfrost (+ `MESA_SHADER_CACHE_DIR=$DATA/cache/mesa`), SDL2 (KMS/DRM + GLES), ALSA, LÖVE 11.5 package ([image/package/love/](../image/package/love/love.mk)), `SDL_GAMECONTROLLERCONFIG` mapping, button-only gamepad SDL2 patch ([0001-evdev-treat-button-only-gamepads-as-joysticks.patch](../image/patches/sdl2/0001-evdev-treat-button-only-gamepads-as-joysticks.patch)), and `pocki-powerd` ([image/package/pocki-powerd/](../image/package/pocki-powerd/src/pocki-powerd.c)).
 
-### Step 4 · Review fixes, OSD pop-up, fast CI & kernel cleanup 🚧
+### Step 4 · Review fixes, OSD pop-up, fast CI & kernel cleanup ✅
 
 Issues found in the 2026-12-10 implementation review plus on-screen feedback for volume/brightness keys.
 
@@ -148,7 +148,8 @@ Done 2026-12-10, simpler than first sketched: one job, two stages. The base is t
 Started 2026-12-10. `[~]` = built into the image, waiting for the device check.
 
 - [ ] **Hardware verification:**
-  - [~] Headphone jack: `sun4i-codec` only toggles its "Headphone" DAPM pin on `hp-det` (PI3), so `pocki-powerd` now watches the "… Headphone Jack" input switch and turns the "Speaker" pin off while headphones are in. Check on device that the speaker goes quiet and comes back.
+  - [~] Headphone jack & USB-C headphones: `pocki-powerd` watches the "… Headphone Jack" switch and turns the "Speaker" pin off while 3.5 mm headphones are in (kernel patch `40003` keeps `cldo1` on). For USB-C headphones / USB sound cards (PR #81), `pocki-init` sets `POCKIDSP_PREFER_USB=1` so `host_miniaudio.c` switches automatically on plug/unplug (`miniaudio.h` exits cleanly on `-ENODEV` / `DISCONNECTED` instead of spinning the RT thread), and `pocki-powerd` follows USB playback volume at 1.5 dB/step. Check 3.5 mm jack, USB-C EarPods hotplug/unplug, and 4× MSAA frame time on device.
+  - [x] Crash log preservation & live logs (PRs #81, #82): `conf.lua` line-buffers `stdout` before first print so `/updater/` copies live `pockimusi.txt`; on a crash `pocki-init` saves `logs/crash.txt` (app log + `dmesg` tail), displays the tail for 5 s, and auto-restarts (3 crashes within 2 minutes power off).
   - Verify off-state USB charging (U-Boot patch `0002`), including charging LED and deeply discharged battery behavior.
   - Test power-button save + clean poweroff 20 times in a row and low-battery shutdown at ≤ 3 %. Shutdown handoff is fixed: `pocki-powerd` saves, stops LÖVE and exits; PID 1 unmounts (`remount,ro` fallback) and powers off.
 - [ ] **Speed pass to ≤ 6 s (stretch 4 s):**
@@ -161,7 +162,7 @@ Started 2026-12-10. `[~]` = built into the image, waiting for the device check.
   - Candidate: the AXP717 power-key "on" time (how long the key must be held before the PMIC turns on) counts in the stopwatch but not in any log. Find the register and shorten it if it is long.
 - [ ] **Dev loop & public release:**
   - Optional dev variant: Wi-Fi + Dropbear SSH + `tools/deploy` script to push `Pockimusi.love` and restart without rebooting (needs its own fragment that turns networking back on).
-  - [x] [image.yml](../.github/workflows/image.yml) on a `v*` tag: waits for release.yml's `Pockimusi.love`, builds the image with it, runs `make legal-info`, and attaches `Pockimusi-RG35XXPlus.img.gz` + `pockimusi-rg35xxplus-legal-info.tar` to the release. Switch it to the fast assembly job once Step 4.3 lands.
+  - [x] [image.yml](../.github/workflows/image.yml) on a `v*` tag: waits for release.yml's `Pockimusi.love`, assembles the image from the cached base bundle, runs `make legal-info`, and attaches `Pockimusi-RG35XXPlus.img.gz` + `pockimusi-rg35xxplus-legal-info.tar` to the release (first shipped with **`v0.3.0`**).
   - Document original vs. Rev6 panel compatibility (or add Rev6 panel support if feasible).
 
 📱 **Done when:** power button, volume/brightness/headphone switching, and low-battery cutoff all pass on device, cold boot is ≤ 6 s, and a tagged release attaches a working downloadable `.img.gz`.

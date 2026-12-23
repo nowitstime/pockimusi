@@ -34,7 +34,7 @@ function Chrome:drawCenterStage()
     local track = Looper.tracks[sl]
     local def, state = Instruments:getTrackInstrument(sl)
     local instCol = self:trackColor(sl)
-    local mode = Modes.current or "NORMAL"
+    local mode = self:stageMode(Modes.current or "NORMAL")
     local playMode = self:isPlayMode(mode)
     -- The S page (song mode): this stage, with the song's labels and view
     local songPage = Song.page and playMode

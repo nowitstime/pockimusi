@@ -35,6 +35,8 @@ local Pad = {
     group = "TEXTURE",
     name = "PAD",
     shortName = "PAD",
+    desc = "SUSTAINED CHORD WASH WITH LIVE TONE SWEEPS",
+    cue  = "FACE: VOICINGS · D-PAD: TONE",
     defaultGridIndex = 5, -- FREE
 
     SHAPES = {
@@ -63,9 +65,9 @@ local Pad = {
     TONE_STEP = 0.04,         -- a recorded sweep gets a keyframe per this much change
     LEVEL = 0.9,              -- a chord's level, shared between its notes
     FACE = { "B", "A", "Y", "X" },
-    -- PROTOTYPE (2026-12-09): stage looks to compare on the device; the LOOK
-    -- row goes once one is picked
-    LOOKS = { "CORNER", "SIDE", "BACKDROP", "BANDS", "CLASSIC" },
+    -- Stage looks: BACKDROP is the default (blind test round 3, 2026-12-23);
+    -- the others stay on the LOOK (TEST) row for more testing
+    LOOKS = { "BACKDROP", "SIDE", "BANDS", "CORNER", "CLASSIC" },
     LEAD_DRIFT = 2.5,         -- voice leading: cost per semitone the chord's centre drifts past LEAD_SLACK from home
     LEAD_SLACK = 2,
     LEAD_SPREAD = 1.0,        -- ...and per semitone it spreads wider than home (+ LEAD_SLACK)
@@ -75,7 +77,7 @@ function Pad:newState()
     return {
         patch = "pad_warm",        -- Track page PATCH row
         latch = true,              -- Track page LATCH row
-        look = "CORNER",           -- Track page LOOK row (prototype)
+        look = "BACKDROP",         -- Track page LOOK (TEST) row
         follow = true,             -- Track page FOLLOW row
         attack = "MEDIUM",         -- Track page ATTACK row
         release = "MEDIUM",        -- Track page RELEASE row
@@ -272,7 +274,8 @@ function Pad:startNote(ev, state, track, notes, chord, bright, move)
     local shape = self.SHAPES[ev.action] or self.SHAPES.B
     local attack = self:getAttackTime(state, shape.swell)
     local vel = clamp((ev.vel or 0.6) / 0.6, 0.0, 1.0) * self.LEVEL / math_sqrt(#notes)
-    local note = { ev = ev, voices = {}, pitches = {}, chord = chord, bright = bright, move = move }
+    local note = { ev = ev, voices = {}, pitches = {}, chord = chord, rootIndex = Theory.rootIndex,
+                   bright = bright, move = move }
     -- the chord sounding exactly now (the note's own chord may be one that
     -- starts a moment later): changes of this one move a following note
     note.exact = Harmony:chordAt(Looper.tick, 0)
@@ -395,13 +398,16 @@ function Pad:leadVoices(prev, home)
 end
 
 -- FOLLOW ON: when the chord at the playhead changes, the note's voices glide
--- to the nearest notes of the same shape on the new chord
-function Pad:followChord(note)
-    local exact = Harmony:chordAt(Looper.tick, 0)
-    if Theory:sameChord(exact, note.exact) then return end
+-- to the nearest notes of the same shape on the new chord (and when the key
+-- changes)
+function Pad:followChord(note, exact)
+    exact = exact or Harmony:chordAt(Looper.tick, 0)
+    local rootIdx = Theory.rootIndex
+    if note.rootIndex == rootIdx and Theory:sameChord(exact, note.exact) then return end
     note.exact = exact
-    if Theory:sameChord(exact, note.chord) then return end
+    if note.rootIndex == rootIdx and Theory:sameChord(exact, note.chord) then return end
     note.chord = exact
+    note.rootIndex = rootIdx
     local notes = self:leadVoices(note.pitches, self:voicingFor(note.ev, exact))
     for i, v in ipairs(note.voices) do
         if notes[i] then
@@ -433,6 +439,7 @@ end
 
 -- Every frame, every track: tone and chord changes on sounding notes
 function Pad:updateVoices(dt, state, track)
+    local exactChord = nil
     -- Live notes: only push setTone when bright/move actually changed
     for _, note in pairs(state.live) do
         if note._sentBright ~= state.bright or note._sentMove ~= state.move then
@@ -444,7 +451,8 @@ function Pad:updateVoices(dt, state, track)
             end
         end
         if state.follow then
-            self:followChord(note)
+            if not exactChord then exactChord = Harmony:chordAt(Looper.tick, 0) end
+            self:followChord(note, exactChord)
             state.lastChord = note.chord
         end
     end
@@ -462,7 +470,10 @@ function Pad:updateVoices(dt, state, track)
                 setTone(note)
             end
         end
-        if state.follow then self:followChord(note) end
+        if state.follow then
+            if not exactChord then exactChord = Harmony:chordAt(Looper.tick, 0) end
+            self:followChord(note, exactChord)
+        end
     end
 
     for i = #state.tails, 1, -1 do

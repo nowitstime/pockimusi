@@ -126,7 +126,15 @@ function Autosave:saveNow()
     self.touched = false
     self.sinceSave = 0.0
     local t0 = love.timer.getTime()
-    local ok, text = pcall(Save.encode, Session.snapshot())
+    local Song = package.loaded["src.song"]
+    local own = Song and Song.mutesToSave and Song:mutesToSave(Session.patternSlot)
+    local ok, text = pcall(function()
+        local snap = Session.snapshot()
+        if own then
+            for i = 1, 4 do snap.tracks[i].muted = own[i] end
+        end
+        return Save.encode(snap)
+    end)
     if not ok then
         log("save failed: " .. tostring(text))
         return false
@@ -145,6 +153,7 @@ function Autosave:saveNow()
         end
         log("couldn't write " .. name .. ": " .. tostring(werr))
         self.lastText = nil        -- so the next save writes it again
+        self.touched = true        -- retry automatically after INTERVAL even while idle
         if not self.failed then
             Looper:showToast("AUTOSAVE FAILED - SEE LOG", "warn")
             self.failed = true

@@ -441,7 +441,7 @@ return {
             harp  = { "bVI", "IVm", "OCT -1", "OCT +1" },
             bass  = { "L5", "LEGATO", "STAC", "OCT -1", "PITCH TRACE", "GLIDE MEDIUM" },
             pad   = { "BRIGHT +", "SWELL", "OCT -1", "MOVE +" },
-            lead  = { "NOTE", "PEDAL", "OCT -1", "PITCH TRACE" },
+            lead  = { "NOTE", "PEDAL", "OCT -1" },   -- the note sky (LEAD: NOTE SKY)
         }
         for id, labels in pairs(expect) do
             playOn(M, 3, id)
@@ -812,5 +812,65 @@ return {
         H.hold("B");    step("YB", "Y")
         H.release("Y"); step("B", "YB")
         H.release("B"); step("NONE", "B")
+    end },
+
+    { "instrument selector uses actual instrument colors, shows descriptions, note-keep status, and picker shelf", function()
+        local M, frame = bootCapturing()
+        local Chrome = require("src.ui.chrome")
+        local Config = require("src.config")
+        local I = M.Instruments
+        local L = M.Looper
+
+        -- Every real instrument has its own color, description, and play cue
+        for _, inst in ipairs(I.catalog) do
+            H.truthy(Config.INST_COLORS[inst.id], inst.id .. " has INST_COLORS entry")
+            H.eq(Chrome:instrumentColor(inst), Config.INST_COLORS[inst.id],
+                inst.id .. " uses its own instrument color, not group color")
+            H.truthy(type(inst.desc) == "string" and #inst.desc > 0, inst.id .. " has a description")
+            H.truthy(type(inst.cue) == "string" and #inst.cue > 0, inst.id .. " has a play cue")
+        end
+        -- Verify actual instrument colors differ from old group colors on instruments like harp, strum, slide, valves
+        for _, id in ipairs({ "harp", "strum", "slide", "valves" }) do
+            local inst = I.byId[id]
+            local ic, gc = Chrome:instrumentColor(inst), I:groupOf(inst).rgb
+            H.truthy(ic[1] ~= gc[1] or ic[2] ~= gc[2] or ic[3] ~= gc[3],
+                id .. " color differs from its group color")
+        end
+
+        -- Record one drum hit so we can verify note-keep vs starts-fresh messaging on the swap card
+        H.tap("L2"); H.tap("B"); H.tap("L2")
+        H.eq(#L.tracks[1].events, 1, "one drum hit recorded")
+
+        H.hold("SELECT"); H.play(0.3)
+        -- Step to HAND DRUMS (same eventClass "drums" -> keeps notes; same group -> shelf marks CURRENT)
+        H.tap("R1")
+        local seen = frame()
+        H.truthy(seen["HAND DRUMS"], "swap card shows HAND DRUMS")
+        H.truthy(seen["RHYTHM"], "swap card shows group")
+        H.truthy(seen[I.byId.hands.cue], "swap card shows play cue")
+        H.truthy(seen["KEEPS 1 NOTE"], "compatible swap tells player notes are kept")
+        H.truthy(seen["NOW"], "instrument shelf marks current track instrument")
+        H.truthy(seen["RELEASE SELECT TO SWAP"], "swap card shows release action")
+
+        -- Step to BREAKS (different eventClass -> starts fresh)
+        H.tap("R1")
+        seen = frame()
+        H.truthy(seen["BREAKS"], "swap card shows BREAKS")
+        H.truthy(seen[I.byId.breaks.cue], "swap card shows BREAKS cue")
+        H.truthy(seen["STARTS FRESH  ·  UNDO: L2+R2+LEFT"], "incompatible swap notes fresh start + undo")
+
+        -- Step through the rest of the catalog back to DRUMS: every instrument renders cleanly
+        for _ = 1, #I.catalog - 2 do
+            H.tap("R1")
+            local pending = require("src.modes").trackPage.pending
+            seen = frame()
+            if pending then
+                local inst = I.byId[pending]
+                H.truthy(seen[inst.name], "shows " .. inst.name)
+                H.truthy(seen[inst.cue], "shows cue for " .. inst.id)
+            end
+        end
+        H.eq(require("src.modes").trackPage.pending, nil, "full ring returns home")
+        H.release("SELECT"); H.play(0.1)
     end },
 }

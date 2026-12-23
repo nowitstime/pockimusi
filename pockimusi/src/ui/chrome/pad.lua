@@ -137,7 +137,8 @@ end
 -- The LOOK row picks where the tone (brightness x movement) is shown:
 --   CORNER   a small radar in the panel's top-right corner
 --   SIDE     a tone square to the left of the bands
---   BACKDROP the whole panel is the tone field: a glow behind the bands
+--   BACKDROP the whole panel is the tone field: a glow behind the bands,
+--            and the two bars under the panel (the default: round 3 pick)
 --   BANDS    no radar; two bars under the panel
 --   CLASSIC  the view before the prototype
 -- ============================================================================
@@ -219,7 +220,7 @@ function Chrome:padToneSquare(x, y, s, bright, move, col)
 end
 
 function Chrome:drawPadView(def, state, track, col, t)
-    local look = state.look or "CORNER"
+    local look = state.look or "BACKDROP"
     if look == "CLASSIC" then return self:drawPadClassic(def, state, track, col, t) end
     local C = Config.COLORS
     local live = def:getLiveNote(state)
@@ -253,7 +254,7 @@ function Chrome:drawPadView(def, state, track, col, t)
 
     -- Panel
     local px, py, pw, ph = 212, 154, 216, 118
-    if look == "BANDS" then ph = 100 end
+    if look == "BANDS" or look == "BACKDROP" then ph = 100 end   -- room for the bars
     local bx = px                          -- where the bands' area starts
     if look == "SIDE" then
         self:padToneSquare(px, py + (ph - 64) * 0.5, 64, state.bright, state.move, col)
@@ -282,7 +283,7 @@ function Chrome:drawPadView(def, state, track, col, t)
         love.graphics.setFont(self.fontTiny)
         self:setColor(C.DIM)
         love.graphics.print("BRIGHT", bx + bw - 4 - self.fontTiny:getWidth("BRIGHT"), py + 3)
-        love.graphics.print("ALIVE >", bx + bw - 4 - self.fontTiny:getWidth("ALIVE >"), py + ph - 13)
+        love.graphics.print("DARK", bx + bw - 4 - self.fontTiny:getWidth("DARK"), py + ph - 13)
     end
 
     -- The notes: sounding ones, else the chord a press would play (faint)
@@ -354,13 +355,22 @@ function Chrome:drawPadView(def, state, track, col, t)
         return a.lvl > b.lvl
     end)
     local placed = {}
-    for _, lb in ipairs(labels) do
-        local clear = true
-        for _, y in ipairs(placed) do
-            if math_abs(y - lb.y) < 10 then clear = false break end
+    local function free(y)
+        if y < py + 6 or y > py + ph - 6 then return false end
+        for _, p in ipairs(placed) do
+            if math_abs(p - y) < 9 then return false end
         end
-        if clear then
-            placed[#placed + 1] = lb.y
+        return true
+    end
+    for _, lb in ipairs(labels) do
+        -- at its band, else nudged up or down a little (no more than 8 px)
+        local y
+        for _, d in ipairs({ 0, -4, 4, -8, 8 }) do
+            if free(lb.y + d) then y = lb.y + d break end
+        end
+        if y then
+            lb.y = y
+            placed[#placed + 1] = y
             self:setColor(idle and C.DIM or (lb.held and C.TEXT or C.MUTED))
             love.graphics.print(lb.name, bx + 5, math_floor(lb.y - 6))
             if lb.gliding then
@@ -389,7 +399,7 @@ function Chrome:drawPadView(def, state, track, col, t)
 
     if look == "CORNER" then
         self:padRadar(bx + bw - 17, py + 17, 13, state.bright, state.move, col)
-    elseif look == "BANDS" then
+    elseif look == "BANDS" or look == "BACKDROP" then
         local function meter(x, label, value, on)
             love.graphics.setFont(self.fontTiny)
             self:setColor(on and col or C.MUTED)

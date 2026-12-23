@@ -23,9 +23,13 @@ static inline float pocki_clampf(float x, float lo, float hi) {
     return x < lo ? lo : (x > hi ? hi : x);
 }
 static inline float pocki_fabsf(float x) {
+#if defined(__clang__) || defined(__GNUC__)
+    return __builtin_fabsf(x);
+#else
     union { float f; uint32_t u; } v = { x };
     v.u &= 0x7fffffffu;
     return v.f;
+#endif
 }
 /* Portable flush-to-zero for recursive DSP states (prevents x86_64/WASM
  * subnormal CPU blow-up during silent tails without arch-specific FPU flags). */
@@ -45,12 +49,16 @@ static inline float pocki_sanitize(float x, float def, float lo, float hi) {
 }
 static inline float pocki_floorf(float x) {
     if (!pocki_isfinite(x)) return 0.0f;
+#if (defined(__clang__) || defined(__GNUC__)) && (defined(__aarch64__) || defined(__wasm__))
+    return __builtin_floorf(x);
+#else
     if (x >= 2147483520.0f || x <= -2147483648.0f) return x;
     int32_t i = (int32_t)x;
     return (float)(x < (float)i ? i - 1 : i);
+#endif
 }
 
-static inline float pocki_sqrtf(float x) {
+static inline float pocki_sqrtf_nr(float x) {
     if (x <= 0.0f) return 0.0f;
     union { float f; uint32_t u; } v = { x };
     v.u = 0x1fbd1df5u + (v.u >> 1);
@@ -60,6 +68,15 @@ static inline float pocki_sqrtf(float x) {
     y = 0.5f * (y + x / y);
     y = 0.5f * (y + x / y);
     return y;
+}
+
+static inline float pocki_sqrtf(float x) {
+    if (x <= 0.0f) return 0.0f;
+#if (defined(__clang__) || defined(__GNUC__)) && (defined(__aarch64__) || defined(__wasm__) || defined(__SSE__))
+    return __builtin_sqrtf(x);
+#else
+    return pocki_sqrtf_nr(x);
+#endif
 }
 
 /* Fast sine: range-reduced 9th-order polynomial (< 3e-7 max error) */
@@ -117,9 +134,20 @@ static inline float pocki_log2f(float x) {
     return e + ln_m * POCKI_LOG2_E;
 }
 
-/* Zeroing helper (no libc memset dependency for wasm32 / freestanding Android) */
+/* Zeroing helper (64-bit word loop; no libc memset dependency for wasm32 / freestanding Android) */
 static inline void pocki_memzero(void *ptr, size_t bytes) {
     uint8_t *p = (uint8_t *)ptr;
+    while (bytes > 0u && ((uintptr_t)p & 7u) != 0u) {
+        *p++ = 0u;
+        bytes--;
+    }
+    if (bytes >= 8u) {
+        uint64_t *w = (uint64_t *)p;
+        size_t words = bytes >> 3;
+        for (size_t i = 0; i < words; i++) w[i] = 0ull;
+        p += words << 3;
+        bytes &= 7u;
+    }
     for (size_t i = 0; i < bytes; i++) p[i] = 0u;
 }
 
@@ -127,10 +155,10 @@ static inline float pocki_semis_to_hz(float semis, float base_hz) {
     return base_hz * pocki_exp2f(semis * (1.0f / 12.0f));
 }
 
-/* Smooth Padé tanh approximation (matches Config.tanh_approx in Lua) */
+/* Smooth branchless Padé tanh approximation (matches Config.tanh_approx in Lua;
+ * bit-exact at +/-3.0: +/-3*(27+9)/(27+81) = +/-1.0 and auto-vectorizes cleanly) */
 static inline float pocki_tanhf(float x) {
-    if (x > 3.0f)  return 1.0f;
-    if (x < -3.0f) return -1.0f;
+    x = pocki_clampf(x, -3.0f, 3.0f);
     float x2 = x * x;
     return x * (27.0f + x2) / (27.0f + 9.0f * x2);
 }
@@ -190,6 +218,14 @@ static inline void pocki_svf_set(PockiSVF *f, float cutoff_hz, float q, float sr
     f->a1 = a1;
     f->a2 = g * a1;
     f->a3 = g * f->a2;
+}
+
+static inline void pocki_svf_copy_coeff(PockiSVF *dst, const PockiSVF *src) {
+    dst->g  = src->g;
+    dst->k  = src->k;
+    dst->a1 = src->a1;
+    dst->a2 = src->a2;
+    dst->a3 = src->a3;
 }
 
 static inline void pocki_svf_init(PockiSVF *f, float cutoff_hz, float q, float sr) {

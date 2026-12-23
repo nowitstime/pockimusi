@@ -490,6 +490,17 @@ static void cancel_pending_voice(PockiEngine *eng, uint32_t voice_id) {
     eng->pending_count = out_i;
 }
 
+static void cancel_pending_note_offs(PockiEngine *eng, uint32_t voice_id, uint64_t before_seq) {
+    if (voice_id == 0u) return;
+    uint32_t out_i = 0u;
+    for (uint32_t i = 0u; i < eng->pending_count; i++) {
+        const PockiCmd *p = &eng->pending[i];
+        if (p->type == CMD_NOTE_OFF && p->voice_id == voice_id && p->seq < before_seq) continue;
+        eng->pending[out_i++] = *p;
+    }
+    eng->pending_count = out_i;
+}
+
 /* Cancel pending sound-starting commands (NOTE_ON, DRUM) at/after `cut`
  * (optionally restricted to `bus`), plus any per-voice commands targeting a
  * voice whose NOTE_ON was just cancelled. Preserves NOTE_OFF / CHOKE /
@@ -567,6 +578,17 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
                 if (c->f0 > 0.0f && c->f0 < v->release_sec) {
                     v->release_sec = pocki_maxf(c->f0, 0.005f);
                 }
+            } else if (c->f0 > 0.0f) {
+                /* Already releasing: allow kill()/damp() to shorten remaining
+                 * release tail without lengthening or jumping amplitude. */
+                float want = pocki_maxf(c->f0, 0.005f);
+                float rem = (v->release_from > 1e-6f)
+                    ? (v->release_sec * (v->env / v->release_from))
+                    : 0.0f;
+                if (want < rem) {
+                    v->release_from = v->env;
+                    v->release_sec = want;
+                }
             }
         } else if (c->voice_id != 0u) {
             /* Voice hasn't started yet (pending future NOTE_ON): cancel it and
@@ -577,6 +599,7 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
         break;
     }
     case CMD_VOICE_RESUME: {
+        cancel_pending_note_offs(eng, c->voice_id, c->seq);
         PockiVoice *v = find_voice(eng, c->voice_id);
         if (v && v->env_stage == ENV_RELEASE) {
             v->env_stage = ENV_SUSTAIN;
@@ -623,17 +646,33 @@ static void exec_cmd(PockiEngine *eng, const PockiCmd *c) {
     }
     case CMD_CHOKE_TRACK: {
         uint8_t bus = track_to_bus(c->track);
+        float want = pocki_maxf(c->f0, 0.005f);
         for (int i = 0; i < POCKI_MAX_VOICES; i++) {
             PockiVoice *v = &eng->voices[i];
-            if (v->kind == VOICE_PITCHED && v->track_bus == bus && v->env_stage != ENV_RELEASE) {
-                v->env_stage = ENV_RELEASE;
-                v->release_from = v->env;
-                v->release_sec = pocki_minf(v->release_sec, c->f0);
+            if (v->kind == VOICE_PITCHED && v->track_bus == bus) {
+                if (v->env_stage != ENV_RELEASE) {
+                    v->env_stage = ENV_RELEASE;
+                    v->release_from = v->env;
+                    v->release_sec = pocki_minf(v->release_sec, want);
+                } else {
+                    float rem = (v->release_from > 1e-6f)
+                        ? (v->release_sec * (v->env / v->release_from))
+                        : 0.0f;
+                    if (want < rem) {
+                        v->release_from = v->env;
+                        v->release_sec = want;
+                    }
+                }
             } else if (v->kind == VOICE_DRUM && v->track_bus == bus) {
                 v->drum_dur = pocki_minf(v->drum_dur, v->drum_age + c->f0);
             }
         }
-        cancel_pending_starts(eng, 0u, 1, bus);
+        /* An immediate choke (at_sample == 0, e.g. mute/stop/clear) also cancels
+         * pre-queued starts on that bus; a timestamped choke (e.g. Breaks slice
+         * trigger at at_sample > 0) preserves same-sample and future starts. */
+        if (c->at_sample == 0u) {
+            cancel_pending_starts(eng, 0u, 1, bus);
+        }
         break;
     }
     case CMD_CANCEL_FUTURE: {
@@ -699,21 +738,18 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
     const float dt = eng->inv_sr;
     const float span_dt = (float)frames * dt;
 
-    /* Smooth R2+DOWN half-speed tape pitch glide (-7 semitones) */
+    /* Smooth R2+DOWN half-speed tape pitch glide (-7 semitones); skip expf when settled */
     const float half_tgt = (eng->live_fx_mask & POCKI_LIVE_HALF) ? -7.0f : 0.0f;
-    eng->half_semis_now += (half_tgt - eng->half_semis_now) * (1.0f - pocki_expf(-span_dt / 0.014f));
-    if (pocki_fabsf(half_tgt - eng->half_semis_now) < 1e-4f) eng->half_semis_now = half_tgt;
+    if (eng->half_semis_now != half_tgt) {
+        eng->half_semis_now += (half_tgt - eng->half_semis_now) * (1.0f - pocki_expf(-span_dt / 0.014f));
+        if (pocki_fabsf(half_tgt - eng->half_semis_now) < 1e-4f) eng->half_semis_now = half_tgt;
+    }
     const float fx_half_semis = eng->half_semis_now;
 
-    /* L1-resident stack buffers for this <=64-frame sub-block */
+    /* L1-resident stack buffers for this <=64-frame sub-block; zeroed lazily per dirty bus */
     float bus_l[POCKI_NUM_BUSES][64];
     float bus_r[POCKI_NUM_BUSES][64];
-    for (int b = 0; b < POCKI_NUM_BUSES; b++) {
-        for (uint32_t n = 0; n < frames; n++) {
-            bus_l[b][n] = 0.0f;
-            bus_r[b][n] = 0.0f;
-        }
-    }
+    uint32_t bus_dirty = 0u;
 
     /* ----------------------------------------------------------------------
      * 1. Voice-outer loop: keeps oscillator, envelope & SVF state in registers
@@ -723,8 +759,16 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
         PockiVoice *v = &eng->voices[vi];
         if (v->kind == VOICE_OFF) continue;
 
-        float *bl = bus_l[v->track_bus];
-        float *br = bus_r[v->track_bus];
+        uint8_t tb = v->track_bus;
+        float *bl = bus_l[tb];
+        float *br = bus_r[tb];
+        if ((bus_dirty & (1u << tb)) == 0u) {
+            bus_dirty |= (1u << tb);
+            for (uint32_t n = 0; n < frames; n++) {
+                bl[n] = 0.0f;
+                br[n] = 0.0f;
+            }
+        }
 
         if (v->kind == VOICE_PITCHED) {
             if (v->topo == TOPO_FM) {
@@ -749,19 +793,27 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
     float mix_l[64], mix_r[64];
     float rev_l[64], rev_r[64];
     float shim_l[64], shim_r[64];
-    for (uint32_t n = 0; n < frames; n++) {
-        float al = bus_l[POCKI_NUM_TRACKS][n];
-        float ar = bus_r[POCKI_NUM_TRACKS][n];
-        if (!pocki_isfinite(al) || !pocki_isfinite(ar)) {
-            al = 0.0f; ar = 0.0f;
-            atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
+    if (bus_dirty & (1u << POCKI_NUM_TRACKS)) {
+        for (uint32_t n = 0; n < frames; n++) {
+            float al = bus_l[POCKI_NUM_TRACKS][n];
+            float ar = bus_r[POCKI_NUM_TRACKS][n];
+            if (!pocki_isfinite(al) || !pocki_isfinite(ar)) {
+                al = 0.0f; ar = 0.0f;
+                atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
+            }
+            mix_l[n] = al;
+            mix_r[n] = ar;
+            rev_l[n] = 0.0f;
+            rev_r[n] = 0.0f;
+            shim_l[n] = 0.0f;
+            shim_r[n] = 0.0f;
         }
-        mix_l[n] = al;
-        mix_r[n] = ar;
-        rev_l[n] = 0.0f;
-        rev_r[n] = 0.0f;
-        shim_l[n] = 0.0f;
-        shim_r[n] = 0.0f;
+    } else {
+        for (uint32_t n = 0; n < frames; n++) {
+            mix_l[n] = 0.0f; mix_r[n] = 0.0f;
+            rev_l[n] = 0.0f; rev_r[n] = 0.0f;
+            shim_l[n] = 0.0f; shim_r[n] = 0.0f;
+        }
     }
 
     eng->last_kick_age += span_dt;
@@ -769,7 +821,9 @@ static void render_span(PockiEngine *eng, float *out_lr, uint32_t frames) {
     const int pump_fallback = (eng->last_kick_age > pocki_maxf(0.5f, beat_sec * 2.0f)) && eng->playing;
 
     for (int t = 0; t < POCKI_NUM_TRACKS; t++) {
-        pocki_fx_track_process(eng, t, bus_l[t], bus_r[t],
+        const float *in_l = (bus_dirty & (1u << t)) ? bus_l[t] : NULL;
+        const float *in_r = (bus_dirty & (1u << t)) ? bus_r[t] : NULL;
+        pocki_fx_track_process(eng, t, in_l, in_r,
                                mix_l, mix_r, rev_l, rev_r, shim_l, shim_r,
                                frames, sr, dt, beat_sec, pump_fallback);
     }

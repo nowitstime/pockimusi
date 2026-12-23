@@ -78,7 +78,7 @@ end
 -- TEST: TOASTS = QUIET. Toasts that only say what the corners or the floor
 -- show already stay off the floor; the corners answer in their place (the L2
 -- cell flashes on a latch and shows what a take kept; SELECT pulses at boot)
-Chrome.QUIET_TOASTS = { "^%[REC%] RECORD LATCHED", "^COUNT%-IN:", "^RECORD STOPPED", "^READY %- TAP %[SELECT%]" }
+Chrome.QUIET_TOASTS = { "[REC] RECORD LATCHED", "COUNT-IN:", "RECORD STOPPED", "READY - TAP [SELECT]" }
 Chrome.QUIET_FLASH = 0.5        -- seconds the L2 cell flashes after a latch
 Chrome.QUIET_RESULT = 1.5       -- seconds it shows what the take kept
 function Chrome:quietToasts()
@@ -117,11 +117,35 @@ Chrome.CORNER_PAD = 7           -- inside a corner cell
 Chrome.CORNER_GAP = 6           -- between a cell's items, each side of a divider
 local CELL_Y, CELL_H = 11, 28
 
+-- Constant cap specs for cornerItems / drawTempoDoor / drawFloorTracks (avoid per-frame allocs)
+local CAP_L2_G      = { K("L2") }
+local CAP_R2_G      = { K("R2") }
+local CAP_PLUS_R2_G = { "+", K("R2") }
+local CAP_START_K   = { "START" }
+local CAP_SELECT_K  = { "SELECT" }
+local CORNER_R2_FX    = { g = CAP_R2_G, w = "LIVE FX", how = "hold", c = Config.COLORS.TEXT }
+local CORNER_R2_ERASE = { g = CAP_PLUS_R2_G, w = "ERASE", c = Config.COLORS.TEXT }
+local CORNER_TAG_REC  = { tag = "REC" }
+local CORNER_TAG_SREC = { tag = "SONG REC" }
+local CORNER_TAG_SARM = { tag = "ARMED" }
+local CORNER_L2_REC   = { g = CAP_L2_G, w = "RECORD", c = Config.COLORS.TEXT }
+local CORNER_L2_SREC  = { g = CAP_L2_G, w = "RECORD SONG", c = Config.COLORS.TEXT }
+local CORNER_L2_STOP  = { g = CAP_L2_G, w = "STOP", c = Config.COLORS.TEXT }
+local CORNER_L2_STOP_RED = { g = CAP_L2_G, w = "STOP", c = Config.COLORS.TEXT, cap = Config.COLORS.RED }
+local CORNER_L2_STOP_REL = { g = CAP_L2_G, w = "STOP", how = "release", c = Config.COLORS.TEXT, cap = Config.COLORS.RED }
+local CORNER_L2_CANCEL   = { g = CAP_L2_G, w = "CANCEL", c = Config.COLORS.TEXT }
+local CORNER_L2_NO_NOTES = { g = CAP_L2_G, w = "NO NOTES", c = Config.COLORS.MUTED }
+local CORNER_EMPTY = {}
+local cornerLeftBuf, cornerRightBuf = {}, {}
+local cornerTagCount = { tag = "" }
+local cornerTakeItem = { g = CAP_L2_G, w = "", c = nil }
+
 -- What the corners show on this page: left items, right items, the tint, and
 -- whether the left cell turns red (recording). An item is a hint (as in the
 -- footer's UNIFIED rows, c = the word's colour, cap = the cap's colour) or
 -- { tag = "REC" }, a red dot and word that sits right up to the next item.
 function Chrome:cornerItems(mode)
+    if mode == "MENU_HOLD" then mode = self:stageMode(mode) end
     local C = Config.COLORS
     local Song = package.loaded["src.song"]
     local sl = Looper.activeTrack
@@ -132,60 +156,60 @@ function Chrome:cornerItems(mode)
     local instCol = songPage and C.SONG or self:trackColor(sl)
     local tint = self:getAccent(mode, instCol)
     -- the menu has its own keys; the Track page's pill has L1 / R1 on it
-    if mode == "MENU" or mode == "MENU_HOLD" or (mode == "TRACK" and not (Song and Song.page)) then
-        return {}, {}, tint, false
+    if mode == "MENU" or (mode == "TRACK" and not (Song and Song.page)) then
+        return CORNER_EMPTY, CORNER_EMPTY, tint, false
     end
     local l1, r1 = self:shoulderLabels(def, state, track, mode)
     local L1, R1 = shoulderHint(l1, tint), shoulderHint(r1, tint)
-    local left, right, rec = {}, {}, false
+    local left, right = cornerLeftBuf, cornerRightBuf
+    local nl, nr, rec = 0, 0, false
     if playMode or mode == "FX" then
         local count = Modes:countInBeats()
-        local function l2(word, how) left[#left + 1] = { g = { K("L2") }, w = word, how = how, c = C.TEXT } end
         if Song and Song.recording then
             rec = true
-            left[#left + 1] = { tag = "SONG REC" }
-            l2("STOP")
+            nl = nl + 1; left[nl] = CORNER_TAG_SREC
+            nl = nl + 1; left[nl] = CORNER_L2_STOP_RED
         elseif Song and Song.armed then
-            left[#left + 1] = { tag = "ARMED" }
-            l2("STOP")
+            nl = nl + 1; left[nl] = CORNER_TAG_SARM
+            nl = nl + 1; left[nl] = CORNER_L2_STOP
         elseif count and mode == "NORMAL" then
-            left[#left + 1] = { tag = "COUNT-IN " .. count }
-            l2("CANCEL")
+            cornerTagCount.tag = "COUNT-IN " .. count
+            nl = nl + 1; left[nl] = cornerTagCount
+            nl = nl + 1; left[nl] = CORNER_L2_CANCEL
         elseif mode == "REC_LATCH" then
             rec = true
-            left[#left + 1] = { tag = "REC" }
-            l2("STOP")
+            nl = nl + 1; left[nl] = CORNER_TAG_REC
+            nl = nl + 1; left[nl] = CORNER_L2_STOP_RED
         elseif mode == "REC_HOLD" then
             rec = true
-            left[#left + 1] = { tag = "REC" }
-            l2("STOP", "release")
+            nl = nl + 1; left[nl] = CORNER_TAG_REC
+            nl = nl + 1; left[nl] = CORNER_L2_STOP_REL
         elseif songPage then
-            l2("RECORD SONG")
+            nl = nl + 1; left[nl] = CORNER_L2_SREC
         else
-            l2("RECORD")
+            nl = nl + 1; left[nl] = CORNER_L2_REC
         end
-        if rec then left[#left].cap = C.RED end
         -- quiet toasts: just after RECORD STOPPED, the cell says what the take kept
         local age, text = self:toastAge("^RECORD STOPPED")
-        if age and age < self.QUIET_RESULT and self:quietToasts() and #left == 1 then
+        if age and age < self.QUIET_RESULT and self:quietToasts() and nl == 1 then
             local n = tonumber(text:match("(%d+) NOTE"))
             if n then
-                left[1] = { g = { K("L2") }, w = "+" .. n .. (n == 1 and " NOTE" or " NOTES"), c = instCol }
+                cornerTakeItem.w = "+" .. n .. (n == 1 and " NOTE" or " NOTES")
+                cornerTakeItem.c = instCol
+                left[1] = cornerTakeItem
             elseif text:find("NO NOTES") then
-                left[1] = { g = { K("L2") }, w = "NO NOTES", c = C.MUTED }
+                left[1] = CORNER_L2_NO_NOTES
             end
         end
-        left[#left + 1] = L1
-        right[#right + 1] = R1
-        if mode == "REC_HOLD" then
-            right[#right + 1] = { g = { "+", K("R2") }, w = "ERASE", c = C.TEXT }
-        else
-            right[#right + 1] = { g = { K("R2") }, w = "LIVE FX", how = "hold", c = C.TEXT }
-        end
+        if L1 then nl = nl + 1; left[nl] = L1 end
+        if R1 then nr = nr + 1; right[nr] = R1 end
+        nr = nr + 1; right[nr] = (mode == "REC_HOLD") and CORNER_R2_ERASE or CORNER_R2_FX
     else
-        left[#left + 1] = L1
-        right[#right + 1] = R1
+        if L1 then nl = nl + 1; left[nl] = L1 end
+        if R1 then nr = nr + 1; right[nr] = R1 end
     end
+    for i = #left, nl + 1, -1 do left[i] = nil end
+    for i = #right, nr + 1, -1 do right[i] = nil end
     return left, right, tint, rec
 end
 
@@ -322,7 +346,7 @@ function Chrome:drawTopLine(x, pulse, dry)
         self:printBold(slot, tx, ty)
     end
     if pulse then
-        local mode = Modes.current or "NORMAL"
+        local mode = self:stageMode(Modes.current or "NORMAL")
         self:drawBeatPulse(x + textW + 16, mid, self:trackColor(Looper.activeTrack), mode == "REC_LATCH" or mode == "REC_HOLD")
     end
     return w
@@ -337,7 +361,7 @@ function Chrome:drawTopMiddle(x, withChord, dry)
     local C = Config.COLORS
     local Song = package.loaded["src.song"]
     local fs, ft = self.fontSmall, self.fontTiny
-    local mode = Modes.current or "NORMAL"
+    local mode = self:stageMode(Modes.current or "NORMAL")
     local sl = Looper.activeTrack
     local instCol = self:trackColor(sl)
     local bpm, key = string.format("%d BPM", Looper.bpm), Theory:getKeyLabel()
@@ -360,11 +384,7 @@ function Chrome:drawTopMiddle(x, withChord, dry)
     local w = tempoW + (withChord and (12 + chipW) or 0)
     if dry then return w end
 
-    love.graphics.setFont(fs)
-    self:setColor(C.TEXT)
-    love.graphics.print(bpm, x, 12)
-    self:setColor(C.CYAN)
-    love.graphics.print(key, x + fs:getWidth(bpm) + 8, 12)
+    -- Pass 1: shapes (beat dots + chord pill box)
     local rec = mode == "REC_LATCH" or mode == "REC_HOLD"
     for b = 1, beats do
         local bx, by = x + 3 + (b - 1) * sp, 33
@@ -376,24 +396,35 @@ function Chrome:drawTopMiddle(x, withChord, dry)
             self:drawDiamond(bx, by, isBar and 3 or 1.8, isBar and instCol or C.DIM)
         end
     end
-    love.graphics.setFont(ft)
-    self:setColor(songOn and C.SONG or C.MUTED)
-    love.graphics.print(loop, math_floor(x + dotsW + 8), math_floor(33 - self:lineHeight(ft) * 0.5))
-
+    local cx, cy
     if withChord then
-        local cx, cy, h = x + tempoW + 12, self.CORNER_MID, 17
+        local h = 17
+        cx, cy = x + tempoW + 12, self.CORNER_MID
         local y = math_floor(cy - h * 0.5)
         self:setColor(Config.shade(laneCol, 0.09))
         love.graphics.rectangle("fill", cx, y, chipW, h, h * 0.5, h * 0.5)
         self:setColor(Config.shade(laneCol, 0.42))
         love.graphics.rectangle("line", cx + 0.5, y + 0.5, chipW - 1, h - 1, h * 0.5, h * 0.5)
-        love.graphics.setFont(ft)
-        self:setColor(Config.shade(laneCol, 0.72))
-        self:printBold("CHORD", cx + 7, math_floor(cy - self:lineHeight(ft) * 0.5))
-        love.graphics.setFont(fs)
-        -- lit when the chord comes from the harp or track C, dim on the key's tonic
+    end
+
+    -- Pass 2A: fontSmall (bpm, key, chord name)
+    love.graphics.setFont(fs)
+    self:setColor(C.TEXT)
+    love.graphics.print(bpm, x, 12)
+    self:setColor(C.CYAN)
+    love.graphics.print(key, x + fs:getWidth(bpm) + 8, 12)
+    if withChord then
         self:setColor(chordFrom == "tonic" and Config.shade(laneCol, 0.6) or laneCol)
         self:printBold(name, cx + 7 + ft:getWidth("CHORD") + 5, math_floor(cy - self:lineHeight(fs) * 0.5))
+    end
+
+    -- Pass 2B: fontTiny (loop length, CHORD label)
+    love.graphics.setFont(ft)
+    self:setColor(songOn and C.SONG or C.MUTED)
+    love.graphics.print(loop, math_floor(x + dotsW + 8), math_floor(33 - self:lineHeight(ft) * 0.5))
+    if withChord then
+        self:setColor(Config.shade(laneCol, 0.72))
+        self:printBold("CHORD", cx + 7, math_floor(cy - self:lineHeight(ft) * 0.5))
     end
     return w
 end
@@ -407,13 +438,18 @@ local DOOR_LINE_Y = 37
 function Chrome:drawTempoDoor(x, capW, door, mode)
     local C = Config.COLORS
     local col = Config.MODE_COLORS.TRANSPORT or C.SILVER
+    local Menu = package.loaded["src.menu"]
     local frac
     if door == "OFF" then
         frac = nil
     elseif mode == "TRANSPORT" then
         frac = 1
-    elseif Input.down.START and not Input.down.SELECT then
-        frac = clamp(Input.startHoldTime / Modes.TRANSPORT_HOLD, 0, 1)
+    elseif Input.down.START and not Input.down.SELECT and not Input.comboUsed.START
+            and not (Menu and Menu:isActive()) then
+        local grace = 0.055
+        if Input.startHoldTime >= grace then
+            frac = clamp((Input.startHoldTime - grace) / (Modes.TRANSPORT_HOLD - grace), 0, 1)
+        end
     end
     local tempoW = self:drawTopMiddle(0, false, true)
     local x0, x1 = x - capW - 5, x + tempoW + 6
@@ -437,7 +473,7 @@ function Chrome:drawTempoDoor(x, capW, door, mode)
     end
     if door == "ON" then
         self:atHintLine(self.CORNER_MID, function()
-            self:drawUnifiedCap(x - capW, { "START" }, frac and col or Config.shade(col, 0.6), false, frac)
+            self:drawUnifiedCap(x - capW, CAP_START_K, frac and col or Config.shade(col, 0.6), false, frac)
         end)
     end
 end
@@ -470,7 +506,9 @@ end
 
 function Chrome:drawCornersTopBar()
     local C = Config.COLORS
-    local mode = Modes.current or "NORMAL"
+    local Menu = package.loaded["src.menu"]
+    local rawMode = Modes.current or "NORMAL"
+    local mode = (rawMode == "MENU" and Menu and Menu.open) and "MENU" or self:stageMode(rawMode)
     self:drawFrame(8, 6, 624, 38, C.GRID, 1)
     local left, right, tint, rec = self:cornerItems(mode)
     local lx, rx = 14, 626
@@ -487,7 +525,7 @@ function Chrome:drawCornersTopBar()
     -- the middle, centred on the screen (the chord pill goes first when it
     -- doesn't fit), with room for the door's START cap
     local door = self.mockOpt and self.mockOpt.DOOR or "OFF"
-    local capW = (door == "ON") and (self:drawUnifiedCap(0, { "START" }, C.MUTED, true) + 9) or 0
+    local capW = (door == "ON") and (self:drawUnifiedCap(0, CAP_START_K, C.MUTED, true) + 9) or 0
     local room = rx - lx - 16 - capW
     local wChord = self:drawTopMiddle(0, true, true)
     local withChord = wChord <= room
@@ -562,7 +600,10 @@ function Chrome:floorHints(key, mode, def)
         return own
     end
     local hintKey = key
-    if mode == "TRACK" and key ~= "SONG_ROWS" and def and def.NO_FX then hintKey = "TRACK_LANE" end
+    if mode == "TRACK" and key ~= "SONG_ROWS" then
+        if Modes.trackPage.pending then hintKey = "TRACK_SWAP"
+        elseif def and def.NO_FX then hintKey = "TRACK_LANE" end
+    end
     local src = self.FOOTER_HINTS3[hintKey] or self.FOOTER_HINTS3.NORMAL
     local out = {}
     for _, h in ipairs(src) do
@@ -572,17 +613,26 @@ function Chrome:floorHints(key, mode, def)
     return out
 end
 
+local floorStopsBuf = {}
+local floorSongStopsBuf = { 0, "S" }
+local floorSongPageStops = { "S", 0 }
+
 -- The stops SELECT steps through: 1 2 3 4 C, or in song mode the track and S
 -- (from S, track C)
 function Chrome:floorStops()
     local Song = package.loaded["src.song"]
     if Song and Song:isOn() then
-        if Song.page then return { "S", Looper.LANE }, "S" end
-        return { Looper.activeTrack, "S" }, Looper.activeTrack
+        if Song.page then
+            floorSongPageStops[2] = Looper.LANE
+            return floorSongPageStops, "S"
+        end
+        floorSongStopsBuf[1] = Looper.activeTrack
+        return floorSongStopsBuf, Looper.activeTrack
     end
-    local stops = {}
-    for i = 1, #Looper.tracks do stops[i] = i end
-    return stops, Looper.activeTrack
+    local n = #Looper.tracks
+    for i = 1, n do floorStopsBuf[i] = i end
+    for i = #floorStopsBuf, n + 1, -1 do floorStopsBuf[i] = nil end
+    return floorStopsBuf, Looper.activeTrack
 end
 
 -- SELECT, then the stops: the one you're on as a chip with its name, the rest
@@ -595,9 +645,9 @@ function Chrome:drawFloorTracks(x, mid, dry)
     local bootAge = not dry and self:quietToasts() and self:toastAge("^READY %- TAP %[SELECT%]")
     local pulse = bootAge and (0.5 - 0.5 * math.cos(bootAge * 2 * math.pi / 1.2)) * clamp(Looper.toastTimer / 0.3, 0, 1)
     if dry then
-        x = x + self:drawUnifiedCap(x, { "SELECT" }, C.MUTED, true) + 7
+        x = x + self:drawUnifiedCap(x, CAP_SELECT_K, C.MUTED, true) + 7
     else
-        x = x + self:drawUnifiedCap(x, { "SELECT" }, (pulse and pulse > 0.5) and C.TEXT or C.MUTED) + 7
+        x = x + self:drawUnifiedCap(x, CAP_SELECT_K, (pulse and pulse > 0.5) and C.TEXT or C.MUTED) + 7
     end
     local triad = self:triadMark()
     local stops, active = self:floorStops()
@@ -705,8 +755,10 @@ function Chrome:floorSkipsToast()
     local text = Looper.toastText or ""
     if self:readToast(text, Config.COLORS.TEXT) == "track" then return true end
     if self:quietToasts() then
-        for _, p in ipairs(self.QUIET_TOASTS) do
-            if text:find(p) then return true end
+        local prefixes = self.QUIET_TOASTS
+        for i = 1, #prefixes do
+            local p = prefixes[i]
+            if text:sub(1, #p) == p then return true end
         end
     end
     return false
@@ -718,7 +770,10 @@ function Chrome:drawFloor()
     self:hintIdleTime()             -- notes a press on any page, for CLOCK HINT
     local C = Config.COLORS
     local Song = package.loaded["src.song"]
-    local mode = Modes.current or "NORMAL"
+    local Menu = package.loaded["src.menu"]
+    local rawMode = Modes.current or "NORMAL"
+    local mode = (rawMode == "MENU_HOLD" or (rawMode == "MENU" and not (Menu and Menu.open)))
+        and self:stageMode(rawMode) or rawMode
     local sl = Looper.activeTrack
     local def = Instruments:getTrackInstrument(sl)
     local key, songPage = self:hintPageKey(mode)
@@ -737,45 +792,46 @@ function Chrome:drawFloor()
     -- the page's colour on a settings page, the song's on S
     local col = (self:isPlayMode(mode) or mode == "MENU_HOLD") and C.MUTED or (Config.MODE_COLORS[mode] or C.MUTED)
     if songPage and mode == "NORMAL" then col = C.SONG end
-    self:atHintLine(mid, function()
-        local x = 12
-        if TRACK_ROWS[key] then
-            x = self:drawFloorTracks(x, mid)
-            x = x + 10
-            self:setColor(C.GRID)
-            love.graphics.rectangle("fill", x, mid - 6, 1, 12)
-            x = x + 11
-        else
-            local tag = self.FOOTER_TAGS[key]
-            if tag then
-                local f = self.fontTiny
-                local w = f:getWidth(tag) + 14
-                self:setColor(col)
-                love.graphics.rectangle("fill", x, mid - 8, w, 16, 3, 3)
-                love.graphics.setFont(f)
-                self:setColor(C.BG)
-                love.graphics.print(tag, math_floor(x + 7), math_floor(mid - self:lineHeight(f) * 0.5))
-                x = x + w + 12
-            end
+    local prevMid = self:setHintLine(mid)
+    local x = 12
+    if TRACK_ROWS[key] then
+        x = self:drawFloorTracks(x, mid)
+        x = x + 10
+        self:setColor(C.GRID)
+        love.graphics.rectangle("fill", x, mid - 6, 1, 12)
+        x = x + 11
+    else
+        local tag = self.FOOTER_TAGS[key]
+        if tag then
+            local f = self.fontTiny
+            local w = f:getWidth(tag) + 14
+            self:setColor(col)
+            love.graphics.rectangle("fill", x, mid - 8, w, 16, 3, 3)
+            love.graphics.setFont(f)
+            self:setColor(C.BG)
+            love.graphics.print(tag, math_floor(x + 7), math_floor(mid - self:lineHeight(f) * 0.5))
+            x = x + w + 12
         end
-        if Looper.toastTimer > 0 and not HELD_PAGES[mode] and not self:floorSkipsToast() then
-            self:drawFloorToast(x, right, mid, y, h, instCol)
-            return
-        end
-        local hints = self:floorHints(key, mode, def)
-        local hintRight = right
-        if MENU_ROWS[key] then
-            local w = self:drawUnifiedHint(0, self.FLOOR_MENU, col, true)
-            hintRight = right - w - 14
-            self:drawUnifiedHint(right - w, self.FLOOR_MENU, col)
-        end
-        local gap, n = self:fitUnifiedRow(x, hintRight, hints, col)
-        for i = 1, n do
-            if i > 1 then x = x + gap end
-            local hint = hints[i]
-            x = self:drawUnifiedHint(x, hint, hint.cap == "rec" and C.RED or col)
-        end
-    end)
+    end
+    if Looper.toastTimer > 0 and not HELD_PAGES[mode] and not self:floorSkipsToast() then
+        self:drawFloorToast(x, right, mid, y, h, instCol)
+        self:setHintLine(prevMid)
+        return
+    end
+    local hints = self:floorHints(key, mode, def)
+    local hintRight = right
+    if MENU_ROWS[key] then
+        local w = self:drawUnifiedHint(0, self.FLOOR_MENU, col, true)
+        hintRight = right - w - 14
+        self:drawUnifiedHint(right - w, self.FLOOR_MENU, col)
+    end
+    local gap, n = self:fitUnifiedRow(x, hintRight, hints, col)
+    for i = 1, n do
+        if i > 1 then x = x + gap end
+        local hint = hints[i]
+        x = self:drawUnifiedHint(x, hint, hint.cap == "rec" and C.RED or col)
+    end
+    self:setHintLine(prevMid)
 end
 
 end

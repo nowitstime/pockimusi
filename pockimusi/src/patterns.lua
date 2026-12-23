@@ -136,7 +136,10 @@ function Patterns.summary(slot)
         -- the chord names in order (a run of one chord counts once), for the song strip
         local evs = {}
         for _, ev in ipairs(s.lane.events) do
-            if type(ev) == "table" and type(ev.chord) == "table" and tonumber(ev.tick) then evs[#evs + 1] = ev end
+            local tick = type(ev) == "table" and tonumber(ev.tick)
+            if type(ev) == "table" and type(ev.chord) == "table" and tick and tick == tick then
+                evs[#evs + 1] = { tick = tick, chord = ev.chord }
+            end
         end
         table.sort(evs, function(a, b) return a.tick < b.tick end)
         out.chordNames = {}
@@ -162,8 +165,16 @@ function Patterns.writeText(slot, text)
     local saved = (os and os.time) and os.time() or 0
     local fileText = string.format('{slot="%s",saved=%d,session=%s}', slot, saved, text)
     local name = Patterns.fileName(slot)
-    -- written on the file writer's thread; Patterns.read sees it at once
-    local written, err = FileWriter:write(name, fileText)
+    -- written on the file writer's thread; Patterns.read sees it at once.
+    -- If the async write fails later on disk, drop lastWritten[slot] so the
+    -- next flush retries instead of assuming the pattern is safely saved.
+    local written, err = FileWriter:write(name, fileText, function(ok, werr)
+        if ok then return end
+        log("couldn't write " .. name .. ": " .. tostring(werr))
+        if Patterns.lastWritten and Patterns.lastWritten[slot] == text then
+            Patterns.lastWritten[slot] = nil
+        end
+    end)
     if not written then
         log("couldn't write " .. name .. ": " .. tostring(err))
         return false, "SAVE FAILED - SEE LOG"
@@ -249,15 +260,24 @@ function Patterns.blank()
         t.muted = false
         Looper:touch(t)
     end
-    if Looper.lane then
-        Looper.lane.events = {}
-        Looper.lane.muted = false
-        if Looper.lane.state then
-            Looper.lane.state.recTake = nil
-            Looper.lane.state.holding = nil
-            Looper.lane.state.gridChord = nil
+    local lane = Looper:getLane()
+    if lane then
+        lane.events = {}
+        lane.muted = false
+        if lane.state then
+            lane.state.recTake = nil
+            lane.state.holding = nil
+            lane.state.gridChord = nil
+            lane.state.override = nil
+            lane.state.preview = nil
+            lane.state.queued = nil
+            lane.state.wheelOpen = false
+            lane.state.hover = nil
+            lane.state.spice = {}
+            lane.state.spiceKey = nil
+            lane.state.spiceEvents = nil
         end
-        Looper:touch(Looper.lane)
+        Looper:touch(lane)
     end
     Looper.undoStack = {}
 end

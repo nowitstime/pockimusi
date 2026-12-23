@@ -399,8 +399,14 @@
     function writeTelemetryMemfs() {
       const fs = resolveFS();
       if (!fs || !bridge.saveDir) return false;
-      const dir = bridge.saveDir.replace(/\/+$/, "");
-      const path = dir + "/" + TELEM_FILE;
+      if (bridge.telemForSaveDir !== bridge.saveDir) {
+        bridge.telemForSaveDir = bridge.saveDir;
+        bridge.telemDir = bridge.saveDir.replace(/\/+$/, "");
+        bridge.telemPath = bridge.telemDir + "/" + TELEM_FILE;
+        bridge.lastTelemLine = null;
+      }
+      const dir = bridge.telemDir;
+      const path = bridge.telemPath;
       let readyState = 0;
       if (bridge.failed || !bridge.supported || !bridge.workletSupported) {
         readyState = -1;
@@ -413,14 +419,17 @@
         bridge.lastTelem,
         bridge.initMs
       );
+      if (line === bridge.lastTelemLine) return true;
       try {
         fs.writeFile(path, line);
+        bridge.lastTelemLine = line;
         return true;
       } catch (_e) {
         try {
           if (typeof fs.mkdirTree === "function" && dir) {
             fs.mkdirTree(dir);
             fs.writeFile(path, line);
+            bridge.lastTelemLine = line;
             return true;
           }
         } catch (_e2) {}
@@ -501,7 +510,7 @@
     async function startWorklet() {
       if (bridge.failed) return false;
       if (bridge.audioCtx) {
-        if (bridge.audioCtx.state === "suspended") {
+        if (bridge.audioCtx.state === "suspended" || bridge.audioCtx.state === "interrupted") {
           try {
             await bridge.audioCtx.resume();
             writeTelemetryMemfs();
@@ -534,12 +543,20 @@
         const Ctx = root.AudioContext || root.webkitAudioContext;
         let ctx;
         try {
-          ctx = new Ctx({ sampleRate: 44100, latencyHint: "interactive" });
-        } catch (_e) {
           ctx = new Ctx({ latencyHint: "interactive" });
+        } catch (_e) {
+          ctx = new Ctx();
         }
         bridge.audioCtx = ctx;
         bridge.sampleRate = ctx.sampleRate || 44100;
+        ctx.onstatechange = () => {
+          if (ctx.state === "running" && bridge.ready) {
+            setGestureHooksEnabled(false);
+          } else if (ctx.state === "suspended" || ctx.state === "interrupted") {
+            setGestureHooksEnabled(true);
+          }
+          writeTelemetryMemfs();
+        };
 
         if (!ctx.audioWorklet || typeof ctx.audioWorklet.addModule !== "function") {
           throw new Error("ctx.audioWorklet.addModule missing");
@@ -567,6 +584,9 @@
             bridge.ready = true;
             bridge.sampleRate = msg.sampleRate || bridge.sampleRate;
             bridge.initMs = msg.initMs || 0;
+            if (bridge.audioCtx && bridge.audioCtx.state === "running") {
+              setGestureHooksEnabled(false);
+            }
             flushPending();
             writeTelemetryMemfs();
             updateBanner(
@@ -576,8 +596,15 @@
                 " kHz stereo · All 16 per-track FX, hall reverb, pump & brickwall limiter."
             );
           } else if (msg.type === "telem" && msg.data) {
+            const prev = bridge.lastTelem;
             bridge.lastTelem = msg.data;
             writeTelemetryMemfs();
+            // Return spent Float32Array buffer to the worklet for zero-alloc reuse
+            if (prev && prev.buffer && prev.buffer.byteLength === 96 && bridge.node) {
+              try {
+                bridge.node.port.postMessage({ type: "telem_ack", buf: prev.buffer }, [prev.buffer]);
+              } catch (_e) {}
+            }
           } else if (msg.type === "error") {
             bridge.failed = true;
             bridge.lastError = msg.err || "worklet error";
@@ -596,7 +623,7 @@
           [copy]
         );
 
-        if (ctx.state === "suspended") {
+        if (ctx.state === "suspended" || ctx.state === "interrupted") {
           await ctx.resume().catch(() => {});
         }
         bridge.starting = false;
@@ -622,6 +649,9 @@
         const comma = payload.indexOf(",");
         if (comma !== -1) {
           bridge.saveDir = payload.slice(comma + 1).trim();
+          bridge.telemDir = bridge.saveDir.replace(/\/+$/, "");
+          bridge.telemPath = bridge.telemDir + "/" + TELEM_FILE;
+          bridge.lastTelemLine = null;
         }
         writeTelemetryMemfs();
         return true;
@@ -650,14 +680,29 @@
       return mod;
     }
 
+    const GESTURE_EVENTS = ["pointerdown", "keydown", "touchstart", "mousedown", "gamepadconnected"];
+    let gestureHooksAttached = false;
+    function onUserGesture() {
+      startWorklet();
+    }
+    function setGestureHooksEnabled(enable) {
+      if (typeof window === "undefined") return;
+      if (enable && !gestureHooksAttached) {
+        gestureHooksAttached = true;
+        for (let i = 0; i < GESTURE_EVENTS.length; i++) {
+          window.addEventListener(GESTURE_EVENTS[i], onUserGesture, { passive: true });
+        }
+      } else if (!enable && gestureHooksAttached) {
+        gestureHooksAttached = false;
+        for (let i = 0; i < GESTURE_EVENTS.length; i++) {
+          window.removeEventListener(GESTURE_EVENTS[i], onUserGesture, { passive: true });
+        }
+      }
+    }
+
     function installGestureHooks() {
       if (typeof window === "undefined") return;
-      const wake = () => {
-        startWorklet();
-      };
-      ["pointerdown", "keydown", "touchstart", "mousedown", "gamepadconnected"].forEach((ev) => {
-        window.addEventListener(ev, wake, { passive: true });
-      });
+      setGestureHooksEnabled(true);
       // Poll briefly for already-connected gamepad button presses
       if (typeof navigator !== "undefined" && typeof navigator.getGamepads === "function") {
         const timer = setInterval(() => {

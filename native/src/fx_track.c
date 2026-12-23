@@ -121,21 +121,21 @@ void pocki_fx_track_refresh(PockiEngine *eng, PockiTrackBus *b) {
         float fc = 18000.0f * pocki_exp2f(-b->tone_amt * 6.49f);
         float q  = pocki_clampf(0.68f + b->tone_p1 * 3.60f, 0.65f, 5.5f);
         pocki_svf_set(&b->tone_svf_l, fc, q, sr);
-        pocki_svf_set(&b->tone_svf_r, fc, q, sr);
+        pocki_svf_copy_coeff(&b->tone_svf_r, &b->tone_svf_l);
     }
     if (b->hpf_on) {
         /* 30 Hz -> 4 kHz log sweep + user resonance (p1) */
         float fc = 30.0f * pocki_exp2f(b->hpf_amt * 7.06f);
         float q  = pocki_clampf(0.68f + b->hpf_p1 * 3.10f, 0.65f, 5.0f);
         pocki_svf_set(&b->hpf_svf_l, fc, q, sr);
-        pocki_svf_set(&b->hpf_svf_r, fc, q, sr);
+        pocki_svf_copy_coeff(&b->hpf_svf_r, &b->hpf_svf_l);
     }
     if (b->radio_on) {
         /* 350 Hz -> 2.8 kHz resonant band-pass megaphone; p2 = bandwidth (narrow..wide) */
         float fc = 350.0f * pocki_exp2f(b->radio_amt * 3.0f);
         float q  = pocki_clampf(4.2f - b->radio_p2 * 3.0f, 0.9f, 5.0f);
         pocki_svf_set(&b->radio_svf_l, fc, q, sr);
-        pocki_svf_set(&b->radio_svf_r, fc, q, sr);
+        pocki_svf_copy_coeff(&b->radio_svf_r, &b->radio_svf_l);
     }
     b->is_idle = 0u;
     b->idle_samples = 0u;
@@ -205,19 +205,19 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
     const float fall    = pocki_maxf(0.0f, 1.0f - span_dt * 6.0f);
 
     /* Detect active or non-finite track input before entering per-sample FX.
-     * Branch-free so it vectorizes: OR of the magnitudes' bits (non-zero means
-     * a non-zero sample; -0.0 counts as silent, as before) and of an all-ones
-     * exponent (Inf or NaN). */
+     * When no voices wrote to this track bus (in_l == NULL), skip scanning. */
     uint32_t any_bits = 0u, bad = 0u;
-    for (uint32_t n = 0; n < frames; n++) {
-        union { float f; uint32_t u; } a = { in_l[n] }, c = { in_r[n] };
-        any_bits |= (a.u | c.u) & 0x7fffffffu;
-        bad |= ((a.u & 0x7f800000u) == 0x7f800000u) | ((c.u & 0x7f800000u) == 0x7f800000u);
-    }
-    if (bad) {
-        pocki_fx_track_reset_one(eng, t);
-        atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
-        return;
+    if (in_l != NULL) {
+        for (uint32_t n = 0; n < frames; n++) {
+            union { float f; uint32_t u; } a = { in_l[n] }, c = { in_r[n] };
+            any_bits |= (a.u | c.u) & 0x7fffffffu;
+            bad |= ((a.u & 0x7f800000u) == 0x7f800000u) | ((c.u & 0x7f800000u) == 0x7f800000u);
+        }
+        if (bad) {
+            pocki_fx_track_reset_one(eng, t);
+            atomic_fetch_add_explicit(&eng->nan_resets, 1u, memory_order_relaxed);
+            return;
+        }
     }
     const int in_active = (any_bits != 0u);
 
@@ -566,7 +566,7 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
     const uint32_t flg_mask = POCKI_FLANGE_MAX_SAMPLES - 1u;
     const uint32_t tap_mask = POCKI_TAPE_MAX_SAMPLES   - 1u;
 
-    float sq = 0.0f, pk = 0.0f;
+    float sq = 0.0f, pk = 0.0f, pre_pk = 0.0f;
 
     for (uint32_t n = 0; n < frames; n++) {
         vol_now   += (vol_t  - vol_now)   * 0.004f;
@@ -574,8 +574,8 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
         pan_l     += (pan_lt - pan_l)     * 0.005f;
         pan_r     += (pan_rt - pan_r)     * 0.005f;
 
-        float xl = in_l[n];
-        float xr = in_r[n];
+        float xl = in_l ? in_l[n] : 0.0f;
+        float xr = in_r ? in_r[n] : 0.0f;
 
         /* 1A. FILTER: HPF (stackable independently with TONE & RADIO) */
         if (do_hpf) {
@@ -867,6 +867,9 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
         float pc = (pump_tgt < pump_cur) ? p_atk_c : p_rel_c;
         pump_cur += (pump_tgt - pump_cur) * pc;
 
+        float pre_p = pocki_maxf(pocki_fabsf(xl), pocki_fabsf(xr));
+        if (pre_p > pre_pk) pre_pk = pre_p;
+
         float g = vol_now * mute_gain * pump_cur;
         xl *= g * pan_l;
         xr *= g * pan_r;
@@ -985,19 +988,40 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
         (!do_tape   && md->tape_clean_rem   > 0u) ||
         (!do_echo   && ec->clean_rem        > 0u);
 
-    if (!in_active && pk == 0.0f && !wipe_pending_end) {
+    if (!in_active && pre_pk < 1e-6f && pk < 1e-6f && !wipe_pending_end) {
         uint32_t max_tail = do_echo ? (POCKI_ECHO_MAX_SAMPLES + 256u)
                           : ((do_chorus || do_flange || do_tape) ? (uint32_t)(sr * 0.15f)
                                                                  : (uint32_t)(sr * 0.05f));
         b->idle_samples += frames;
         if (b->idle_samples >= max_tail) {
             b->is_idle = 1u;
-            md->chorus_clean_rem = 0u;
-            md->flange_clean_rem = 0u;
-            md->tape_clean_rem   = 0u;
-            ec->clean_rem        = 0u;
+            /* Only zero delay/mod buffers that were actually dirtied by active FX.
+             * Avoids unconditional 377 KB synchronous writes on every 50 ms pause. */
+            if (md->chorus_clean_rem > 0u) {
+                pocki_memzero(md->chorus_l, sizeof(md->chorus_l));
+                pocki_memzero(md->chorus_r, sizeof(md->chorus_r));
+                md->chorus_clean_rem = 0u;
+            }
+            if (md->flange_clean_rem > 0u) {
+                pocki_memzero(md->flange_l, sizeof(md->flange_l));
+                pocki_memzero(md->flange_r, sizeof(md->flange_r));
+                md->flange_clean_rem = 0u;
+            }
+            if (md->tape_clean_rem > 0u) {
+                pocki_memzero(md->tape_l, sizeof(md->tape_l));
+                pocki_memzero(md->tape_r, sizeof(md->tape_r));
+                md->tape_clean_rem = 0u;
+            }
+            if (ec->clean_rem > 0u) {
+                pocki_memzero(ec->l, sizeof(ec->l));
+                pocki_memzero(ec->r, sizeof(ec->r));
+                ec->lp_l = 0.0f; ec->lp_r = 0.0f;
+                ec->hp_xl = 0.0f; ec->hp_yl = 0.0f;
+                ec->hp_xr = 0.0f; ec->hp_yr = 0.0f;
+                ec->clean_rem = 0u;
+            }
         }
-    } else if (pk > 0.0f) {
+    } else if (pre_pk >= 1e-6f || pk >= 1e-6f) {
         b->idle_samples = 0u;
     }
 }

@@ -20,10 +20,16 @@ function Theory:getRootSemis()
     return self.rootIndex - 1
 end
 
+local keyLabelCache = {}
 function Theory:getKeyLabel()
+    local k = self.scaleIndex * 16 + self.rootIndex
+    local cached = keyLabelCache[k]
+    if cached then return cached end
     local rootName = self.NOTE_NAMES[self.rootIndex]
     local scaleName = self.SCALES[self.scaleIndex].name
-    return rootName .. " " .. scaleName
+    cached = rootName .. " " .. scaleName
+    keyLabelCache[k] = cached
+    return cached
 end
 
 function Theory:cycleRoot(delta)
@@ -84,7 +90,19 @@ end
 --   TRIAD root 3rd 5th 8ve · 7TH root 3rd 5th 7th · 9TH root 3rd 7th 9th
 --   SUS4  root 4th 5th 8ve · ADD9 root 3rd 5th 9th · SUS2 root 2nd 5th 8ve
 --   6TH   root 3rd 5th 6th  · AUG  root 3rd #5th 8ve · DIM  root b3rd b5th 8ve
+local chordDirCache = {}
 function Theory:getChordForDirection(dirKey, l1, r1, colour)
+    local dk = dirKey or "NEUTRAL"
+    local colKey = colour or "TRIAD"
+    local octBits = (l1 and 1 or 0) + (r1 and 2 or 0)
+    local keyId = (self.scaleIndex * 16 + self.rootIndex) * 4 + octBits
+    local byKey = chordDirCache[keyId]
+    if not byKey then byKey = {}; chordDirCache[keyId] = byKey end
+    local byDir = byKey[dk]
+    if not byDir then byDir = {}; byKey[dk] = byDir end
+    local cached = byDir[colKey]
+    if cached then return cached end
+
     local scale = self.SCALES[self.scaleIndex].intervals
     local rootBase = self:getRootSemis()
 
@@ -188,7 +206,7 @@ function Theory:getChordForDirection(dirKey, l1, r1, colour)
     end
 
     local suffix = colourSuffix(colour, thirdInterval, seventhInterval)
-    return {
+    local res = {
         name = noteName .. suffix .. (isWide and " (WIDE)" or ""),
         roman = roman,
         dirKey = dirKey,
@@ -205,6 +223,8 @@ function Theory:getChordForDirection(dirKey, l1, r1, colour)
         octShift = octShift,
         isWide = isWide,
     }
+    byDir[colKey] = res
+    return res
 end
 
 -- Semitones to add to something recorded in key `recordedRoot` (0-11) so it

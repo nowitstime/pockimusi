@@ -205,21 +205,35 @@ function Chrome:cycleRecent(n, dir)
 end
 
 -- ----------------------------------------------------------------------------
--- Vector helpers
+-- Vector helpers (zero per-call allocation)
 -- ----------------------------------------------------------------------------
+local chamferBufs = { {}, {} }
+local chamferSlot = 1
 local function chamferPts(x, y, w, h, c)
-    return {
-        x + c, y,  x + w - c, y,  x + w, y + c,  x + w, y + h - c,
-        x + w - c, y + h,  x + c, y + h,  x, y + h - c,  x, y + c,
-    }
+    chamferSlot = 3 - chamferSlot
+    local p = chamferBufs[chamferSlot]
+    p[1],  p[2]  = x + c,     y
+    p[3],  p[4]  = x + w - c, y
+    p[5],  p[6]  = x + w,     y + c
+    p[7],  p[8]  = x + w,     y + h - c
+    p[9],  p[10] = x + w - c, y + h
+    p[11], p[12] = x + c,     y + h
+    p[13], p[14] = x,         y + h - c
+    p[15], p[16] = x,         y + c
+    return p
 end
 
 Chrome.mockChamfer = chamferPts
 
+local GLOW_POLY_STEPS = { { 7, 0.05 }, { 4.5, 0.08 }, { 2.5, 0.16 }, { 1.2, 0.75 } }
+local GLOW_RECT_STEPS = { { 6, 0.05 }, { 3.5, 0.10 }, { 1.2, 0.8 } }
+local gearPtsBuf = {}
+
 function Chrome:mockGlowPoly(pts, col, strength)
     strength = strength or 1.0
     love.graphics.setLineJoin("bevel")
-    for _, s in ipairs({ { 7, 0.05 }, { 4.5, 0.08 }, { 2.5, 0.16 }, { 1.2, 0.75 } }) do
+    for i = 1, #GLOW_POLY_STEPS do
+        local s = GLOW_POLY_STEPS[i]
         self:setColor(col, s[2] * strength)
         love.graphics.setLineWidth(s[1])
         love.graphics.polygon("line", pts)
@@ -230,7 +244,8 @@ end
 
 function Chrome:mockGlowRect(x, y, w, h, r, col, strength)
     strength = strength or 1.0
-    for _, s in ipairs({ { 6, 0.05 }, { 3.5, 0.10 }, { 1.2, 0.8 } }) do
+    for i = 1, #GLOW_RECT_STEPS do
+        local s = GLOW_RECT_STEPS[i]
         self:setColor(col, s[2] * strength)
         love.graphics.setLineWidth(s[1])
         love.graphics.rectangle("line", x, y, w, h, r, r)
@@ -240,14 +255,16 @@ end
 
 function Chrome:mockGear(cx, cy, r, col, alpha, fill)
     local teeth = 12
-    local pts = {}
+    local pts = gearPtsBuf
+    local k = 0
     for i = 0, teeth * 4 - 1 do
         local a = (i / (teeth * 4)) * 2 * math_pi
         local outer = (i % 4 == 1 or i % 4 == 2)
         local rr = outer and r or r * 0.8
-        pts[#pts + 1] = cx + math_cos(a) * rr
-        pts[#pts + 1] = cy + math_sin(a) * rr
+        k = k + 1; pts[k] = cx + math_cos(a) * rr
+        k = k + 1; pts[k] = cy + math_sin(a) * rr
     end
+    for i = #pts, k + 1, -1 do pts[i] = nil end
     self:setColor(col, alpha)
     if fill then
         love.graphics.setLineWidth(math.max(1, r * 0.28))
@@ -392,22 +409,27 @@ function Chrome:mockEmblem(mode, layer, col)
     end
 end
 
-function Chrome:mockModeBackdrop(def, instCol, mode)
+function Chrome:mockModeBackdrop(def, instCol, mode, plateCol)
     local C = Config.COLORS
     local X, Y, W, Hh, CH = 8, 50, 624, self:geom().stageH, 12
     local edge = self:mockEdge(mode)
+    local pEdge = plateCol or edge
+    local py = plateCol and 88 or 86
+    local ph = plateCol and 228 or 230
     self.haloDrawn = self:drawModeStage(def, instCol, 102, 188, 538, 188)
     if (self.mockOpt.PAGES or "MOON") ~= "MOON" then
         self:setColor(C.BG, 0.36)
         love.graphics.rectangle("fill", 9, 51, 622, Hh - 2)
     end
-    local plate = chamferPts(184, 86, 272, 230, 10)
+    local plate = chamferPts(184, py, 272, ph, 10)
     self:setColor(C.BG, 0.72)
-    love.graphics.polygon("fill", chamferPts(180, 82, 280, 238, 12))
+    love.graphics.polygon("fill", chamferPts(180, py - 4, 280, ph + 8, 12))
     self:setColor(C.BG, 1.0)
     love.graphics.polygon("fill", plate)
-    self:mockEmblem(mode, "plate", edge)
-    self:mockGlowPoly(plate, edge, 0.92)
+    if not plateCol then
+        self:mockEmblem(mode, "plate", edge)
+    end
+    self:mockGlowPoly(plate, pEdge, 0.92)
     self:setColor(C.BG)
     love.graphics.polygon("fill", X - 1, Y - 1, X + CH, Y - 1, X - 1, Y + CH)
     love.graphics.polygon("fill", X + W + 1, Y - 1, X + W - CH, Y - 1, X + W + 1, Y + CH)
@@ -501,16 +523,21 @@ end
 -- ----------------------------------------------------------------------------
 function Chrome:drawMockTrackStage(def, state, track, instCol)
     local C = Config.COLORS
-    self:mockModeBackdrop(def, instCol, "TRACK")
+    local pending = Modes.trackPage.pending
+    local showDef = pending and Instruments:getDefinition(pending) or def
+    local showCol = pending and self:instrumentColor(showDef, instCol) or instCol
+    self:mockModeBackdrop(showDef, showCol, "TRACK", pending and showCol or nil)
     self:mockInstrumentPill(track, instCol)
-    self:mockDpad(102, 188, nil, instCol, true)
-    if not def.NO_FX then
-        local _, faceLabels, flashMap, activeMap = self:getControlLabels(def, state, "TRACK")
-        self:drawCircleFaceButtons(538, 188, faceLabels, C.SILVER, flashMap, activeMap)
-    end
-    self:mockSpacedTitle(102, 297, "NAVIGATE", C.SILVER, 0.75)
-    if not def.NO_FX then
-        self:mockSpacedTitle(538, 297, "EFFECTS", C.SILVER, 0.75)
+    if not pending then
+        self:mockDpad(102, 188, nil, instCol, true)
+        if not def.NO_FX then
+            local _, faceLabels, flashMap, activeMap = self:getControlLabels(def, state, "TRACK")
+            self:drawCircleFaceButtons(538, 188, faceLabels, C.SILVER, flashMap, activeMap)
+        end
+        self:mockSpacedTitle(102, 297, "NAVIGATE", C.SILVER, 0.75)
+        if not def.NO_FX then
+            self:mockSpacedTitle(538, 297, "EFFECTS", C.SILVER, 0.75)
+        end
     end
     self.mockRowGlow = true
     self.mockBright = true
@@ -524,33 +551,53 @@ function Chrome:mockInstrumentPill(track, col)
     local C = Config.COLORS
     local pending = Modes.trackPage.pending
     local inst = Instruments:getDefinition(pending or track.instrumentId)
-    local pc = Config.INST_COLORS[inst.id] or col
+    local pc = self:instrumentColor(inst, col)
     if not track.isLane then
         local lOn, rOn = Input.down.L1, Input.down.R1
-        self:drawCapsule(206, 58, 28, 20, "L1", C.SILVER, lOn and C.SILVER or C.PANEL_HI, lOn and C.BG or C.SILVER, self.fontTiny)
-        self:drawCapsule(406, 58, 28, 20, "R1", C.SILVER, rOn and C.SILVER or C.PANEL_HI, rOn and C.BG or C.SILVER, self.fontTiny)
+        local capCol = pending and pc or C.SILVER
+        self:drawCapsule(206, 57, 28, 20, "L1", capCol, lOn and capCol or C.PANEL_HI, lOn and C.BG or capCol, self.fontTiny)
+        self:drawCapsule(406, 57, 28, 20, "R1", capCol, rOn and capCol or C.PANEL_HI, rOn and C.BG or capCol, self.fontTiny)
     end
-    local px, py, pw, ph = 240, 56, 160, 24
-    self:setColor(pc, pending and 0.9 or 0.2)
+    local px, py, pw, ph = 240, 56, 160, 22
+    self:setColor(pending and Config.shade(pc, 0.24) or pc, pending and 1.0 or 0.2)
     love.graphics.rectangle("fill", px, py, pw, ph, ph * 0.5, ph * 0.5)
-    self:mockGlowRect(px, py, pw, ph, ph * 0.5, pc, 0.9)
+    self:mockGlowRect(px, py, pw, ph, ph * 0.5, pc, pending and 0.95 or 0.85)
     love.graphics.setFont(self.fontMed)
     local name = inst.name
-    local f = (self.fontMed:getWidth(name) <= pw - 40) and self.fontMed or self.fontSmall
+    local f = (self.fontMed:getWidth(name) <= pw - 36) and self.fontMed or self.fontSmall
     love.graphics.setFont(f)
-    self:setColor(pending and C.BG or C.TEXT)
+    self:setColor(C.TEXT)
     love.graphics.print(name, math_floor(px + (pw - f:getWidth(name)) * 0.5), math_floor(py + (ph - self:lineHeight(f)) * 0.5))
     if not track.isLane then
-        local n = #Instruments.catalog
+        local catalog = Instruments.catalog
+        local n = #catalog
         local idx = self:selectedTab(track)
-        local dx0 = 320 - (n - 1) * 3
-        for i = 1, n do
-            if i == idx then
-                self:drawDiamond(dx0 + (i - 1) * 6, py + ph + 5, 2.2, pc)
-            else
-                self:setColor(C.DIM)
-                love.graphics.circle("fill", dx0 + (i - 1) * 6, py + ph + 5, 0.9)
+        local step, ggap = 6, 3
+        local total = (n - 1) * step
+        for i = 2, n do
+            if Instruments:groupOf(catalog[i]).id ~= Instruments:groupOf(catalog[i - 1]).id then
+                total = total + ggap
             end
+        end
+        local x = 320 - total * 0.5
+        local dy = py + ph + 4
+        for i = 1, n do
+            if i > 1 and Instruments:groupOf(catalog[i]).id ~= Instruments:groupOf(catalog[i - 1]).id then
+                x = x + ggap
+            end
+            local item = catalog[i]
+            local dc = self:instrumentColor(item, C.DIM)
+            if i == idx then
+                self:drawDiamond(x, dy, 2.4, pc)
+            elseif pending and item.id == track.instrumentId then
+                self:setColor(dc, 0.9)
+                love.graphics.circle("line", x, dy, 2.0)
+                love.graphics.circle("fill", x, dy, 0.9)
+            else
+                self:setColor(dc, 0.55)
+                love.graphics.circle("fill", x, dy, 1.2)
+            end
+            x = x + step
         end
     end
 end

@@ -63,7 +63,19 @@ function V2Voice.oneShotDuration(patch, opts)
 end
 
 function V2Voice:_markReleased(fadeSec)
-    if self.dead or self.released then return end
+    if self.dead then return end
+    if self.released then
+        if fadeSec ~= nil and fadeSec > 0 then
+            local want = math_max(0.005, fadeSec)
+            local rem = math_max(0.0, (self.releaseTime or 0.14) - (self.releaseAge or 0.0))
+            if want < rem then
+                self.releaseFrom = self.env
+                self.releaseAge = 0.0
+                self.releaseTime = want
+            end
+        end
+        return
+    end
     self._schedRelDelay = nil
     self._schedRelDamp = nil
     self.released = true
@@ -76,7 +88,18 @@ function V2Voice:_markReleased(fadeSec)
 end
 
 function V2Voice:noteOff(dampTime)
-    if self.dead or self.released then return end
+    if self.dead then return end
+    if self.released then
+        -- Already releasing: only allow an explicit shorter dampTime to tighten the fade
+        if dampTime == nil or dampTime <= 0 then return end
+        local want = math_max(0.005, dampTime)
+        local rem = math_max(0.0, (self.releaseTime or 0.14) - (self.releaseAge or 0.0))
+        if want >= rem then return end
+        self:_markReleased(want)
+        local at = self._backend:_eventSample(self._facade)
+        self._backend:_sendNoteOff(at, self.id, want)
+        return
+    end
     local dt = (dampTime ~= nil) and math_max(0.0, dampTime) or -1.0
     local at = self._backend:_eventSample(self._facade)
     -- `at` and `cur` are both in the engine's own sample space (the web

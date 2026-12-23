@@ -37,6 +37,8 @@ local Breaks = {
     group = "RHYTHM",
     name = "BREAKS",
     shortName = "BRKS",
+    desc = "LIVE BREAKBEAT SLICER WITH STUTTER & REVERSE",
+    cue  = "D-PAD: SLICE · FACE: MOVES",
     viewKind = "breaks",
     eventClass = "breaks",
     defaultGridIndex = 3, -- 1/16 (also the stutter's chunk)
@@ -224,10 +226,11 @@ function Breaks:rollRate(ticksToBar)
     return 60
 end
 
-local function fireRoll(self, state, track, entry, s0, s1, baseSample)
+local function fireRoll(self, state, track, entry, s0, s1, baseSample, skipStart)
     local bar = Library.BAR_TICKS
     local barEnd = entry.barEnd
     local t = math.ceil(s0 / 60) * 60
+    if skipStart and math.abs(t - s0) < 1e-6 then t = t + 60 end
     while t < s1 do
         local r = barEnd - t
         local rate = self:rollRate(r)
@@ -257,7 +260,7 @@ function Breaks:advance(entry, state, track, d, forceBaseSample)
     if mode == "roll" then
         local s0 = entry.song + entry.u
         entry.u = entry.u + d
-        fireRoll(self, state, track, entry, s0, entry.song + entry.u, baseSample)
+        fireRoll(self, state, track, entry, s0, entry.song + entry.u, baseSample, skipStart)
         return
     end
     local speed = ev.speed or 1
@@ -330,6 +333,7 @@ function Breaks:noteOn(ev, state, track, isPlayback)
             or ((Synth._eventSample and Synth._eventSample > 0) and Synth._eventSample or 0)
         if mode == "roll" then
             fireRoll(self, state, track, entry, entry.song, entry.song + 1e-4, baseSample)
+            entry.skipStart = true
         else
             local p = entry.start % total
             for i = 1, #hits do
@@ -349,8 +353,13 @@ function Breaks:noteOff(ev, state, track, isPlayback)
         local offT = (isPlayback and ev.tick ~= nil and ev.len ~= nil)
             and ((ev.tick + ev.len) % loop)
             or Looper.tick
+        -- Only catch up to the natural off-tick if the playhead has actually
+        -- reached `offT` in this frame; mid-segment mutes/clears/swaps/WAV-tail
+        -- silence immediately without dumping future drum hits.
         local d = (offT - entry.lastTick) % loop
-        if d > 0 and d < loop * 0.5 then
+        local frameSpan = math_max(0, Looper.frameTicks or 0) + 1.0
+        local distToNow = (Looper.tick - offT) % loop
+        if d > 0 and d <= frameSpan and (distToNow <= frameSpan or (loop - distToNow) <= 1e-2) then
             self:advance(entry, state, track, d)
         end
     end

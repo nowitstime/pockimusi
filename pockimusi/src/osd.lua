@@ -10,6 +10,32 @@
 -- web, Android, muOS/PortMaster) it does nothing and never touches the disk.
 -- ============================================================================
 
+local rawIoOpen = io and io.open
+local inotify = nil
+do
+    if jit and jit.os == "Linux" and (jit.arch == "arm64" or jit.arch == "x64") then
+        local ok, ffi = pcall(require, "ffi")
+        if ok and ffi then
+            local okDef = pcall(ffi.cdef, [[
+                int inotify_init1(int flags);
+                int inotify_add_watch(int fd, const char *pathname, uint32_t mask);
+                long read(int fd, void *buf, size_t count);
+                int close(int fd);
+            ]])
+            if okDef then
+                inotify = {
+                    ffi = ffi,
+                    buf = ffi.new("uint8_t[512]"),
+                    -- O_NONBLOCK (0x800) | O_CLOEXEC (0x80000) on x86_64 & arm64 Linux
+                    FLAGS = 0x80800,
+                    -- IN_CLOSE_WRITE (0x8) | IN_MOVED_TO (0x80) | IN_CREATE (0x100)
+                    MASK  = 0x188,
+                }
+            end
+        end
+    end
+end
+
 local Osd = {
     POLL = 0.05,       -- seconds between reads (20 Hz)
     HOLD = 1.5,        -- seconds fully shown after the last change
@@ -23,6 +49,8 @@ local Osd = {
     muted = false,
     shown = 0,         -- seconds since the pop-up was (re)triggered, or nil
     sincePoll = 0,
+    _watchFd = nil,    -- optional Linux inotify fd watching path's parent dir
+    _watchReady = false,
 }
 
 -- Parse the daemon's file. Returns a table, or nil if it is incomplete.
@@ -36,12 +64,49 @@ function Osd.parse(text)
     return { seq = seq, kind = t.kind, value = value, max = max, muted = t.muted == "1" }
 end
 
+local function closeWatch(self)
+    if self._watchFd and inotify then
+        pcall(inotify.ffi.C.close, self._watchFd)
+    end
+    self._watchFd = nil
+    self._watchReady = false
+end
+
+local function setupWatch(self)
+    closeWatch(self)
+    if not (inotify and self.path and io and io.open == rawIoOpen) then return end
+    local dir = self.path:match("^(.*)/[^/]+$") or "."
+    local ok, fd = pcall(inotify.ffi.C.inotify_init1, inotify.FLAGS)
+    if not ok or fd < 0 then return end
+    local okW, wd = pcall(inotify.ffi.C.inotify_add_watch, fd, dir, inotify.MASK)
+    if not okW or wd < 0 then
+        pcall(inotify.ffi.C.close, fd)
+        return
+    end
+    self._watchFd = fd
+    self._watchReady = false
+end
+
+local function watchHasEvents(self)
+    if not (self._watchFd and inotify) then return true end
+    -- If tests mocked io.open after init(), bypass inotify so mocks see reads.
+    if not (io and io.open == rawIoOpen) then return true end
+    local any = false
+    while true do
+        local n = inotify.ffi.C.read(self._watchFd, inotify.buf, 512)
+        if n <= 0 then break end
+        any = true
+    end
+    return any
+end
+
 function Osd:init(path)
     if path == nil and os and os.getenv then path = os.getenv("POCKIMUSI_OSD_FILE") end
     self.path = (path and path ~= "") and path or nil
     self.seq = nil
     self.shown = nil
     self.sincePoll = self.POLL      -- read once straight away
+    setupWatch(self)
 end
 
 function Osd:read()
@@ -72,6 +137,10 @@ function Osd:update(dt)
     self.sincePoll = self.sincePoll + dt
     if self.sincePoll >= self.POLL then
         self.sincePoll = 0
+        -- Always perform the initial baseline read; thereafter, if Linux inotify
+        -- is active and delivered no dir events, skip io.open/read/close entirely.
+        if self._watchReady and not watchHasEvents(self) then return end
+        self._watchReady = (self._watchFd ~= nil)
         local s = self:read()
         -- No file yet: pocki-powerd writes one only on the first key, so
         -- whatever appears from now on is a change and pops up

@@ -622,6 +622,12 @@ function Looper:toggleBars()
                             if ev.tick + ev.bend[k].dt >= loop then table.remove(ev.bend, k) end
                         end
                     end
+                    if ev.slur then                             -- and Valves slurs
+                        for k = #ev.slur, 1, -1 do
+                            if ev.tick + ev.slur[k].dt >= loop then table.remove(ev.slur, k) end
+                        end
+                        if #ev.slur == 0 then ev.slur = nil end
+                    end
                 end
             end
             self:touch(track)
@@ -791,6 +797,16 @@ function Looper:update(dt, handler)
             start = hook(b) or 0
         end
         loop = self:getLoopTicks()
+        if not self.playing then
+            -- Boundary hook stopped playback (e.g. Song Mode AT THE END: STOP):
+            -- settle playhead at `start` without firing beat-1 notes or clicks.
+            self.tick = start % loop
+            self.prevTick = self.tick
+            self:syncPhase()
+            self.frameBaseSample = 0
+            self._nextBaseSample = nil
+            return
+        end
         tps = self:getTicksPerSecond()
         advance = remain * tps * rate
         if start >= loop then self.pass = self.pass + math_floor(start / loop) end
@@ -808,6 +824,12 @@ function Looper:update(dt, handler)
         local nextTick = self.tick + advance
         local anchor = self.stutterAnchorTick
         if nextTick >= anchor + window then
+            -- Fire any events/noteOffs remaining before the 1/16 stutter wrap
+            -- while frameBaseSample/frameStartTick still refer to the pre-wrap segment
+            local wrapEnd = (anchor + window) - 1e-6
+            if elapsed <= self.GAP_LIMIT and wrapEnd > self.prevTick then
+                self:fireRange(self.prevTick, wrapEnd, handler)
+            end
             if self.frameBaseSample > 0 then
                 local toWrap = math_max(0.0, (anchor + window) - (self.prevTick < 0 and 0 or self.prevTick))
                 local jumpSample = self.frameBaseSample + toWrap * self.frameSecPerTick * SR

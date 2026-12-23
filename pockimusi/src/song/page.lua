@@ -226,6 +226,7 @@ end
 
 -- Write `slot` into the step under the cursor (a new one past the end), step on
 function Song:writeStep(slot)
+    self.armed = false
     self.undoData = copy(self.data)
     local steps = self.data.steps
     local st = steps[self.cursor]

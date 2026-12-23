@@ -41,6 +41,9 @@
       this._outR128 = null;
       this._telemPtr = 0;
       this._telemView = null;
+      this._telemPool = [new Float32Array(TELEM_LEN), new Float32Array(TELEM_LEN)];
+      this._telemMsg = { type: "telem", data: null };
+      this._telemXfer = [null];
       this._ready = false;
       this._earlyQueue = [];
       this._blockCount = 0;
@@ -141,6 +144,10 @@
         } else if (this._earlyQueue.length < MAX_EARLY_QUEUE) {
           this._earlyQueue.push(words);
         }
+      } else if (msg.type === "telem_ack" && msg.buf instanceof ArrayBuffer) {
+        if (this._telemPool.length < 4 && msg.buf.byteLength === TELEM_LEN * 4) {
+          this._telemPool.push(new Float32Array(msg.buf));
+        }
       } else if (msg.type === "reset") {
         this._earlyQueue.length = 0;
         if (this._ready && this._exports) {
@@ -158,9 +165,13 @@
         this._telemPtr = ptr;
         this._telemView = new Float32Array(this._exports.memory.buffer, ptr, TELEM_LEN);
       }
-      const copy = new Float32Array(TELEM_LEN);
+      const copy = this._telemPool.length > 0 ? this._telemPool.pop() : new Float32Array(TELEM_LEN);
       copy.set(this._telemView);
-      this.port.postMessage({ type: "telem", data: copy }, [copy.buffer]);
+      this._telemMsg.data = copy;
+      this._telemXfer[0] = copy.buffer;
+      this.port.postMessage(this._telemMsg, this._telemXfer);
+      this._telemMsg.data = null;
+      this._telemXfer[0] = null;
     }
 
     process(_inputs, outputs) {

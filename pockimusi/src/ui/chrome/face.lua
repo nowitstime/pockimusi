@@ -143,6 +143,42 @@ Chrome.FACE_ICONS = {
         love.graphics.circle("fill", x + 7, y - 5, 1.8)
         love.graphics.circle("fill", x + 6, y + 4, 1.5)
     end,
+    -- Lead POP: broken chord (1-5-3-5), syncopated pluck, high sparkle
+    BROKEN = function(self, x, y)
+        lw(1.8); love.graphics.line(x - 8, y + 4, x - 3, y - 5, x + 2, y + 0, x + 7, y - 5); lw(1)
+        for _, p in ipairs({ { -8, 4 }, { -3, -5 }, { 2, 0 }, { 7, -5 } }) do
+            love.graphics.circle("fill", x + p[1], y + p[2], 1.7)
+        end
+    end,
+    PLUCK = function(self, x, y)
+        love.graphics.circle("fill", x - 7, y + 3, 2.4)
+        love.graphics.circle("fill", x - 1, y - 1, 2.0)
+        love.graphics.circle("fill", x + 6, y - 4, 2.4)
+        lw(1.4); love.graphics.line(x - 9, y + 7, x + 9, y + 7); lw(1)
+    end,
+    SPARKLE = function(self, x, y, c)
+        self:drawStarGlint(x + 3, y - 3, 5.0, c)
+        self:setColor(c)
+        love.graphics.circle("fill", x - 7, y + 4, 1.8)
+        love.graphics.circle("fill", x - 2, y + 2, 1.8)
+    end,
+    -- Lead DNB: rolling hits, offbeat stab, a run down
+    ROLL = function(self, x, y)
+        for i = 0, 4 do
+            local h = (i % 2 == 0) and 8 or 4
+            love.graphics.rectangle("fill", x - 9 + i * 4, y + 4 - h, 2.5, h, 1, 1)
+        end
+    end,
+    STAB = function(self, x, y)
+        lw(1.4); love.graphics.line(x - 9, y + 5, x + 9, y + 5); lw(1)
+        love.graphics.rectangle("fill", x - 5, y - 5, 3.5, 8, 1, 1)
+        love.graphics.rectangle("fill", x + 3, y - 5, 3.5, 8, 1, 1)
+    end,
+    RUSH = function(self, x, y)
+        lw(2.0); love.graphics.line(x - 8, y - 5, x + 7, y + 4); lw(1)
+        love.graphics.polygon("fill", x + 8, y + 5, x + 2, y + 4, x + 7, y - 1)
+        lw(1.2); love.graphics.line(x - 9, y - 1, x - 3, y + 3); lw(1)
+    end,
     NOTE = function(self, x, y)
         love.graphics.circle("fill", x - 2, y + 3, 3.5)
         love.graphics.rectangle("fill", x + 0.5, y - 7, 2, 10)
@@ -236,6 +272,33 @@ function Chrome:drawMutePad(p, r, slot, label, muted, fl)
     love.graphics.print(s2, math_floor(p.x - font:getWidth(s2) * 0.5), p.y + 2)
 end
 
+local FACE_BTN_ORDER = { "X", "Y", "A", "B" }
+local FACE_POS_BUF = {
+    X = { x = 0, y = 0 },
+    Y = { x = 0, y = 0 },
+    A = { x = 0, y = 0 },
+    B = { x = 0, y = 0 },
+}
+local faceTinyQ, faceSmallQ, faceMedQ = {}, {}, {}
+
+local function pushFaceText(q, n, text, x, y, col, alpha)
+    n = n + 1
+    local e = q[n]
+    if not e then e = {}; q[n] = e end
+    e[1], e[2], e[3], e[4], e[5] = text, x, y, col, alpha
+    return n
+end
+
+local function flushFaceText(self, font, q, n)
+    if n == 0 then return end
+    love.graphics.setFont(font)
+    for i = 1, n do
+        local e = q[i]
+        self:setColor(e[4], e[5])
+        love.graphics.print(e[1], e[2], e[3])
+    end
+end
+
 function Chrome:drawCircleFaceButtons(cx, cy, faceLabels, col, flashMap, activeMap)
     local C = Config.COLORS
     local shade = Config.shade
@@ -244,18 +307,16 @@ function Chrome:drawCircleFaceButtons(cx, cy, faceLabels, col, flashMap, activeM
     end
     local R_ORB = 54
     local r = 24
-    local pos = {
-        X = { x = cx,         y = cy - R_ORB },
-        Y = { x = cx - R_ORB, y = cy         },
-        A = { x = cx + R_ORB, y = cy         },
-        B = { x = cx,         y = cy + R_ORB },
-    }
+    local pos = FACE_POS_BUF
+    pos.X.x, pos.X.y = cx,         cy - R_ORB
+    pos.Y.x, pos.Y.y = cx - R_ORB, cy
+    pos.A.x, pos.A.y = cx + R_ORB, cy
+    pos.B.x, pos.B.y = cx,         cy + R_ORB
 
-    -- The orbit
+    -- Pass 1: all shapes (orbit, compass arcs, glints, crosshair, button rings, lenses, icons)
     self:setColor(shade(col, 0.45))
     love.graphics.circle("line", cx, cy, R_ORB)
 
-    -- 4 outer compass arcs, for a view with no halo of its own
     if not self.haloDrawn then
         for i = 0, 3 do
             local a1 = (i * math_pi * 0.5) + 0.36
@@ -265,20 +326,18 @@ function Chrome:drawCircleFaceButtons(cx, cy, faceLabels, col, flashMap, activeM
         end
     end
 
-    -- 4 glints along the orbit, between the buttons
     for i = 0, 3 do
         local ang = (math_pi * 0.25) + i * (math_pi * 0.5)
         self:drawStarGlint(cx + math_cos(ang) * R_ORB, cy + math_sin(ang) * R_ORB, 5.5, col, 1.0)
     end
 
-    -- Centre crosshair and glint
     self:setColor(shade(col, 0.4))
     love.graphics.line(cx - 12, cy, cx + 12, cy)
     love.graphics.line(cx, cy - 12, cx, cy + 12)
     self:drawStarGlint(cx, cy, 7, shade(col, 0.8), 1.0)
 
-    local btnOrder = { "X", "Y", "A", "B" }
-    local isTrackFx = (Modes.current == "TRACK" and not Song.page
+    local mode = self:stageMode(Modes.current or "NORMAL")
+    local isTrackFx = (mode == "TRACK" and not Song.page
                        and Looper.tracks[Looper.activeTrack] and not Looper.tracks[Looper.activeTrack].isLane)
     local selFxBtn
     if isTrackFx then
@@ -289,14 +348,49 @@ function Chrome:drawCircleFaceButtons(cx, cy, faceLabels, col, flashMap, activeM
         if cur and (cur.kind == "fx" or cur.kind == "fx_type") then selFxBtn = cur.button end
     end
 
-    local isMutePads = (Modes.current == "FX" or Modes.current == "MIX") and not Song.page
+    local isMutePads = (mode == "FX" or mode == "MIX") and not Song.page
+    local ft, fs, fm = self.fontTiny, self.fontSmall, self.fontMed
+    local nTiny, nSmall, nMed = 0, 0, 0
 
-    for _, btn in ipairs(btnOrder) do
+    for bi = 1, 4 do
+        local btn = FACE_BTN_ORDER[bi]
         local p = pos[btn]
         if isMutePads then
             local slot = self.MUTE_SLOTS[btn]
-            self:drawMutePad(p, r, slot, faceLabels and faceLabels[btn], activeMap and activeMap[btn],
-                (flashMap and flashMap[btn]) or 0.0)
+            local label = faceLabels and faceLabels[btn]
+            local muted = activeMap and activeMap[btn]
+            local fl = (flashMap and flashMap[btn]) or 0.0
+            local tc = self:trackColor(slot)
+            if fl > 0.05 then
+                self:setColor(tc, fl * 0.75)
+                love.graphics.circle("line", p.x, p.y, r + 7)
+            end
+            if muted then
+                self:setColor(shade(tc, 0.06))
+                love.graphics.circle("fill", p.x, p.y, r)
+                self:setColor(shade(tc, 0.8))
+                love.graphics.setLineWidth(1.5)
+                self:drawDashedCircle(p.x, p.y, r, 4, 3)
+                love.graphics.setLineWidth(1)
+            else
+                self:setColor(shade(tc, 0.5))
+                love.graphics.circle("line", p.x, p.y, r + 3)
+                self:setColor(shade(tc, 0.2))
+                love.graphics.circle("fill", p.x, p.y, r)
+                self:setColor(tc)
+                love.graphics.setLineWidth(1.8)
+                love.graphics.circle("line", p.x, p.y, r)
+                love.graphics.setLineWidth(1)
+            end
+            local s1, s2 = tostring(label or slot):match("^(%S+)%s+(%S+)$")
+            s1, s2 = s1 or tostring(slot), s2 or ""
+            nTiny = pushFaceText(faceTinyQ, nTiny, s1, math_floor(p.x - ft:getWidth(s1) * 0.5), p.y - 9, muted and shade(tc, 0.55) or tc, 1.0)
+            local s2Col = muted and C.DIM or C.TEXT
+            if fs:getWidth(s2) <= 2 * r - 6 then
+                nSmall = pushFaceText(faceSmallQ, nSmall, s2, math_floor(p.x - fs:getWidth(s2) * 0.5), p.y + 2, s2Col, 1.0)
+            else
+                nTiny = pushFaceText(faceTinyQ, nTiny, s2, math_floor(p.x - ft:getWidth(s2) * 0.5), p.y + 2, s2Col, 1.0)
+            end
         elseif isTrackFx then
             local track = Looper.tracks[Looper.activeTrack]
             local fxId = Looper:getTrackFxId(Looper.activeTrack, btn)
@@ -317,7 +411,6 @@ function Chrome:drawCircleFaceButtons(cx, cy, faceLabels, col, flashMap, activeM
             self:setColor(shade(col, on and 0.14 or 0.06))
             love.graphics.circle("fill", p.x, p.y, r)
 
-            -- Clipped moon-phase lens rendered with convex horizontal quad strips
             if on and amt > 0.01 then
                 local mr = r - 1.5
                 self:setColor(col, 0.34)
@@ -344,85 +437,70 @@ function Chrome:drawCircleFaceButtons(cx, cy, faceLabels, col, flashMap, activeM
             love.graphics.circle("line", p.x, p.y, r)
             love.graphics.setLineWidth(1)
 
-            love.graphics.setFont(self.fontTiny)
-            self:setColor(on and C.TEXT or C.MUTED, on and 1.0 or 0.65)
-            love.graphics.print(name, math_floor(p.x - self.fontTiny:getWidth(name) * 0.5), p.y - 10)
-            self:setColor(on and col or C.DIM, on and 1.0 or 0.8)
-            love.graphics.print(pct, math_floor(p.x - self.fontTiny:getWidth(pct) * 0.5), p.y + 2)
+            nTiny = pushFaceText(faceTinyQ, nTiny, name, math_floor(p.x - ft:getWidth(name) * 0.5), p.y - 10, on and C.TEXT or C.MUTED, on and 1.0 or 0.65)
+            nTiny = pushFaceText(faceTinyQ, nTiny, pct, math_floor(p.x - ft:getWidth(pct) * 0.5), p.y + 2, on and col or C.DIM, on and 1.0 or 0.8)
         else
-        local fl = (flashMap and flashMap[btn]) or 0.0
-        local isActive = (activeMap and activeMap[btn]) or (Input.down[btn] and not Input.down.R2)
-        local btnCol = col
-        local lit = isActive or fl > 0.5
+            local fl = (flashMap and flashMap[btn]) or 0.0
+            local isActive = (activeMap and activeMap[btn]) or (Input.down[btn] and not Input.down.R2)
+            local btnCol = col
+            local lit = isActive or fl > 0.5
 
-        -- Press burst
-        if fl > 0.05 then
-            self:setColor(btnCol, fl * 0.75)
-            love.graphics.circle("line", p.x, p.y, r + 7)
-            self:drawStarGlint(p.x, p.y, r + 10, btnCol, fl * 0.6)
-        end
+            if fl > 0.05 then
+                self:setColor(btnCol, fl * 0.75)
+                love.graphics.circle("line", p.x, p.y, r + 7)
+                self:drawStarGlint(p.x, p.y, r + 10, btnCol, fl * 0.6)
+            end
 
-        -- Outer ring, then the lens: a dark shade, or solid when lit
-        self:setColor(shade(btnCol, 0.5))
-        love.graphics.circle("line", p.x, p.y, r + 3)
-        self:setColor(shade(btnCol, 0.14))
-        love.graphics.circle("fill", p.x, p.y, r)
-        if isActive then
+            self:setColor(shade(btnCol, 0.5))
+            love.graphics.circle("line", p.x, p.y, r + 3)
+            self:setColor(shade(btnCol, 0.14))
+            love.graphics.circle("fill", p.x, p.y, r)
+            if isActive then
+                self:setColor(btnCol)
+                love.graphics.circle("fill", p.x, p.y, r)
+            elseif fl > 0.02 then
+                self:setColor(btnCol, math_min(1, fl * 1.2))
+                love.graphics.circle("fill", p.x, p.y, r)
+            end
             self:setColor(btnCol)
-            love.graphics.circle("fill", p.x, p.y, r)
-        elseif fl > 0.02 then
-            self:setColor(btnCol, math_min(1, fl * 1.2))
-            love.graphics.circle("fill", p.x, p.y, r)
-        end
-        self:setColor(btnCol)
-        love.graphics.setLineWidth(1.6)
-        love.graphics.circle("line", p.x, p.y, r)
-        love.graphics.setLineWidth(1)
+            love.graphics.setLineWidth(1.6)
+            love.graphics.circle("line", p.x, p.y, r)
+            love.graphics.setLineWidth(1)
 
-        local fg = lit and C.BG or C.TEXT
-        local label = faceLabels and faceLabels[btn]
-        local icon = type(label) == "string" and self.FACE_ICONS[label]
-        if not label or label == "" then
-            self:drawDiamond(p.x, p.y, lit and 3.5 or 2.2, lit and C.BG or shade(btnCol, 0.6))
-        elseif icon then
-            self:setColor(fg)
-            icon(self, p.x, p.y - 5, fg)
-            local word = self.FACE_ICON_WORDS[label] or label
-            love.graphics.setFont(self.fontTiny)
-            self:setColor(fg)
-            love.graphics.print(word, math_floor(p.x - self.fontTiny:getWidth(word) * 0.5), p.y + 5)
-        elseif type(label) == "table" and label.l1 and label.l2 then
-            self:setColor(lit and C.BG or btnCol)
-            love.graphics.setFont(self.fontTiny)
-            local w1 = self.fontTiny:getWidth(label.l1)
-            love.graphics.print(label.l1, math_floor(p.x - w1 * 0.5), p.y - 7)
-            self:setColor(fg)
-            love.graphics.setFont(self.fontSmall)
-            local w2 = self.fontSmall:getWidth(label.l2)
-            love.graphics.print(label.l2, math_floor(p.x - w2 * 0.5), p.y + 4)
-        else
-            local text = tostring(label or btn)
-            local s1, s2 = text:match("^(%S+)%s+(%S+)$")
-            if s1 and s2 then
-                self:setColor(lit and C.BG or btnCol)
-                love.graphics.setFont(self.fontTiny)
-                local w1 = self.fontTiny:getWidth(s1)
-                love.graphics.print(s1, math_floor(p.x - w1 * 0.5), p.y - 7)
+            local fg = lit and C.BG or C.TEXT
+            local label = faceLabels and faceLabels[btn]
+            local icon = type(label) == "string" and self.FACE_ICONS[label]
+            if not label or label == "" then
+                self:drawDiamond(p.x, p.y, lit and 3.5 or 2.2, lit and C.BG or shade(btnCol, 0.6))
+            elseif icon then
                 self:setColor(fg)
-                love.graphics.setFont(self.fontSmall)
-                local w2 = self.fontSmall:getWidth(s2)
-                love.graphics.print(s2, math_floor(p.x - w2 * 0.5), p.y + 4)
+                icon(self, p.x, p.y - 5, fg)
+                local word = self.FACE_ICON_WORDS[label] or label
+                nTiny = pushFaceText(faceTinyQ, nTiny, word, math_floor(p.x - ft:getWidth(word) * 0.5), p.y + 5, fg, 1.0)
+            elseif type(label) == "table" and label.l1 and label.l2 then
+                nTiny = pushFaceText(faceTinyQ, nTiny, label.l1, math_floor(p.x - ft:getWidth(label.l1) * 0.5), p.y - 7, lit and C.BG or btnCol, 1.0)
+                nSmall = pushFaceText(faceSmallQ, nSmall, label.l2, math_floor(p.x - fs:getWidth(label.l2) * 0.5), p.y + 4, fg, 1.0)
             else
-                self:setColor(fg)
-                local font = (#text <= 3) and self.fontMed or self.fontSmall
-                love.graphics.setFont(font)
-                local tw = font:getWidth(text)
-                local th = self:lineHeight(font)
-                love.graphics.print(text, math_floor(p.x - tw * 0.5), math_floor(p.y - th * 0.5))
+                local text = tostring(label or btn)
+                local s1, s2 = text:match("^(%S+)%s+(%S+)$")
+                if s1 and s2 then
+                    nTiny = pushFaceText(faceTinyQ, nTiny, s1, math_floor(p.x - ft:getWidth(s1) * 0.5), p.y - 7, lit and C.BG or btnCol, 1.0)
+                    nSmall = pushFaceText(faceSmallQ, nSmall, s2, math_floor(p.x - fs:getWidth(s2) * 0.5), p.y + 4, fg, 1.0)
+                elseif #text <= 3 then
+                    local tw, th = fm:getWidth(text), self:lineHeight(fm)
+                    nMed = pushFaceText(faceMedQ, nMed, text, math_floor(p.x - tw * 0.5), math_floor(p.y - th * 0.5), fg, 1.0)
+                else
+                    local tw, th = fs:getWidth(text), self:lineHeight(fs)
+                    nSmall = pushFaceText(faceSmallQ, nSmall, text, math_floor(p.x - tw * 0.5), math_floor(p.y - th * 0.5), fg, 1.0)
+                end
             end
         end
-        end
     end
+
+    -- Pass 2: batched face button labels by font
+    flushFaceText(self, ft, faceTinyQ, nTiny)
+    flushFaceText(self, fs, faceSmallQ, nSmall)
+    flushFaceText(self, fm, faceMedQ, nMed)
 end
 
 -- ============================================================================
@@ -463,11 +541,9 @@ function Chrome:drawZoneMotifs(kind, col, t)
         self:setColor(col, 0.16)
         love.graphics.circle("line", rx, ry, 90)
     elseif instId == "bass" or instId == "lead" then
-        local ptsL = { lx, ly - 82, lx + 82, ly, lx, ly + 82, lx - 82, ly }
-        local ptsR = { rx, ry - 86, rx + 86, ry, rx, ry + 86, rx - 86, ry }
         self:setColor(col, 0.22)
-        love.graphics.polygon("line", ptsL)
-        love.graphics.polygon("line", ptsR)
+        love.graphics.polygon("line", lx, ly - 82, lx + 82, ly, lx, ly + 82, lx - 82, ly)
+        love.graphics.polygon("line", rx, ry - 86, rx + 86, ry, rx, ry + 86, rx - 86, ry)
 
         -- Cardinal diamond corner markers
         self:drawDiamond(rx, ry - 86, 2.8, col)

@@ -32,7 +32,10 @@ function Chrome:drawLeadView(def, state, track, col)
     local C = Config.COLORS
     local voice = def:getDisplayVoice(state)
 
-    local semis = voice and math_floor(voice:getPitch() + 0.5) or Theory:getScaleDegreeSemis(state.activeDegree or 1)
+    local deg = state.activeDegree or 1
+    local idleSemis = state.follow and Theory:getChordDegreeSemis((Harmony:current()), deg)
+        or Theory:getScaleDegreeSemis(deg)
+    local semis = voice and math_floor(voice:getPitch() + 0.5) or idleSemis
     local noteName = Theory.NOTE_NAMES[(semis % 12) + 1]
     self:setColor(voice and C.TEXT or col)
     love.graphics.setFont(self.fontHuge)
@@ -115,6 +118,9 @@ function Chrome:drawLeadView(def, state, track, col)
             love.graphics.circle("line", px[i], py[i], 1.8)
         elseif lit then
             self:drawStarGlint(px[i], py[i], s.accent and 7.5 or 6.5, C.TEXT, 1.0)
+        elseif s.ghost then
+            self:setColor(col, state.arpBtn and 0.5 or 0.25)
+            love.graphics.circle("fill", px[i], py[i], 1.3)
         elseif s.accent then
             self:setColor(col, state.arpBtn and 1.0 or 0.65)
             love.graphics.circle("fill", px[i], py[i], 3.0)
@@ -126,10 +132,19 @@ function Chrome:drawLeadView(def, state, track, col)
 
     love.graphics.setFont(self.fontTiny)
     self:setColor(C.DIM)
-    local header = state.pattern .. " - " .. (state.style or "CLASSIC")
+    local style = state.style or "CLASSIC"
+    local header = style .. " - " .. state.pattern
     love.graphics.print(header, ox + 5, oy + 3)
+    -- which button is being previewed (A until one is held)
+    local bd = def:getButtonDef(state, state.arpBtn or "A")
+    if bd then
+        local tag = (state.arpBtn or "A") .. " " .. bd.face
+        self:setColor(state.arpBtn and col or C.DIM)
+        love.graphics.print(tag, math_floor(ox + ow - 5 - self.fontTiny:getWidth(tag)), oy + 3)
+    end
 
-    self:drawPitchTrace(def, state, col, 244, 34)
+    -- the lower box: the note sky
+    self:drawLeadSky(def, state, track, col, 244)
 end
 
 end

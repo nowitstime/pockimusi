@@ -36,6 +36,8 @@ local Slide = setmetatable({
     group = "LEAD",
     name = "SLIDE",
     shortName = "SLIDE",
+    desc = "FRETLESS PITCH SLIDER WITH DIVES & SCALE SNAP",
+    cue  = "D-PAD: SLIDE · FACE: HOLD/DIVE",
     viewKind = "bass",
     PANEL = "rail",            -- the Bass view with the slide rail in place of the oscilloscope
     eventClass = "slide",      -- its own: Bass / Lead notes are not kept on a swap
@@ -138,28 +140,44 @@ function Slide:scaleNotes(state)
     return out
 end
 
--- The scale note nearest `p` (the lower one when exactly between)
+-- The scale/chord note nearest `p` within [-RANGE, +RANGE]
+-- (the lower one when exactly between)
 function Slide:nearestNote(p, state)
     local best
+    local lo, hi = -self.RANGE, self.RANGE
     for _, s in ipairs(self:scaleNotes(state)) do
-        if not best or math_abs(s - p) < math_abs(best - p) - 1e-9 then best = s end
+        if s >= lo and s <= hi then
+            if not best or math_abs(s - p) < math_abs(best - p) - 1e-9 then best = s end
+        end
     end
-    return best
+    return best or self:clampPitch(p)
 end
 
--- The next scale note above (dir = 1) or below (dir = -1) `p`
+-- The next scale/chord note within [-RANGE, +RANGE] above (dir = 1) or below (dir = -1) `p`
 function Slide:neighbourNote(p, dir, state)
     local notes = self:scaleNotes(state)
+    local lo, hi = -self.RANGE, self.RANGE
+    local first, last
+    for i = 1, #notes do
+        local s = notes[i]
+        if s >= lo and s <= hi then
+            if not first then first = s end
+            last = s
+        end
+    end
+    if not first then return self:clampPitch(p) end
     if dir > 0 then
         for i = 1, #notes do
-            if notes[i] > p + 1e-6 then return notes[i] end
+            local s = notes[i]
+            if s >= lo and s <= hi and s > p + 1e-6 then return s end
         end
-        return notes[#notes]
+        return last
     end
     for i = #notes, 1, -1 do
-        if notes[i] < p - 1e-6 then return notes[i] end
+        local s = notes[i]
+        if s >= lo and s <= hi and s < p - 1e-6 then return s end
     end
-    return notes[1]
+    return first
 end
 
 function Slide:clampPitch(p)
@@ -217,7 +235,7 @@ function Slide:cycleSetting(state, key, delta)
     local field = key:lower()
     state[field] = list[((indexOf(list, state[field]) - 1 + delta) % #list) + 1]
     if key == "SNAP" and state.snap == "HARD" then
-        state.pitch = self:nearestNote(state.pitch, state)      -- HARD never rests between notes
+        state.pitch = self:clampPitch(self:nearestNote(state.pitch, state))      -- HARD never rests between notes
         state.travel, state.settle = state.pitch, nil
     end
 end
@@ -228,7 +246,7 @@ end
 
 -- Ease onto the nearest scale note (SNAP SOFT, and A notes)
 local function startSettle(self, state)
-    local to = self:nearestNote(state.pitch, state)
+    local to = self:clampPitch(self:nearestNote(state.pitch, state))
     if math_abs(to - state.pitch) < 1e-9 then
         state.pitch, state.settle = to, nil
         return
