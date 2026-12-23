@@ -53,14 +53,23 @@ function Chrome:drawLaneView(def, state, track, col)
     love.graphics.print(info, 208, 88)
     local list = def.X_MODE == "LIST"
     local badge = state.wheelOpen and ("WHEEL " .. state.wheelPage) or ("X: " .. (def.WHEEL_SHORT[state.picked] or state.picked))
-    if list then badge = state.wheelOpen and def:rhythmLabel(state.rhythm) or "X: PROGS" end
+    if list then
+        badge = state.wheelOpen and (state.page == "SAVE" and "SAVE" or def:lengthLabel(def:lengthOf(state, track, state.hover or state.picked)))
+            or "X: SAVE"
+    end
     self:drawCapsuleRow(list and (432 - self.fontTiny:getWidth(badge) - 12) or 400, 87, 12, { { badge, C.GRID, C.PANEL_HI, col } })
 
     local big, sub, bigCol
     if state.wheelOpen and list then
         local p = state.hover and def:progression(state.hover)
-        big = p and (def.MOODS[p.name] or p.name) or "POINT AT ONE"
-        sub = p and (p.name .. "  -  B STAMPS") or "L1 / R1: RHYTHM  -  A: MORE"
+        if state.page == "SAVE" then
+            big = state.hover and ("SAVE AS " .. state.hover) or "POINT AT A SLOT"
+            sub = "B SAVES  -  X SKIPS  -  Y BACK"
+        else
+            big = p and (def.MOODS[p.name] or p.name) or (state.hover or "POINT AT ONE")
+            sub = p and (def:stampEffect(state, track, state.hover) .. "  -  B STAMPS")
+                or (state.hover and "EMPTY  -  B MAKES ONE" or "L1 / R1: SHORTER / LONGER  -  A: MORE")
+        end
         bigCol = col
     elseif state.wheelOpen then
         local p = state.hover and def:progression(state.hover)

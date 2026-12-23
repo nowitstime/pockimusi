@@ -743,7 +743,8 @@ function Chrome:drawLaneStrip(lx, lw, hdr)
 
     local nowPos = Looper:lanePos() / laneT
     if empty then
-        local msg = Theory:getKeyLabel() .. "  ·  SELECT TO ADD CHORDS"
+        local onLane = Looper.activeTrack == Looper.LANE
+        local msg = Theory:getKeyLabel() .. (onLane and "  ·  POINT, THEN B STAMPS CHORDS" or "  ·  SELECT TO ADD CHORDS")
         self:setColor(C.MUTED, 0.55)
         love.graphics.print(msg, math_floor(lx + (lw - self.fontTiny:getWidth(msg)) * 0.5), ty)
     else

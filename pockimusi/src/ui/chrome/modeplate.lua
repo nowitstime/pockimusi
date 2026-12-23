@@ -58,7 +58,7 @@ Chrome.MOCK_OPTS = {
     -- the floor says how to undo a take for a few seconds after it (2026-12-04)
     UNDOHINT = { "TAKE", "OFF" },
     -- track C's page, round 9 (2026-12-06): the lane as a ring or a grid,
-    -- X opens a progression list, the lane's path and fit glow on the compass
+    -- LIST: the STAMP page first (X: CUSTOM); the lane's path and fit glow on the compass
     CHVIEW   = { "ORBIT", "GRID", "CLASSIC" },
     CHX      = { "LIST", "WHEEL" },
     CHSTARS  = { "ON", "OFF" },
