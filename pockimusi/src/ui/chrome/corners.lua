@@ -346,8 +346,11 @@ function Chrome:drawTopLine(x, pulse, dry)
         self:printBold(slot, tx, ty)
     end
     if pulse then
+        -- the star moves every frame while playing: drawn on top of the kept
+        -- top bar (src/ui/panelcache.lua)
         local mode = self:stageMode(Modes.current or "NORMAL")
-        self:drawBeatPulse(x + textW + 16, mid, self:trackColor(Looper.activeTrack), mode == "REC_LATCH" or mode == "REC_HOLD")
+        self.panelCache:live(self.drawBeatPulse, self, x + textW + 16, mid, self:trackColor(Looper.activeTrack),
+            mode == "REC_LATCH" or mode == "REC_HOLD")
     end
     return w
 end
@@ -540,9 +543,9 @@ end
 -- tracks
 -- ============================================================================
 Chrome.FLOOR_HINTS = {
-    NORMAL      = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE", held = "CLOCK" } },
-    NORMAL_SONG = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE", held = "CLOCK" } },
-    MENU_HOLD   = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE", held = "CLOCK" } },
+    NORMAL      = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE", stopped = "PLAY", held = "CLOCK" } },
+    NORMAL_SONG = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE", stopped = "PLAY", held = "CLOCK" } },
+    MENU_HOLD   = { { g = { K("SELECT") }, w = "SOUND", how = "hold" }, { g = { K("START") }, w = "PAUSE", stopped = "PLAY", held = "CLOCK" } },
     REC_LATCH   = { { g = { K("L2") }, w = "PUNCH-IN", how = "hold", cap = "rec", c = Config.COLORS.TEXT },
                     { g = { K("L2", "R2") }, w = "ERASE", how = "hold", cap = "rec", c = Config.COLORS.TEXT } },
     REC_HOLD    = {},           -- +R2 ERASE is in the right corner, with R2
@@ -709,6 +712,15 @@ function Chrome:drawFloorTracks(x, mid, dry)
     return x
 end
 
+-- The line under a floor toast that drains while it stays
+local function drawToastDrain(self, x, y, w, col)
+    local Toast = require("src.toast")
+    local dur = (Toast.duration and Toast.duration > 0) and Toast.duration or self.TOAST_TIME
+    local frac = clamp(Looper.toastTimer / dur, 0, 1)
+    self:setColor(col)
+    love.graphics.rectangle("fill", x, y, w * frac, 1.5)
+end
+
 -- A toast beside the tracks: its icon, bold title, optional detail and cap
 -- glyph hint, and a line under it that drains while it stays
 function Chrome:drawFloorToast(x, right, mid, y, h, instCol)
@@ -741,12 +753,10 @@ function Chrome:drawFloorToast(x, right, mid, y, h, instCol)
         self:setColor(C.MUTED)
         love.graphics.print(detail, tx + 14, ty)
     end
-    local dur = (Toast.duration and Toast.duration > 0) and Toast.duration or self.TOAST_TIME
-    local frac = clamp(Looper.toastTimer / dur, 0, 1)
     self:setColor(C.GRID)
     love.graphics.rectangle("fill", x, y + h - 4, right - x, 1.5)
-    self:setColor(col)
-    love.graphics.rectangle("fill", x, y + h - 4, (right - x) * frac, 1.5)
+    -- the drain moves every frame: on top of the kept floor
+    self.panelCache:live(drawToastDrain, self, x, y + h - 4, right - x, col)
 end
 
 -- Does this toast only repeat what the floor shows (the track you just

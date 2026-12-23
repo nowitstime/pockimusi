@@ -11,7 +11,25 @@
 --
 -- Sampled every half second (battery every 5 s), so leaving it on costs
 -- next to nothing. Nothing here runs while the overlay is off.
+--
+-- STATS FULL (and PERF BENCH, src/perfbench.lua) also measure, once a second
+-- unless said otherwise:
+--   FRAME    each frame's update, draw and wait (the rest: the GPU finishing
+--            and the screen's vsync), worst frame, and a graph of the last
+--            two seconds of frames (main.lua marks the parts)
+--   GPU      draw calls, batched draws, canvas switches and texture memory
+--            (love.graphics.getStats, each frame)
+--   CACHE    how many panels were pasted from their kept pictures
+--            (src/ui/panelcache.lua), and each panel's state
+--   CLOCKS   the CPU's and GPU's clock now (they drop when there's less to
+--            do, which is where the battery is saved) and the temperature
+--   POWER    the battery's voltage, current and so watts, from the kernel
+--            (Linux handhelds); how fast it has drained this session and
+--            the time left at that rate
+--   LUA      memory and how fast it grows (the garbage collector's work)
 -- ============================================================================
+
+local DevStats = require("src.devstats")
 
 local Perf = {
     CPU_EVERY = 0.5,          -- seconds between CPU samples
@@ -32,6 +50,18 @@ local Perf = {
     _cpuReader = nil,         -- false once we know there is none
     _sysBattery = nil,        -- a /sys/class/power_supply folder, false if none
     SYS = "/sys/class/power_supply/",
+
+    -- STATS FULL / PERF BENCH ------------------------------------------------
+    timing = false,           -- main.lua marks frame parts while this is on
+    DETAIL_EVERY = 1.0,       -- seconds between clock / power / memory reads
+    HISTORY = 120,            -- frames kept for the graph
+    detail = {},              -- the latest detailed numbers (see detailUpdate)
+    hist = {},                -- ring of the last HISTORY frames: dt, cpu ms
+    histCpu = {},
+    histN = 0,
+    _t = {},                  -- this frame's marks
+    _acc = nil,               -- sums since the last detail sample
+    _statsBuf = {},
 }
 
 -- ---------------------------------------------------------------------------
@@ -189,12 +219,221 @@ function Perf:lines()
     return out
 end
 
+-- ---------------------------------------------------------------------------
+-- Frame parts (main.lua): beginFrame before update, then markUpdate,
+-- markDraw (after love.draw, before present) and endFrame (after present)
+-- ---------------------------------------------------------------------------
+local function now()
+    local t = love and love.timer
+    return (t and t.getTime and t.getTime()) or os.clock()
+end
+
+local function freshAcc()
+    return { frames = 0, dt = 0, upd = 0, draw = 0, wait = 0, worst = 0,
+             updMax = 0, drawMax = 0, calls = 0, batched = 0, switches = 0, tex = 0 }
+end
+
+function Perf:beginFrame(dt)
+    if not self.timing then return end
+    local t = self._t
+    t.dt = dt or 0
+    t.t0 = now()
+end
+
+function Perf:markUpdate() if self.timing then self._t.t1 = now() end end
+
+function Perf:markDraw()
+    if not self.timing then return end
+    local t = self._t
+    t.t2 = now()
+    local g = love and love.graphics
+    if g and g.getStats then
+        local st = g.getStats(self._statsBuf)
+        t.calls, t.batched = st.drawcalls or 0, st.drawcallsbatched or 0
+        t.switches, t.tex = st.canvasswitches or 0, st.texturememory or 0
+    end
+end
+
+-- After present: the frame is in the sums and the graph
+function Perf:endFrame()
+    if not (self.timing and self._t.t2 and self._t.t1 and self._t.t0) then return end
+    local t = self._t
+    local t3 = now()
+    local upd, draw, wait = (t.t1 - t.t0) * 1000, (t.t2 - t.t1) * 1000, (t3 - t.t2) * 1000
+    local a = self._acc
+    if not a then a = freshAcc(); self._acc = a end
+    a.frames = a.frames + 1
+    a.dt = a.dt + t.dt
+    a.upd, a.draw, a.wait = a.upd + upd, a.draw + draw, a.wait + wait
+    if t.dt * 1000 > a.worst then a.worst = t.dt * 1000 end
+    if upd > a.updMax then a.updMax = upd end
+    if draw > a.drawMax then a.drawMax = draw end
+    a.calls, a.batched = a.calls + (t.calls or 0), a.batched + (t.batched or 0)
+    a.switches, a.tex = a.switches + (t.switches or 0), t.tex or a.tex
+    local n = self.histN % self.HISTORY + 1
+    self.histN = self.histN + 1
+    self.hist[n], self.histCpu[n] = t.dt * 1000, upd + draw
+    -- the bench listens to every frame
+    if self.onFrame then self.onFrame(t.dt, upd, draw, wait, t.calls or 0) end
+    t.t0, t.t1, t.t2 = nil, nil, nil
+end
+
+-- ---------------------------------------------------------------------------
+-- Clocks, temperature and power (via src/devstats.lua; nil where absent)
+-- ---------------------------------------------------------------------------
+-- The battery's voltage (V), current (A, positive while discharging),
+-- power (W) and charge left (Ah), each nil where the kernel doesn't say
+function Perf:readPower()
+    if self._sysBattery == nil then self._sysBattery = findSysBattery(self.SYS) end
+    if not self._sysBattery then return nil end
+    return DevStats:power(self._sysBattery)
+end
+
+-- Once a second while detailed: clocks, power, memory, and the frame sums
+function Perf:detailUpdate(dt)
+    self._detTimer = (self._detTimer or self.DETAIL_EVERY) + (dt or 0)
+    if self._detTimer < self.DETAIL_EVERY then return end
+    local wall = self._detTimer
+    self._detTimer = 0
+    local d = self.detail
+    local a = self._acc or freshAcc()
+    self._acc = freshAcc()
+    local n = math.max(1, a.frames)
+    d.fps = a.frames / wall
+    d.frameMs = a.dt / n * 1000
+    d.worstMs = a.worst
+    d.updMs, d.drawMs, d.waitMs = a.upd / n, a.draw / n, a.wait / n
+    d.updMax, d.drawMax = a.updMax, a.drawMax
+    d.calls, d.batched, d.switches = a.calls / n, a.batched / n, a.switches / n
+    d.texMB = a.tex / (1024 * 1024)
+
+    local PanelCache = package.loaded["src.ui.panelcache"]
+    if PanelCache then
+        local st = PanelCache:takeStats()
+        local total = st.hits + st.builds + st.direct
+        d.cacheOff = PanelCache.off
+        d.cacheHit = total > 0 and st.hits / total or nil
+        d.cacheBuilds = st.builds / wall
+        d.panels = st.panels
+    end
+
+    local tis1 = DevStats:cpuTimeInState()
+    d.cpuMHz = DevStats.avgMHz(self._tis0, tis1) or DevStats:cpuMHz()
+    self._tis0 = tis1
+    d.governor = DevStats:cpuGovernor()
+    d.gpuMHz = DevStats:gpuMHz()
+    d.tempC = DevStats:tempC()
+
+    local mem = collectgarbage("count") / 1024
+    d.luaMBs = d.luaMB and (mem - d.luaMB) / wall or 0
+    d.luaMB = mem
+
+    -- power: smoothed over ~10 s (the kernel's current jumps around); cleared
+    -- immediately when charging state flips or the gauge stops reporting current
+    local v, amps, w, ah, status = self:readPower()
+    local charging = (status == "Charging" or status == "Full")
+    if charging ~= d.charging then d.amps, d.watts = nil, nil end
+    d.volts, d.charging = v, charging
+    if amps then d.amps = d.amps and (d.amps * 0.8 + amps * 0.2) or amps else d.amps = nil end
+    if w then d.watts = d.watts and (d.watts * 0.8 + w * 0.2) or w else d.watts = nil end
+    d.chargeAh = ah
+    -- time left at this current
+    d.hoursLeft = (not d.charging and ah and d.amps and d.amps > 0.01) and ah / d.amps or nil
+    -- how fast this session has drained (from the % the kernel reports)
+    self:readBattery()
+    local t = now()
+    if self.battery and not self.charging then
+        if not self._drain0 or self._drainCharging then
+            self._drain0 = { t = t, pct = self.battery }
+        end
+        local el = t - self._drain0.t
+        local drop = self._drain0.pct - self.battery
+        d.drainPerHour = (el >= 120 and drop >= 1) and drop / (el / 3600) or nil
+        d.drainMinutes = el / 60
+    else
+        self._drain0 = nil
+        d.drainPerHour = nil
+    end
+    self._drainCharging = self.charging
+
+    local backend = package.loaded["src.synth"] and package.loaded["src.synth"].backend
+    d.voices = backend and backend._lastActiveVoices
+    local xr = backend and backend._lastXruns
+    if xr then
+        d.xrunsNew = self._xr0 and (xr - self._xr0) or 0
+        self._xr0 = xr
+    end
+
+    local win = love and love.window
+    if win and win.getMode and not d.msaa then
+        local _, _, flags = win.getMode()
+        d.msaa = type(flags) == "table" and flags.msaa or nil
+    end
+    if win and win.getVSync then d.vsync = win.getVSync() end
+    return d
+end
+
+local function hm(hours)
+    local m = math.floor(hours * 60 + 0.5)
+    return string.format("%dH%02dM", math.floor(m / 60), m % 60)
+end
+
+-- STATS FULL's lines
+function Perf:detailLines()
+    local d = self.detail
+    local out = {}
+    out[#out + 1] = string.format("%d FPS  %.1fMS  WORST %.0fMS", math.floor((d.fps or self.fps or 0) + 0.5),
+        d.frameMs or self.frameMs or 0, d.worstMs or 0)
+    out[#out + 1] = string.format("UPD %.1f  DRAW %.1f (MAX %.0f)  WAIT %.1f", d.updMs or 0, d.drawMs or 0,
+        d.drawMax or 0, d.waitMs or 0)
+    out[#out + 1] = string.format("CALLS %d  BATCH %d  CANVAS %.1f  TEX %.1fMB", math.floor((d.calls or 0) + 0.5),
+        math.floor((d.batched or 0) + 0.5), d.switches or 0, d.texMB or 0)
+    if d.cacheOff then
+        out[#out + 1] = "CACHE OFF"
+    elseif d.panels then
+        local parts = {}
+        for _, p in ipairs(d.panels) do parts[#parts + 1] = p.name:upper():sub(1, 5) .. " " .. p.last end
+        out[#out + 1] = string.format("CACHE %s  %s", d.cacheHit and (math.floor(d.cacheHit * 100 + 0.5) .. "%") or "--",
+            table.concat(parts, " "))
+    end
+    local clocks = self.cpu and string.format("CPU %d%%", math.floor(self.cpu * 100 + 0.5)) or "CPU --"
+    if d.cpuMHz then clocks = clocks .. string.format(" %dMHZ", math.floor(d.cpuMHz + 0.5)) end
+    if d.gpuMHz then clocks = clocks .. string.format("  GPU %dMHZ", math.floor(d.gpuMHz + 0.5)) end
+    if d.tempC then clocks = clocks .. string.format("  %dC", math.floor(d.tempC + 0.5)) end
+    out[#out + 1] = clocks
+    out[#out + 1] = string.format("LUA %.1fMB %+.2fMB/S  MSAA %s  VSYNC %s", d.luaMB or 0, d.luaMBs or 0,
+        d.msaa and (d.msaa .. "X") or "?", d.vsync == nil and "?" or tostring(d.vsync))
+    if self.battery or d.volts then
+        local bat = string.format("BAT %s%%%s", self.battery and math.floor(self.battery + 0.5) or "--",
+            self.charging and "+" or "")
+        if d.volts then bat = bat .. string.format("  %.2fV", d.volts) end
+        if d.amps then bat = bat .. string.format("  %dMA", math.floor(d.amps * 1000 + 0.5)) end
+        if d.watts then bat = bat .. string.format("  %.2fW", d.watts) end
+        out[#out + 1] = bat
+        local left
+        if d.drainPerHour then
+            left = string.format("DRAIN %.1f%%/H", d.drainPerHour)
+            if self.battery then left = left .. "  ~" .. hm(self.battery / d.drainPerHour) .. " LEFT" end
+        elseif d.hoursLeft then
+            left = "~" .. hm(d.hoursLeft) .. " LEFT AT THIS DRAW"
+        elseif not self.charging then
+            left = string.format("DRAIN: MEASURING (%dM)", math.floor(d.drainMinutes or 0))
+        end
+        if left then out[#out + 1] = left end
+    end
+    if d.voices then
+        out[#out + 1] = string.format("AUDIO %d VOICES  XRUNS %+d", d.voices, d.xrunsNew or 0)
+    end
+    return out
+end
+
 -- Start over (the overlay was just switched on)
 function Perf:reset()
     self._cpuTimer, self._batTimer = self.CPU_EVERY, nil
     self._lastCpu, self._lastWall = nil, nil
     self._frames, self._frameSum = 0, 0
     self.cpu = nil
+    self._tis0 = DevStats:cpuTimeInState()
 end
 
 return Perf

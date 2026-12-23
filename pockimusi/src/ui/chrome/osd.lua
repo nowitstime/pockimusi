@@ -21,6 +21,17 @@ return function(Chrome)
         end
     end
 
+    -- headphones (3.5 mm or USB): headband arc and two ear cups
+    local function headphones(g, x, y, muted)
+        g.arc("line", "open", x + 8, y + 9, 7, math.pi, 2 * math.pi)
+        g.rectangle("fill", x, y + 8, 4, 7, 1, 1)
+        g.rectangle("fill", x + 12, y + 8, 4, 7, 1, 1)
+        if muted then
+            g.line(x + 15, y + 1, x + 20, y + 6)
+            g.line(x + 20, y + 1, x + 15, y + 6)
+        end
+    end
+
     local function sun(g, x, y)
         local cx, cy = x + 9, y + 8
         g.circle("fill", cx, cy, 3.5)
@@ -47,7 +58,13 @@ return function(Chrome)
 
         self:setColor(accent, alpha)
         g.setLineWidth(1.5)
-        if Osd.kind == "brightness" then sun(g, x + 12, y + 7) else speaker(g, x + 12, y + 7, Osd.muted) end
+        if Osd.kind == "brightness" then
+            sun(g, x + 12, y + 7)
+        elseif Osd.output == "speaker" then
+            speaker(g, x + 12, y + 7, Osd.muted)
+        else
+            headphones(g, x + 12, y + 7, Osd.muted)
+        end
         g.setLineWidth(1)
 
         -- segmented bar

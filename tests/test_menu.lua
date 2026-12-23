@@ -894,4 +894,36 @@ return {
         H.eq(rootDraws, 0, "Root menu does not flash during Sound Check slide-down")
         H.play(0.25)
     end },
+
+    { "the pattern rows and lists say changes are autosaved; other rows, and a failing save, don't", function()
+        local M = boot()
+        local Autosave = require("src.autosave")
+        local function noteShown()
+            local shown = false
+            local orig = love.graphics.print
+            love.graphics.print = function(t, ...)
+                if tostring(t):find("AUTOSAVED - EVERY CHANGE IS KEPT", 1, true) then shown = true end
+                return orig(t, ...)
+            end
+            love.draw()
+            love.graphics.print = orig
+            return shown
+        end
+        H.falsy(noteShown(), "not on the play screen")
+        openMenu()
+        H.truthy(noteShown(), "there as the menu opens, on GO TO PATTERN")
+        goTo(M, "FONTS")
+        H.falsy(noteShown(), "not on a display row")
+        for _, id in ipairs({ "GOTO", "COPY", "CLEAR" }) do
+            goTo(M, id)
+            H.truthy(noteShown(), id .. " row")
+            H.tap("B")
+            H.eq(M.Menu.page, id, id .. " list open")
+            H.truthy(noteShown(), id .. " list")
+            Autosave.failed = true
+            H.falsy(noteShown(), id .. " list while saves fail")
+            Autosave.failed = false
+            H.tap("A")
+        end
+    end },
 }

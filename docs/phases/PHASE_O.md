@@ -92,7 +92,7 @@ Next, once a look is picked: modifier-held hints everywhere (ROADMAP "Hints only
 | Stage | 26 px shorter: no hint strip inside it, and no shoulder chips on it |
 | Chord strip | Track C, on its own under the stage, as thin as CLASSIC's and drawn the same way (2026-12-03: the taller strip, with bigger type, clipped its labels and felt heavy) |
 | Deck | As before, 25 px higher |
-| Floor | `SELECT` ▸ the track you're on as a chip, then the other stops as numbers (`2 · 3 · 4 · C`; in song mode the track and `S`), then the page's hints, with `HOLD SELECT+START MENU` on the right. Resting: `HOLD SELECT SOUND` · `START PAUSE`. Recording: `HOLD L2 PUNCH-IN` · `HOLD L2+R2 ERASE`. Settings pages show their tag and hints, minus the `L1`/`R1` hint the corners already show. A toast takes the hints' place beside the tracks, except a track-switch toast, which only repeats the chip |
+| Floor | `SELECT` ▸ the track you're on as a chip, then the other stops as numbers (`2 · 3 · 4 · C`; in song mode the track and `S`), then the page's hints, with `HOLD SELECT+START MENU` on the right. Resting: `HOLD SELECT SOUND` · `START PAUSE` (`START PLAY` while the music is stopped). Recording: `HOLD L2 PUNCH-IN` · `HOLD L2+R2 ERASE`. Settings pages show their tag and hints, minus the `L1`/`R1` hint the corners already show. A toast takes the hints' place beside the tracks, except a track-switch toast, which only repeats the chip |
 
 Settings-page shelves (Track page sounds, pickers) cover the chord strip and the deck, so the floor stays visible. The corners are empty on the Track page, whose pill has `L1`/`R1`, and in the menu.
 

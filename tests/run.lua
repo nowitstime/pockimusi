@@ -49,6 +49,8 @@ local FILES = {
     "test_display",
     "test_conf",
     "test_corners",
+    "test_panelcache",
+    "test_perfbench",
     "test_regressions",
     "test_smoke",
 }
