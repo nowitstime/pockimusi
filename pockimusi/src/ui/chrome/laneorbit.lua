@@ -86,14 +86,14 @@ end
 local function ghosts(def, state, track, nBoxes)
     local out = {}
     if state.wheelOpen then
-        if not (state.hover and def.X_MODE == "LIST") then return out, "list" end
+        if not (state.hover and def.X_MODE == "LIST") or state.page == "SAVE" then return out, "list" end
         local unit = def:unit(state)
-        local plan = def:stampPlan(state, track, state.hover, state.rhythm)
+        local plan = def:stampPlan(state, track, state.hover)
         for _, s in ipairs(plan) do
             local b = math_floor(s.pos / unit) + 1
             if b <= nBoxes then
                 out[#out + 1] = { from = b, n = math_max(1, math_floor(s.len / unit + 0.5)),
-                                  name = Theory:chordName(def:chordFor(state, s.dir)) }
+                                  name = Theory:chordName(def:chordFor(state, s.dir, s.colour)) }
             end
         end
         return out, "list"
@@ -120,11 +120,13 @@ end
 -- While the list points at a progression that will grow an empty lane or
 -- change GRID, the view draws the lane as it will be after the stamp
 local function asStamped(def, state, track, fn)
-    if not (listOpen(def, state) and state.hover) then return fn(nil) end
-    local _, grow = def:stampPlan(state, track, state.hover, state.rhythm)
+    if not (listOpen(def, state) and state.hover and state.page ~= "SAVE" and def:progression(state.hover)) then
+        return fn(nil)
+    end
+    local _, grow, _, _, newGrid = def:stampPlan(state, track, state.hover)
     local bars, grid = state.bars, state.grid
     if grow then state.bars = grow end
-    state.grid = def:rhythmGrid(state.rhythm)
+    state.grid = newGrid
     local ok, err = pcall(fn, grow)
     state.bars, state.grid = bars, grid
     if not ok then error(err, 0) end
@@ -216,11 +218,30 @@ local function drawHand(self, def, state, track, col, cx, y, maxW, compact)
 end
 
 -- The hand while the list is open: the progression's constellation, its
--- mood, its chords, the genre name, the rhythm (L1 / R1) and any growth
+-- mood, its chords, its name, the chord length (L1 / R1) and what the stamp
+-- does to the lane. On SAVE: the slot and the lane's chords going into it.
+local function centred(self, t, cx, y, colour, alpha)
+    self:setColor(colour, alpha)
+    love.graphics.print(t, math_floor(cx - self.fontTiny:getWidth(t) * 0.5), y)
+end
+
+local function namesLine(self, names, maxW)
+    local line = table.concat(names, "  ")
+    if self.fontTiny:getWidth(line) > maxW - 4 then
+        local cut = {}
+        for i = 1, math_min(4, #names) do cut[i] = names[i] end
+        line = table.concat(cut, "  ") .. "  ..."
+    end
+    return line
+end
+
 local function drawListHand(self, def, state, track, col, cx, y, maxW, compact, grow)
     local C = Config.COLORS
     local lg = love.graphics
     local name = state.hover
+    local p = name and def:progression(name)
+    local saving = state.page == "SAVE"
+    local fontBig = compact and self.fontMed or self.fontLarge
     local sy
     if not name then
         lg.setFont(self.fontMed)
@@ -229,62 +250,74 @@ local function drawListHand(self, def, state, track, col, cx, y, maxW, compact, 
         lg.print(t, math_floor(cx - self.fontMed:getWidth(t) * 0.5), y)
         sy = y + self:lineHeight(self.fontMed) + 3
         lg.setFont(self.fontTiny)
-        local t2 = "THE D-PAD LISTS THEM BY MOOD"
-        self:setColor(C.MUTED)
-        lg.print(t2, math_floor(cx - self.fontTiny:getWidth(t2) * 0.5), sy)
-        sy = sy + 14
-    else
-        local p = def:progression(name)
-        local mood = def.MOODS[name] or name
-        local fontBig = compact and self.fontMed or self.fontLarge
-        if fontBig:getWidth(mood) > maxW - 40 then fontBig = self.fontMed end
-        local lh = self:lineHeight(fontBig)
-        local gs = 0.26                          -- the mini constellation: 110 x gs wide
-        local gw = math_floor(110 * gs)
-        local total = gw + 10 + fontBig:getWidth(mood)
-        local x0 = math_floor(cx - total * 0.5)
-        local gcx, gcy = x0 + gw * 0.5, y + lh * 0.5
-        for _, d in ipairs(DIRS) do
-            local x, y2 = self:compassPoint(gcx, gcy, d, gs)
-            self:setColor(col, 0.45)
-            lg.polygon("fill", x, y2 - 1.1, x + 1.1, y2, x, y2 + 1.1, x - 1.1, y2)
-        end
-        self:drawChordPath(gcx, gcy, gs, p.dirs, nil, nil, true)
+        centred(self, def:onCustomPage(state) and "YOUR PROGRESSIONS, C1-C8" or "THE D-PAD LISTS THEM BY MOOD", cx, sy, C.MUTED)
+        return sy + 14
+    end
+    if saving or not p then
+        -- a slot: SAVE AS C4 / REPLACE C2, or an empty slot on STAMP
+        local title = saving and ((p and "REPLACE " or "SAVE AS ") .. name) or name
+        if fontBig:getWidth(title) > maxW - 20 then fontBig = self.fontMed end
         lg.setFont(fontBig)
         self:setColor(col)
-        lg.print(mood, x0 + gw + 10, y)
-        sy = y + lh + 3
-        local names = {}
-        for i, d in ipairs(p.dirs) do
-            local nm = Theory:chordName(def:chordFor(state, d))
-            if i == 1 or nm ~= names[#names] then names[#names + 1] = nm end
-        end
-        local line = table.concat(names, "  ")
+        lg.print(title, math_floor(cx - fontBig:getWidth(title) * 0.5), y)
+        sy = y + self:lineHeight(fontBig) + 3
         lg.setFont(self.fontTiny)
-        if self.fontTiny:getWidth(line) > maxW - 4 then
-            local cut = {}
-            for i = 1, math_min(4, #names) do cut[i] = names[i] end
-            line = table.concat(cut, "  ") .. "  ..."
+        if saving then
+            local names = {}
+            for i, c in ipairs(def:draft(track)) do
+                if i > 8 then break end
+                names[i] = Theory:chordName(def:chordFor(state, c.dir, c.colour))
+            end
+            centred(self, namesLine(self, names, maxW), cx, sy, C.TEXT, 0.9)
+            sy = sy + 11
+            local hint = (p and state.confirm == name) and "B AGAIN TO REPLACE" or (p and "USED - B TWICE REPLACES" or "B SAVES  -  X SKIPS")
+            centred(self, hint, cx, sy, p and col or C.MUTED)
+        else
+            centred(self, "EMPTY", cx, sy, C.DIM)
+            sy = sy + 11
+            centred(self, "B: MAKE ONE ON CUSTOM", cx, sy, C.MUTED)
         end
-        self:setColor(C.TEXT, 0.9)
-        lg.print(line, math_floor(cx - self.fontTiny:getWidth(line) * 0.5), sy)
-        sy = sy + 11
-        self:setColor(C.DIM)
-        lg.print(p.name, math_floor(cx - self.fontTiny:getWidth(p.name) * 0.5), sy)
-        sy = sy + 13
+        return sy + 13
+    end
+    local mood = def.MOODS[name] or name
+    if fontBig:getWidth(mood) > maxW - 40 then fontBig = self.fontMed end
+    local lh = self:lineHeight(fontBig)
+    local gs = 0.26                          -- the mini constellation: 110 x gs wide
+    local gw = math_floor(110 * gs)
+    local total = gw + 10 + fontBig:getWidth(mood)
+    local x0 = math_floor(cx - total * 0.5)
+    local gcx, gcy = x0 + gw * 0.5, y + lh * 0.5
+    for _, d in ipairs(DIRS) do
+        local x, y2 = self:compassPoint(gcx, gcy, d, gs)
+        self:setColor(col, 0.45)
+        lg.polygon("fill", x, y2 - 1.1, x + 1.1, y2, x, y2 + 1.1, x - 1.1, y2)
+    end
+    self:drawChordPath(gcx, gcy, gs, p.dirs, nil, nil, true)
+    lg.setFont(fontBig)
+    self:setColor(col)
+    lg.print(mood, x0 + gw + 10, y)
+    sy = y + lh + 3
+    local names = {}
+    for i = 1, #p.dirs do
+        local nm = Theory:chordName(def:chordFor(state, p.dirs[i], p.colours and p.colours[i] or nil))
+        if i == 1 or nm ~= names[#names] then names[#names + 1] = nm end
     end
     lg.setFont(self.fontTiny)
-    local r = "< " .. def:rhythmLabel(state.rhythm) .. " >"
-    self:setColor(C.TEXT)
-    lg.print(r, math_floor(cx - self.fontTiny:getWidth(r) * 0.5), sy)
+    centred(self, namesLine(self, names, maxW), cx, sy, C.TEXT, 0.9)
     sy = sy + 11
-    if grow then
-        local t = "LANE GROWS: " .. grow .. " BARS"
-        self:setColor(col)
-        lg.print(t, math_floor(cx - self.fontTiny:getWidth(t) * 0.5), sy)
-        sy = sy + 11
+    if not p.custom then
+        centred(self, p.name, cx, sy, C.DIM)
+        sy = sy + 13
+    else
+        sy = sy + 2
     end
-    return sy
+    local bars = def:lengthOf(state, track, name)
+    centred(self, "< " .. def:lengthLabel(bars) .. " >", cx, sy, C.TEXT)
+    sy = sy + 11
+    -- (drawn while the view shows the lane as it will be: a lane that grows
+    -- says so from `grow`, as the lane here already has the new bars)
+    centred(self, grow and ("LANE GROWS TO " .. grow .. " BARS") or def:stampEffect(state, track, name), cx, sy, col)
+    return sy + 11
 end
 
 local function theHand(self, def, state, track, col, cx, y, maxW, compact, grow)

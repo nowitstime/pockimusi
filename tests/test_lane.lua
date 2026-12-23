@@ -51,6 +51,8 @@ local function chordAtLane(M, L, bar, frac)
 end
 
 local function stopped(L) L:setPlaying(false); L:seekLane(0) end
+-- The CUSTOM page (the compass); track C opens on STAMP (X = LIST)
+local function custom(lane) lane.state.page = "CUSTOM"; lane.state.wheelOpen = false end
 local function lanePos(L) return L:lanePos() / L.BAR_TICKS + 1 end      -- in bars, from 1
 
 return {
@@ -71,7 +73,7 @@ return {
         local rows = M.Instruments:getSoundRows(def, lane.state, lane)
         local keys = {}
         for i, r in ipairs(rows) do keys[i] = r.key end
-        H.eq(table.concat(keys, " "), "BARS GRID PREVIEW PATCH COLOUR SPICE", "its rows; no effect rows")
+        H.eq(table.concat(keys, " "), "BARS GRID PREVIEW PATCH COLOUR SPICE LENGTH FEEL", "its rows; no effect rows")
     end },
 
     { "an 8-bar lane over a 2-bar loop: each pass gets its own chords", function()
@@ -123,6 +125,7 @@ return {
         local M, L, lane = boot()
         fill(M, L, lane, { "I", "V", "vi", "IV" })
         L.activeTrack = L.LANE
+        custom(lane)
         L.pass = 0; L:seek(0.3)                -- in bar 1
         H.play(0.05, { "LEFT", "B" })          -- IV
         H.eq(laneOf(M, L, lane), "1.1:C 2.1:G 3.1:Am 4.1:F", "not recording: nothing written")
@@ -146,6 +149,7 @@ return {
         lane.state.grid = 0.5
         M.Input.recLatched = true
         L.activeTrack = L.LANE
+        custom(lane)
         L.pass = 0; L:seek(0.1)                -- early in bar 1
         H.play(0.05, { "LEFT", "B" })          -- IV on the half bar
         H.eq(laneOf(M, L, lane), "1.1:C 1.3:F 2.1:G 3.1:Am 4.1:F", "a 1/2-bar box: lands half way through bar 1")
@@ -156,6 +160,7 @@ return {
         local M, L, lane, def = boot()
         lane.state.bars = 8
         L.activeTrack = L.LANE
+        custom(lane)
         stopped(L)
         H.tap("B")                             -- C in bar 1
         H.play(0.05, { "RIGHT", "B" }); H.play(0.05)   -- G in bar 2
@@ -241,98 +246,219 @@ return {
         H.eq(laneOf(M, L, lane), "1.1:C 2.1:G 3.1:Am 4.1:F", "from bar 1, no waiting")
     end },
 
-    { "the list (X = LIST): tap X opens it and it stays open; point, B stamps from bar 1 and fills", function()
+    { "STAMP is the page track C opens on: point, B stamps from bar 1 to fill, the list stays open", function()
         local M, L, lane, def = boot()
         H.eq(def.X_MODE, "LIST", "the list is the default")
         lane.state.bars = 8
         L.activeTrack = L.LANE
         stopped(L)
-        H.tap("X")
-        H.truthy(lane.state.wheelOpen, "a tap opens it")
-        H.play(0.5)
-        H.truthy(lane.state.wheelOpen, "it stays open")
+        H.play(0.05)
+        H.truthy(lane.state.wheelOpen, "open on arrival")
+        H.eq(lane.state.page, "STAMP", "the STAMP page")
         H.eq(def.VIEW.dpad.UP, "BRIGHT", "the D-pad names them by mood")
-        H.eq(def.VIEW.face.B .. " " .. def.VIEW.face.A .. " " .. def.VIEW.face.X, "STAMP MORE CLOSE", "the pads")
+        H.eq(table.concat({ def.VIEW.face.B, def.VIEW.face.A, def.VIEW.face.Y, def.VIEW.face.X }, " "),
+            "STAMP MORE CLEAR CUSTOM", "the pads")
+        H.eq(def.VIEW.l1 .. " " .. def.VIEW.r1, "< SHORTER LONGER >", "the shoulders")
         H.tap("B")
         H.eq(#lane.events, 0, "B with nothing pointed at writes nothing")
-        H.truthy(lane.state.wheelOpen, "and the list stays")
         H.tap("UP")
         H.eq(lane.state.hover, "POP", "pointing at BRIGHT (POP)")
         H.eq(#lane.events, 0, "pointing writes nothing")
+        H.eq(def:stampEffect(lane.state, lane, "POP"), "FILLS ONCE", "AUTO: one pass fills the 8 bars")
         H.tap("B")
-        H.falsy(lane.state.wheelOpen, "a stamp closes it")
-        H.eq(laneOf(M, L, lane), "1.1:C 2.1:G 3.1:Am 4.1:F 5.1:C 6.1:G 7.1:Am 8.1:F",
-            "an empty lane: from bar 1, repeated to fill it")
+        H.eq(laneOf(M, L, lane), "1.1:C 3.1:G 5.1:Am 7.1:F", "2 bars each from bar 1")
+        H.eq(lane.state.grid, 2, "GRID follows the length")
+        H.truthy(lane.state.wheelOpen, "the list stays open")
         H.eq(lane.state.picked, "POP", "picked")
         L:undo()
         H.eq(#lane.events, 0, "one undo")
-        H.tap("X"); H.tap("X")
-        H.falsy(lane.state.wheelOpen, "X closes it")
-        H.eq(def.VIEW.face.B .. " " .. def.VIEW.face.X, "CHORD PROGS", "the pads when it is closed")
+        H.eq(lane.state.grid, 1, "undo puts GRID back")
+        H.tap("X")
+        H.eq(lane.state.page, "CUSTOM", "X: CUSTOM")
+        H.falsy(lane.state.wheelOpen, "the compass")
+        H.play(0.05)
+        H.eq(table.concat({ def.VIEW.face.B, def.VIEW.face.A, def.VIEW.face.Y, def.VIEW.face.X }, " "),
+            "CHORD COLOUR CLEAR SAVE", "the pads on CUSTOM")
+        H.tap("X")
+        H.eq(lane.state.page, "STAMP", "X on an empty lane: nothing to save, back to STAMP")
+        H.truthy(lane.state.wheelOpen, "the list again")
     end },
 
-    { "the list: L1 / R1 change the rhythm, A shows more, the lane grows and GRID follows", function()
+    { "STAMP: L1 / R1 shorter / longer, back to AUTO; longer grows an empty lane; A pages", function()
         local M, L, lane, def = boot()
         lane.state.bars = 4
         L.activeTrack = L.LANE
         stopped(L)
-        H.tap("X")
-        H.tap("R1")
-        H.eq(lane.state.rhythm, "TWO A BAR", "R1: the next rhythm")
-        H.tap("UP"); H.tap("B")
-        H.eq(laneOf(M, L, lane), "1.1:C 1.3:G 2.1:Am 2.3:F 3.1:C 3.3:G 4.1:Am 4.3:F", "two a bar")
+        H.play(0.05)
+        H.tap("UP")                            -- POP
+        H.eq(def:lengthOf(lane.state, lane, "POP"), 1, "AUTO in 4 bars: 1 bar each")
+        H.tap("L1")
+        H.eq(lane.state.length, 0.5, "L1: shorter")
+        H.eq(def:stampEffect(lane.state, lane, "POP"), "PLAYS TWICE", "twice through 4 bars")
+        H.tap("B")
+        H.eq(laneOf(M, L, lane), "1.1:C 1.3:G 2.1:Am 2.3:F 3.1:C 3.3:G 4.1:Am 4.3:F", "half bars")
         H.eq(lane.state.grid, 0.5, "GRID: half bars")
         L:undo()
-        H.eq(lane.state.grid, 1, "undo puts GRID back")
-        H.tap("X")
-        H.tap("L1"); H.tap("L1")
-        H.eq(lane.state.rhythm, "SLOW", "L1 back round to SLOW")
-        H.tap("UP")
-        local _, grow = def:stampPlan(lane.state, lane, "POP", "SLOW")
-        H.eq(grow, 8, "one pass of POP at SLOW needs 8 bars")
+        H.tap("L1")
+        H.eq(lane.state.length, 0.5, "already the shortest")
+        H.tap("R1")
+        H.eq(lane.state.length, "AUTO", "R1 lands on what AUTO picks: AUTO again")
+        H.tap("R1")
+        H.eq(lane.state.length, 2, "R1: longer")
+        H.eq(def:stampEffect(lane.state, lane, "POP"), "LANE GROWS TO 8 BARS", "says the lane will grow")
         H.tap("B")
         H.eq(lane.state.bars, 8, "the lane grows to fit")
         H.eq(laneOf(M, L, lane), "1.1:C 3.1:G 5.1:Am 7.1:F", "two bars each")
-        H.eq(lane.state.grid, 1, "GRID: bars")
         L:undo()
         H.eq(lane.state.bars, 4, "undo puts BARS back")
-        H.tap("X"); H.tap("A")
+        H.tap("R1"); H.tap("R1")
+        H.eq(lane.state.length, 4, "the longest")
+        H.tap("A")
         H.eq(lane.state.wheelPage, 2, "A: more")
         H.eq(def.VIEW.dpad.UP, "FALLING", "page 2 by mood")
-        H.tap("R1"); H.tap("R1"); H.tap("R1")
-        H.eq(lane.state.rhythm, "LONG-SHORT", "R1 on round")
-        H.tap("UP"); H.tap("B")
-        local p = def:progression("DESCEND")
-        H.eq(#p.dirs >= 2 and lane.state.grid, 0.5, "LONG-SHORT has half bars")
+        H.eq(def:getDpadSubtitle(lane.state), "STANDARDS 2 OF 2", "named under the compass")
+        H.tap("A")
+        H.eq(def.VIEW.dpad.UP, "C1 +", "page 3: the custom slots, empty")
+        H.eq(def:getDpadSubtitle(lane.state), "CUSTOMS C1-C8", "named")
+        H.tap("A")
+        H.eq(lane.state.wheelPage, 1, "and round")
     end },
 
-    { "the list on a lane with chords: one pass from the box under the playhead", function()
+    { "STAMP on a lane with chords, stopped: from the box under the playhead to the end", function()
         local M, L, lane, def = boot()
         fill(M, L, lane, { "I", "I", "I", "I", "I", "I", "I", "I" })
         L.activeTrack = L.LANE
         stopped(L)
-        L:seekLane(2 * L.BAR_TICKS)            -- bar 3
-        H.tap("X"); H.tap("DOWN"); H.tap("B")  -- SMOOTH (JAZZ ii-V-I)
-        H.eq(laneOf(M, L, lane), "1.1:C 3.1:Dm 4.1:G 5.1:C", "ii V I I from bar 3 (I I joins), the rest as it was")
-        H.eq(lanePos(L), 7, "stepped past it")
+        H.play(0.05)
+        L:seekLane(4 * L.BAR_TICKS)            -- bar 5
+        H.tap("DOWN")                          -- SMOOTH (JAZZ ii-V-I)
+        H.eq(def:lengthOf(lane.state, lane, "JAZZ ii-V-I"), 1, "AUTO fits the 4 bars left")
+        H.tap("B")
+        H.eq(laneOf(M, L, lane), "1.1:C 5.1:Dm 6.1:G 7.1:C", "bars 1-4 as they were, ii V I I from bar 5")
+        H.eq(lanePos(L), 1, "the playhead goes round to bar 1")
     end },
 
-    { "the list running: pointing plays the progression in its rhythm on the other tracks", function()
+    { "STAMP running: pointing plays the progression in its lengths; FEEL long-short", function()
         local M, L, lane, def = boot()
         lane.state.bars = 8
+        lane.state.length = 1
+        lane.state.feel = "LONG-SHORT"
         L.activeTrack = L.LANE
         L.pass = 0; L:seek(0.05)
-        H.tap("X")
-        H.tap("R1"); H.tap("R1")               -- LONG-SHORT
+        H.play(0.05)
         H.hold("UP"); H.play(0.05); H.release("UP"); H.play(0.05)
         H.eq(lane.state.hover, "POP", "pointing")
         local pv = lane.state.preview
-        H.truthy(pv and pv.lens, "the preview has the rhythm")
+        H.truthy(pv and pv.lens, "the preview has the lengths")
         H.eq(pv.lens[1] .. " " .. pv.lens[2], (1.5 * L.BAR_TICKS) .. " " .. (0.5 * L.BAR_TICKS), "long then short")
         local start = pv.start
         H.eq(M.Theory:chordName((M.Harmony:overrideAt(start + L.BAR_TICKS))), "C", "C holds through bar 2's start")
         H.eq(M.Theory:chordName((M.Harmony:overrideAt(start + 1.6 * L.BAR_TICKS))), "G", "G is the short one")
         H.eq(#lane.events, 0, "nothing written")
+        L:setPlaying(false); L:seekLane(0)
+        lane.state.length = "AUTO"
+        H.tap("B")
+        H.eq(laneOf(M, L, lane), "1.1:C 4.1:G 5.1:Am 8.1:F", "AUTO 2 bars, long-short: 3 + 1")
+        H.eq(lane.state.grid, 1, "GRID: bars")
+        H.eq(lane.state.preview, nil, "after a stamp the lane plays what was written")
+    end },
+
+    { "CUSTOM: play chords, X saves to the first free slot as C1, which stamps like a standard", function()
+        local M, L, lane, def = boot()
+        local CP = require("src.customprogs")
+        lane.state.bars = 4
+        L.activeTrack = L.LANE
+        stopped(L)
+        H.play(0.05)
+        H.tap("X")
+        H.eq(lane.state.page, "CUSTOM", "CUSTOM")
+        H.tap("B")                                            -- C
+        H.play(0.05, { "RIGHT", "B" }); H.play(0.05)          -- G
+        H.play(0.05, { "DOWN", "B" }); H.play(0.05)           -- Am
+        H.play(0.05, { "LEFT", "B" }); H.play(0.05)           -- F
+        H.eq(laneOf(M, L, lane), "1.1:C 2.1:G 3.1:Am 4.1:F", "played onto the lane")
+        H.tap("X")
+        H.eq(lane.state.page, "SAVE", "X: SAVE")
+        H.eq(lane.state.hover, "C1", "points at the first free slot")
+        H.play(0.05)
+        H.eq(table.concat({ def.VIEW.face.B, def.VIEW.face.Y, def.VIEW.face.X }, " "), "SAVE BACK SKIP", "the pads")
+        H.eq(def.VIEW.dpad.UP, "C1 +", "the slots")
+        H.tap("B")
+        H.eq(#CP:get("C1"), 4, "saved: 4 chords")
+        H.truthy(H.files["chordprogs.txt"], "written to chordprogs.txt")
+        H.eq(lane.state.page, "STAMP", "back to STAMP")
+        H.eq(lane.state.hover, "C1", "pointing at it")
+        H.eq(lane.state.picked, "C1", "picked")
+        H.play(0.05)
+        H.eq(def.VIEW.dpad.UP .. " " .. def.VIEW.dpad.UP_RIGHT, "C1 C2 +", "C1 used, C2 free")
+        CP.data = nil
+        H.eq(#CP:get("C1"), 4, "read back from the file")
+        lane.events = {}
+        L:touch(lane)
+        lane.state.bars = 8
+        stopped(L)
+        H.tap("B")
+        H.eq(laneOf(M, L, lane), "1.1:C 3.1:G 5.1:Am 7.1:F", "C1 stamped, AUTO 2 bars each")
+        M.Theory.rootIndex = 6                 -- F: a custom follows the key
+        H.eq(M.Theory:chordName(def:progressionChords(lane.state, "C1")[2]), "C", "V in F")
+    end },
+
+    { "SAVE: a used slot needs B twice; Y goes back, X skips; a repeated progression saves one pass", function()
+        local M, L, lane, def = boot()
+        local CP = require("src.customprogs")
+        CP:set("C1", { { dir = "UP", colour = "TRIAD" } })
+        fill(M, L, lane, { "I", "V", "vi", "IV", "I", "V", "vi", "IV" })
+        H.eq(#def:draft(lane), 4, "two passes of POP: one pass")
+        lane.events[2].chord = M.Chords:recolour(lane.events[2].chord, "7TH")
+        L:touch(lane)
+        L.activeTrack = L.LANE
+        custom(lane)
+        stopped(L)
+        H.play(0.05)
+        H.tap("X")
+        H.eq(lane.state.hover, "C2", "the first free slot")
+        H.tap("Y")
+        H.eq(lane.state.page, "CUSTOM", "Y: back to CUSTOM")
+        H.tap("X"); H.tap("X")
+        H.eq(lane.state.page, "STAMP", "X on SAVE: skip")
+        H.falsy(CP:get("C2"), "nothing saved")
+        H.tap("X"); H.tap("X")
+        H.tap("UP")
+        H.eq(lane.state.hover, "C1", "pointing at the used C1")
+        H.tap("B")
+        H.eq(#CP:get("C1"), 1, "B once: not replaced yet")
+        H.tap("B")
+        H.eq(#CP:get("C1"), 8, "B again: replaced (the 7th breaks the repeat: 8 chords)")
+        H.eq(CP:get("C1")[2].colour, "7TH", "colours are kept")
+    end },
+
+    { "STAMP: an empty custom slot plays nothing, and B on it goes to CUSTOM", function()
+        local M, L, lane, def = boot()
+        L.activeTrack = L.LANE
+        stopped(L)
+        H.play(0.05)
+        H.tap("A"); H.tap("A")
+        H.tap("RIGHT")
+        H.eq(lane.state.hover, "C3", "pointing at C3")
+        H.eq(lane.state.preview, nil, "nothing to hear")
+        H.eq(def:stampEffect(lane.state, lane, "C3"), "EMPTY: B MAKES ONE", "says so")
+        H.tap("B")
+        H.eq(lane.state.page, "CUSTOM", "B: CUSTOM, to make one")
+        H.eq(#lane.events, 0, "nothing written")
+    end },
+
+    { "LENGTH and FEEL are track settings, saved with the song", function()
+        local M, L, lane, def = boot()
+        def:cycleSetting(lane.state, "LENGTH", 1)
+        H.eq(lane.state.length, 0.5, "LENGTH: AUTO -> 1/2 BAR")
+        def:cycleSetting(lane.state, "FEEL", 1)
+        H.eq(lane.state.feel, "LONG-SHORT", "FEEL: EVEN -> LONG-SHORT")
+        local text = M.Save.encode(M.Session.snapshot())
+        lane.state.length, lane.state.feel = "AUTO", "EVEN"
+        H.truthy(M.Session.restore(M.Save.decode(text)), "restored")
+        lane = L:getLane()
+        H.eq(lane.state.length, 0.5, "length restored")
+        H.eq(lane.state.feel, "LONG-SHORT", "feel restored")
     end },
 
     { "fit glow and the lane's path", function()
@@ -355,6 +481,7 @@ return {
     { "chord names on the D-pad, bVI and bVII spelled with flats", function()
         local M, L, lane, def = boot()
         L.activeTrack = L.LANE
+        custom(lane)
         H.play(0.05)
         H.eq(def.VIEW.dpad.UP, "Ab", "bVI in C is Ab")
         H.eq(def.VIEW.dpad.DOWN_LEFT, "Bb", "bVII is Bb")
@@ -452,6 +579,7 @@ return {
         H.eq(#cells[1].starts, 3, "the first box holds C G Am")
         H.eq(laneOf(M, L, lane), "1.1:C 2.1:G 3.1:Am 4.1:F", "nothing moved")
         L.activeTrack = L.LANE
+        custom(lane)
         L:setPlaying(false); L:seekLane(0)
         H.tap("R1")
         H.eq(lanePos(L), 4, "R1 steps one 3-bar box")
@@ -557,7 +685,7 @@ return {
         local rows = M.Instruments:getSoundRows(def, lane.state, lane)
         local secs = {}
         for i, r in ipairs(rows) do secs[i] = r.section end
-        H.eq(table.concat(secs, " "), "LANE LANE PREVIEW PREVIEW CHORDS CHORDS", "grouped into LANE / PREVIEW / CHORDS")
+        H.eq(table.concat(secs, " "), "LANE LANE PREVIEW PREVIEW CHORDS CHORDS STAMP STAMP", "grouped into LANE / PREVIEW / CHORDS / STAMP")
         L.activeTrack = L.LANE
         H.hold("SELECT"); H.play(0.3)
         H.eq(H.mode(), "TRACK", "on track C settings page")

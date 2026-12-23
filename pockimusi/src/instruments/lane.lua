@@ -22,17 +22,27 @@
 --     L1 / R1 tap      step back / on a box (the chord carries on)
 --     A held + D-pad   colour the chord behind the playhead
 --     Y                clear the box under the playhead (it doesn't move)
---   Both, X = LIST (TESTING > CHORDS: X, the default since 2026-12-06)
---     X tap            opens the progression list, which stays open:
---       D-pad          point at one (by mood): the other tracks play it, the
---                      lane shows it as ghosts
---       L1 / R1        the rhythm: ONE A BAR, TWO A BAR, LONG-SHORT, SLOW
---       A              more progressions (the next page)
---       B              stamp it (and close the list). An empty lane gets it
---                      from bar 1, repeated to fill, and grows when one pass
---                      needs more bars; else one pass from the box under the
---                      playhead. The rhythm sets GRID (half bars or bars).
---       X              close
+--   X = LIST (TESTING > CHORDS: X, the default): STAMP FIRST (2026-12-23)
+--   The page opens on STAMP, the progression list; X goes to CUSTOM, the
+--   compass above, where you play your own chords onto the lane and save
+--   them as C1 to C8.
+--   STAMP
+--       D-pad          point at one (by mood, or C1-C8): the other tracks play
+--                      it, the lane shows it as ghosts
+--       B              stamp it from the box under the playhead (bar 1 while
+--                      the song plays) to the end of the lane. From bar 1 the
+--                      lane grows when one pass needs more bars. An empty
+--                      custom slot goes to CUSTOM instead.
+--       L1 / R1        shorter / longer chords: 1/2, 1, 2 or 4 bars each.
+--                      AUTO (the start) is the one where a pass fills the
+--                      bars it goes into once. FEEL (track settings) makes
+--                      the chords long-short or short-long.
+--       A              more: STANDARDS 1, STANDARDS 2, CUSTOMS C1-C8
+--       Y              clear the box under the playhead (hold: keep clearing)
+--       X              CUSTOM
+--   CUSTOM: as "Clock running" / "Clock stopped" above; X saves the lane's
+--   chords (SAVE: point at a slot, B saves, B again replaces a used one,
+--   X skips, Y goes back to CUSTOM)
 --   Both, X = WHEEL (as before)
 --     X held           the progression wheel: point at one to hear it on the
 --                      other tracks; L1 / R1 flip the page; let go = picked
@@ -49,6 +59,7 @@ local Synth   = require("src.synth")
 local Looper  = require("src.looper")
 local Patches = require("src.instruments.patches")
 local ChordKit = require("src.chordkit")
+local CustomProgs = require("src.customprogs")
 
 local math_floor = math.floor
 local math_max   = math.max
@@ -85,11 +96,15 @@ local Lane = {
     WHEEL_SHORT = { ["JAZZ ii-V-I"] = "JAZZ", ["ROYAL ROAD"] = "ROYAL", ["BITTERSWEET"] = "BITTER",
                     ["SAD POP"] = "SAD POP", ["BLUES 8"] = "BLUES" },
 
-    -- The progression list (X = LIST): rhythms, in bars a chord (the
-    -- pattern repeats through the progression), and mood names
-    RHYTHMS = { "ONE A BAR", "TWO A BAR", "LONG-SHORT", "SLOW" },
-    RHYTHM_BARS = { ["ONE A BAR"] = { 1 }, ["TWO A BAR"] = { 0.5 }, ["LONG-SHORT"] = { 1.5, 0.5 }, SLOW = { 2 } },
-    RHYTHM_LABELS = { SLOW = "SLOW: 2 BARS EACH" },
+    -- The STAMP page (X = LIST): the pages A steps through (the standards,
+    -- then the custom slots), chord lengths (L1 / R1) and feels
+    CUSTOM_PAGE = { UP = "C1", UP_RIGHT = "C2", RIGHT = "C3", DOWN_RIGHT = "C4",
+                    DOWN = "C5", DOWN_LEFT = "C6", LEFT = "C7", UP_LEFT = "C8" },
+    PAGE_NAMES = { "STANDARDS 1 OF 2", "STANDARDS 2 OF 2", "CUSTOMS C1-C8" },
+    LENGTHS = { 0.5, 1, 2, 4 },                     -- bars a chord
+    LENGTH_LABELS = { "1/2 BAR", "1 BAR", "2 BARS", "4 BARS" },
+    FEELS = { "EVEN", "LONG-SHORT", "SHORT-LONG" },
+    FEEL_PATTERN = { EVEN = { 1 }, ["LONG-SHORT"] = { 1.5, 0.5 }, ["SHORT-LONG"] = { 0.5, 1.5 } },
     MOODS = { POP = "BRIGHT", ["50S"] = "SWEET", ["SAD POP"] = "WISTFUL", ROCK = "DRIVING",
               ["JAZZ ii-V-I"] = "SMOOTH", ["ROYAL ROAD"] = "LONGING", MIXO = "ANTHEM", CANON = "GRAND",
               DESCEND = "FALLING", HEROIC = "EPIC", BITTERSWEET = "TENDER", ["BLUES 8"] = "BLUESY" },
@@ -115,7 +130,7 @@ local Lane = {
 
     VIEW = {
         dpad = {},
-        face = { B = "WRITE", A = "COLOUR", Y = "CLEAR", X = "STAMP" },
+        face = { B = "STAMP", A = "MORE", Y = "CLEAR", X = "CUSTOM" },
     },
 }
 
@@ -135,7 +150,9 @@ function Lane:newState()
         patch = self.DEFAULT_PATCH,
         previewStyle = "STRUM",    -- PREVIEW row
         picked = "POP",            -- the progression a tap of X puts down
-        rhythm = "ONE A BAR",      -- the list's rhythm (X = LIST)
+        page = "STAMP",            -- X = LIST: "STAMP" | "CUSTOM" | "SAVE"
+        length = "AUTO",           -- bars a stamped chord: "AUTO" or one of LENGTHS
+        feel = "EVEN",             -- FEELS
         wheelOpen = false,
         wheelPage = 1,
         hover = nil,               -- the progression the wheel points at
@@ -156,17 +173,32 @@ function Lane:chordFor(state, dirKey, colour)
     return Theory:getChordForDirection(dirKey, false, false, colour or state.colour)
 end
 
+-- A progression by name: { name, dirs, colours (customs only) }. A custom
+-- slot (C1-C8) is nil while empty; an unknown name is the first standard.
 function Lane:progression(name)
+    if CustomProgs.isSlot(name) then
+        local list = CustomProgs:get(name)
+        if not list then return nil end
+        local dirs, colours = {}, {}
+        for i, c in ipairs(list) do dirs[i], colours[i] = c.dir, c.colour end
+        return { name = name, dirs = dirs, colours = colours, custom = true }
+    end
     for _, p in ipairs(ChordKit.PROGRESSIONS) do
         if p.name == name then return p end
     end
     return ChordKit.PROGRESSIONS[1]
 end
 
+-- Chord `i` of progression `p` (its own colour for a custom one)
+function Lane:progressionChord(state, p, i)
+    return ChordKit:chordData(self:chordFor(state, p.dirs[i], p.colours and p.colours[i] or nil))
+end
+
 function Lane:progressionChords(state, name)
     local p = self:progression(name)
     local out = {}
-    for i, dir in ipairs(p.dirs) do out[i] = ChordKit:chordData(self:chordFor(state, dir)) end
+    if not p then return out end
+    for i = 1, #p.dirs do out[i] = self:progressionChord(state, p, i) end
     return out
 end
 
@@ -519,17 +551,25 @@ end
 -- ---------------------------------------------------------------------------
 -- Stamp: hold X for the wheel, tap X to put the picked progression down
 -- ---------------------------------------------------------------------------
+-- The D-pad's pages: the standards (WHEEL), then (X = LIST) the custom slots
+function Lane:onCustomPage(state)
+    return self.X_MODE == "LIST" and (state.page == "SAVE" or state.wheelPage > #self.WHEEL)
+end
+
 function Lane:wheelPick(state, dir)
+    if self:onCustomPage(state) then return self.CUSTOM_PAGE[dir] end
     local page = self.WHEEL[state.wheelPage] or self.WHEEL[1]
     return page[dir]
 end
 
 -- Point at a progression: the other tracks play it from the bar line (in
--- the list's rhythm with X = LIST). `force` = again, for a new rhythm.
+-- its chord lengths with X = LIST). `force` = again, for a new length.
+-- An empty custom slot, or a slot on the SAVE page, plays nothing.
 function Lane:setHover(state, track, name, force)
     if name == state.hover and not force then return end
     state.hover = name
-    if not name then
+    state.confirm = nil
+    if not name or state.page == "SAVE" or not self:progression(name) then
         state.preview = nil
         return
     end
@@ -537,7 +577,7 @@ function Lane:setHover(state, track, name, force)
     local bar = Looper.BAR_TICKS
     state.preview = { chords = chords, start = math_floor(Looper:songTick() / bar) * bar, len = bar }
     if self.X_MODE == "LIST" then
-        local lens, total = self:rhythmLens(name, state.rhythm)
+        local lens, total = self:chordLens(state, track, name)
         state.preview.lens, state.preview.total = lens, total
     end
     if not Looper.playing and not force then self:previewChord(state, track, chords[1]) end
@@ -550,7 +590,7 @@ function Lane:closeWheel(state)
 end
 
 function Lane:stamp(state, track)
-    local p = self:progression(state.picked)
+    local p = self:progression(state.picked) or ChordKit.PROGRESSIONS[1]
     local unit, label = self:unit(state)
     local laneT = Looper:getLaneTicks()
     local running = Looper.playing
@@ -576,52 +616,86 @@ function Lane:stamp(state, track)
 end
 
 -- ---------------------------------------------------------------------------
--- The progression list (X = LIST): tap X, point, pick a rhythm, B stamps
+-- The STAMP page (X = LIST): point, L1 / R1 for the length, B stamps
 -- ---------------------------------------------------------------------------
--- Each chord's length (ticks) through progression `name` in `rhythm`, and
--- one pass's length
-function Lane:rhythmLens(name, rhythm)
+function Lane:isEmpty(track)
+    return #chordEvents(track) == 0
+end
+
+-- Where B stamps from: the box under the playhead when stopped, bar 1 while
+-- the song plays or on an empty lane
+function Lane:stampStart(state, track)
+    if Looper.playing or self:isEmpty(track) then return 0 end
+    return (self:boxAt(state, Looper:lanePos()))
+end
+
+-- AUTO: the longest length where one pass fits the bars from `start` to the
+-- lane's end (the shortest when nothing fits)
+function Lane:autoLength(state, track, name, start)
+    local p = name and self:progression(name)
+    local n = p and #p.dirs or 4
+    local span = (Looper:getLaneTicks() - (start or self:stampStart(state, track))) / Looper.BAR_TICKS
+    local best = self.LENGTHS[1]
+    for _, l in ipairs(self.LENGTHS) do
+        if l * n <= span + 1e-6 then best = l end
+    end
+    return best
+end
+
+-- Bars a chord of `name`, and whether that came from AUTO
+function Lane:lengthOf(state, track, name, start)
+    if state.length == "AUTO" then return self:autoLength(state, track, name, start), true end
+    return state.length, false
+end
+
+function Lane:lengthLabel(bars)
+    for i, l in ipairs(self.LENGTHS) do
+        if l == bars then return self.LENGTH_LABELS[i] .. " EACH" end
+    end
+    return bars .. " BARS EACH"
+end
+
+-- Each chord's length (ticks) through `name`, and one pass's length. The
+-- FEEL pattern repeats through the chords; 1/2-bar chords stay even.
+function Lane:chordLens(state, track, name, start)
     local p = self:progression(name)
-    local pat = self.RHYTHM_BARS[rhythm] or self.RHYTHM_BARS["ONE A BAR"]
+    local bars = self:lengthOf(state, track, name, start)
+    local pat = self.FEEL_PATTERN[state.feel] or self.FEEL_PATTERN.EVEN
+    if bars < 1 then pat = self.FEEL_PATTERN.EVEN end
     local lens, total = {}, 0
-    for i = 1, #p.dirs do
-        lens[i] = math_floor(pat[((i - 1) % #pat) + 1] * Looper.BAR_TICKS + 0.5)
+    for i = 1, (p and #p.dirs or 0) do
+        lens[i] = math_floor(pat[((i - 1) % #pat) + 1] * bars * Looper.BAR_TICKS + 0.5)
         total = total + lens[i]
     end
     return lens, total
 end
 
--- The GRID a rhythm sets: half bars when it has them, else a bar
-function Lane:rhythmGrid(rhythm)
-    for _, v in ipairs(self.RHYTHM_BARS[rhythm] or {}) do
-        if v % 1 ~= 0 then return 0.5 end
+-- The GRID a stamp sets: the longest box every chord length divides into
+function Lane:stampGrid(lens)
+    for i = #self.GRIDS, 1, -1 do
+        local unit = math_floor(self.GRIDS[i] * Looper.BAR_TICKS + 0.5)
+        local fits = true
+        for _, l in ipairs(lens) do
+            if l % unit ~= 0 then fits = false; break end
+        end
+        if fits then return self.GRIDS[i] end
     end
-    return 1
+    return self.GRIDS[1]
 end
 
-function Lane:rhythmLabel(rhythm)
-    return self.RHYTHM_LABELS[rhythm] or rhythm
-end
-
-function Lane:isEmpty(track)
-    return #chordEvents(track) == 0
-end
-
--- Where a stamp of `name` in `rhythm` goes: { { pos, len, dir } }, the bars
--- the lane grows to (or nil), and how many of the progression's chords fit.
--- An empty lane: from bar 1, repeated to fill the lane, which grows to the
--- smallest BARS one pass fits. Else one pass from the box under the
--- playhead (boxes of the GRID the rhythm sets), cut at the lane's end.
-function Lane:stampPlan(state, track, name, rhythm)
+-- Where a stamp of `name` goes: { { pos, len, dir, colour } } from
+-- Lane:stampStart to the lane's end, repeated to fill; the bars the lane
+-- grows to (or nil: only from bar 1, when one pass needs more bars); how many
+-- of the progression's chords fit; the start; the GRID it sets.
+function Lane:stampPlan(state, track, name)
     local p = self:progression(name)
-    local lens, pass = self:rhythmLens(name, rhythm)
+    if not p then return {}, nil, 0, 0, state.grid end
     local BAR = Looper.BAR_TICKS
     local laneT = Looper:getLaneTicks()
-    local empty = self:isEmpty(track)
-    local unit = math_floor(self:rhythmGrid(rhythm) * BAR + 0.5)
-    local start = empty and 0 or math_floor(Looper:lanePos() / unit) * unit
+    local start = self:stampStart(state, track)
+    local lens, pass = self:chordLens(state, track, name, start)
     local grow
-    if empty and pass > laneT then
+    if start == 0 and pass > laneT then
         for _, b in ipairs(self.BARS) do
             if b * BAR >= pass then grow = b; break end
         end
@@ -631,22 +705,66 @@ function Lane:stampPlan(state, track, name, rhythm)
     local out, pos, i = {}, start, 1
     while pos < endT do
         local k = ((i - 1) % #p.dirs) + 1
-        out[#out + 1] = { pos = pos, len = math_min(lens[k], endT - pos), dir = p.dirs[k] }
+        out[#out + 1] = { pos = pos, len = math_min(lens[k], endT - pos), dir = p.dirs[k],
+                          colour = p.colours and p.colours[k] or nil }
         pos = pos + lens[k]
         i = i + 1
-        if not empty and i > #p.dirs then break end
     end
-    return out, grow, math_min(#out, #p.dirs)
+    return out, grow, math_min(#out, #p.dirs), start, self:stampGrid(lens)
+end
+
+-- What a stamp of `name` does to the lane, in a few words
+function Lane:stampEffect(state, track, name)
+    local p = self:progression(name)
+    if not p then return "EMPTY: B MAKES ONE" end
+    local plan, grow, fit, start = self:stampPlan(state, track, name)
+    if grow then return "LANE GROWS TO " .. grow .. " BARS" end
+    local n = #p.dirs
+    if fit < n then return string.format("%d OF %d CHORDS FIT", fit, n) end
+    local where = start > 0 and (" FROM " .. self:posLabel(start)) or ""
+    local passes = #plan / n
+    if passes == 1 then return "FILLS ONCE" .. where end
+    if passes == 2 then return "PLAYS TWICE" .. where end
+    if passes % 1 == 0 then return "PLAYS " .. passes .. " TIMES" .. where end
+    return string.format("FILLS %d BARS", math_floor((Looper:getLaneTicks() - start) / Looper.BAR_TICKS + 0.5)) .. where
+end
+
+-- L1 / R1: one length shorter (-1) or longer (+1). Landing on the length
+-- AUTO would pick goes back to AUTO, so a new lane length still fits.
+function Lane:stepLength(state, track, delta)
+    local name = state.hover or state.picked
+    local start = self:stampStart(state, track)
+    local cur = self:lengthOf(state, track, name, start)
+    local i = 1
+    for k, l in ipairs(self.LENGTHS) do if l == cur then i = k end end
+    local j = math_max(1, math_min(#self.LENGTHS, i + delta))
+    if j == i then
+        Looper:showToast((delta < 0 and "SHORTEST: " or "LONGEST: ") .. self:lengthLabel(cur), "warn")
+        return
+    end
+    local v = self.LENGTHS[j]
+    state.length = (v == self:autoLength(state, track, name, start)) and "AUTO" or v
+    if state.hover then self:setHover(state, track, state.hover, true) end
+    local p = state.hover and self:progression(state.hover)
+    Looper:showToast(self:lengthLabel(v) .. (p and ("  -  " .. self:stampEffect(state, track, state.hover)) or ""), "blip")
 end
 
 function Lane:openList(state, track)
+    state.page = "STAMP"
     state.wheelOpen = true
     state.hover = nil
     state.preview = nil
+    state.confirm = nil
     state.flash.X = 1.0
 end
 
--- B in the list: stamp what it points at, then close
+function Lane:enterCustom(state, track)
+    self:closeWheel(state)
+    state.page = "CUSTOM"
+    state.flash.X = 1.0
+end
+
+-- B on the STAMP page: stamp what it points at (the list stays open)
 function Lane:stampList(state, track)
     local name = state.hover
     if not name then
@@ -654,56 +772,160 @@ function Lane:stampList(state, track)
         return
     end
     local p = self:progression(name)
-    local rhythm = state.rhythm
-    local plan, grow, fit = self:stampPlan(state, track, name, rhythm)
+    if not p then
+        self:enterCustom(state, track)
+        Looper:showToast(name .. " IS EMPTY: PLAY YOUR CHORDS, THEN X SAVES", "state")
+        return
+    end
+    local plan, grow, fit, start, grid = self:stampPlan(state, track, name)
+    local bars = self:lengthOf(state, track, name, start)
+    local effect = self:stampEffect(state, track, name)
     local running = Looper.playing
     local entry = self:pushEdit(track, "STAMP")
     entry.laneBars, entry.laneGrid = state.bars, state.grid
-    if grow then state.bars = grow end           -- an empty lane: nothing to repeat
-    state.grid = self:rhythmGrid(rhythm)
+    if grow then state.bars = grow end
+    state.grid = grid
     Looper:beginRecordingTake()
     local laneT = Looper:getLaneTicks()
-    local last = 0
+    local last = start
     for _, st in ipairs(plan) do
-        self:write(track, ChordKit:chordData(self:chordFor(state, st.dir)), st.pos, st.len, "X")
+        self:write(track, ChordKit:chordData(self:chordFor(state, st.dir, st.colour)), st.pos, st.len, "X")
         last = st.pos + st.len
     end
     state.picked = name
+    state.preview = nil                          -- the lane plays what was written
     state.flash.B = 1.0
     state.spice, state.spiceKey = {}, nil
-    self:closeWheel(state)
     if not running then
         Looper:seekLane(last % laneT)
-        self:previewChord(state, track, ChordKit:chordData(self:chordFor(state, p.dirs[1])))
+        self:previewChord(state, track, self:progressionChord(state, p, 1))
     end
-    local first = plan[1] and plan[1].pos or 0
-    local cut = (fit < #p.dirs) and string.format(" (%d OF %d FIT)", fit, #p.dirs) or ""
-    Looper:showToast(string.format("STAMPED %s: BARS %d-%d%s%s", self.MOODS[name] or name, barOf(first),
-        barOf(math_max(first, last - 1)), cut, grow and (" - LANE NOW " .. grow .. " BARS") or ""), "state")
+    Looper:showToast(string.format("STAMPED %s: BARS %d-%d, %s - %s", self.MOODS[name] or name, barOf(start),
+        barOf(math_max(start, last - 1)), self:lengthLabel(bars), effect), "state")
 end
 
-function Lane:updateList(state, track)
-    if Input.pressed.X then
-        self:closeWheel(state)
+-- ---------------------------------------------------------------------------
+-- CUSTOM -> SAVE: the lane's chords become C1-C8
+-- ---------------------------------------------------------------------------
+-- The lane's chords in order as { dir, colour }; a progression stamped more
+-- than once is kept as one pass
+function Lane:draft(track)
+    local out = {}
+    for _, ev in ipairs(chordEvents(track)) do
+        local dir = ev.chord.dirKey or ChordKit.DIR[ev.chord.roman]
+        if dir then out[#out + 1] = { dir = dir, colour = ev.chord.colour or "TRIAD" } end
+    end
+    local n = #out
+    for len = 1, n - 1 do
+        if n % len == 0 then
+            local same = true
+            for i = len + 1, n do
+                local a, b = out[i], out[((i - 1) % len) + 1]
+                if a.dir ~= b.dir or a.colour ~= b.colour then same = false; break end
+            end
+            if same then
+                for i = n, len + 1, -1 do out[i] = nil end
+                break
+            end
+        end
+    end
+    return out
+end
+
+-- X on CUSTOM: point at a slot to save the lane's chords (an empty lane
+-- goes back to STAMP)
+function Lane:enterSave(state, track)
+    local d = self:draft(track)
+    if #d == 0 then
+        self:openList(state, track)
+        Looper:showToast("NO CHORDS TO SAVE - BACK TO STAMP", "warn")
         return
     end
-    if Input.pressed.L1 or Input.pressed.R1 then
-        local i = 1
-        for k, r in ipairs(self.RHYTHMS) do if r == state.rhythm then i = k end end
-        i = ((i - 1 + (Input.pressed.L1 and -1 or 1)) % #self.RHYTHMS) + 1
-        state.rhythm = self.RHYTHMS[i]
-        if state.hover then self:setHover(state, track, state.hover, true) end
-        Looper:showToast("RHYTHM: " .. self:rhythmLabel(state.rhythm), "blip")
+    state.page = "SAVE"
+    state.wheelOpen = true
+    state.preview = nil
+    state.confirm = nil
+    state.hover = CustomProgs:firstEmpty() or CustomProgs.SLOTS[1]
+    state.flash.X = 1.0
+    Looper:showToast(string.format("SAVE %d CHORDS: POINT AT A SLOT, B SAVES", math_min(#d, CustomProgs.MAX_CHORDS)), "state")
+end
+
+-- B on SAVE: save to the slot pointed at (a used one needs B twice), then
+-- STAMP with it picked
+function Lane:saveDraft(state, track)
+    local slot = state.hover
+    if not slot then
+        Looper:showToast("POINT AT A SLOT WITH THE D-PAD FIRST", "warn")
+        return
     end
-    if Input.pressed.A then
-        state.wheelPage = (state.wheelPage % #self.WHEEL) + 1
-        self:setHover(state, track, nil)
-        Looper:showToast(string.format("MORE: PAGE %d OF %d", state.wheelPage, #self.WHEEL), "blip")
+    if CustomProgs:get(slot) and state.confirm ~= slot then
+        state.confirm = slot
+        Looper:showToast(slot .. " IS USED: B AGAIN REPLACES IT", "warn")
+        return
     end
+    local d = self:draft(track)
+    local cut = #d > CustomProgs.MAX_CHORDS
+    if not CustomProgs:set(slot, d) then
+        Looper:showToast("NOTHING TO SAVE", "warn")
+        return
+    end
+    state.page = "STAMP"
+    state.wheelOpen = true
+    state.wheelPage = #self.WHEEL + 1
+    state.picked = slot
+    state.flash.B = 1.0
+    self:setHover(state, track, slot, true)
+    Looper:showToast("SAVED AS " .. slot .. (cut and " (FIRST 8 CHORDS)" or "") .. " - B STAMPS IT", "state")
+end
+
+-- Y: clear the box under the playhead; held while running, each box it reaches
+function Lane:updateClear(state, track)
+    local _, _, box = self:boxAt(state, Looper:lanePos())
+    if Input.pressed.Y then
+        self:clearBox(state, track, box, true)
+        state.clearing = box
+    elseif Input.down.Y and state.clearing and Looper.playing then
+        if box ~= state.clearing then
+            self:clearBox(state, track, box, false)
+            state.clearing = box
+        end
+    elseif not Input.down.Y then
+        state.clearing = nil
+    end
+end
+
+-- The buttons on the STAMP and SAVE pages
+function Lane:updateList(state, track)
     local dir = Input:get8WayDirection()
     local name = dir ~= "NEUTRAL" and self:wheelPick(state, dir) or nil
+    if state.page == "SAVE" then
+        if Input.pressed.X then
+            self:openList(state, track)
+            Looper:showToast("NOT SAVED", "blip")
+            return
+        end
+        if Input.pressed.Y then
+            self:enterCustom(state, track)
+            return
+        end
+        if name then self:setHover(state, track, name) end
+        if Input.pressed.B then self:saveDraft(state, track) end
+        return
+    end
+    if Input.pressed.X then
+        self:enterCustom(state, track)
+        return
+    end
+    if Input.pressed.L1 then self:stepLength(state, track, -1) end
+    if Input.pressed.R1 then self:stepLength(state, track, 1) end
+    if Input.pressed.A then
+        state.wheelPage = (state.wheelPage % (#self.WHEEL + 1)) + 1
+        self:setHover(state, track, nil)
+        Looper:showToast("MORE: " .. (self.PAGE_NAMES[state.wheelPage] or ""), "blip")
+    end
     if name then self:setHover(state, track, name) end
     if Input.pressed.B then self:stampList(state, track) end
+    self:updateClear(state, track)
 end
 
 -- ---------------------------------------------------------------------------
@@ -811,12 +1033,13 @@ function Lane:updateInput(dt, state, track)
     -- while it is open
     if self.X_MODE == "LIST" then
         state.xOwned, state.xHeld = false, 0.0
-        if state.wheelOpen then
+        if state.page ~= "CUSTOM" then
+            if not state.wheelOpen then self:openList(state, track) end
             self:updateList(state, track)
             return
         end
         if Input.pressed.X then
-            self:openList(state, track)
+            self:enterSave(state, track)
             return
         end
     end
@@ -874,19 +1097,7 @@ function Lane:updateInput(dt, state, track)
     if Looper.playing then
         if Input.pressed.B then self:liveChange(state, track) end
     end
-    -- Y: clear the box under the playhead; held while running, each box it reaches
-    local _, _, box = self:boxAt(state, Looper:lanePos())
-    if Input.pressed.Y then
-        self:clearBox(state, track, box, true)
-        state.clearing = box
-    elseif Input.down.Y and state.clearing and Looper.playing then
-        if box ~= state.clearing then
-            self:clearBox(state, track, box, false)
-            state.clearing = box
-        end
-    elseif not Input.down.Y then
-        state.clearing = nil
-    end
+    self:updateClear(state, track)
     if not Looper.playing then
         if Input.pressed.B then self:stepWrite(state, track) end
         if Input.released.L1 and not state.L1used and not Input.down.R1 then self:step(state, -1) end
@@ -911,12 +1122,17 @@ function Lane:updateVisuals(dt, state, controlsBlocked, isActive)
         state.L1used, state.R1used = true, true
     end
     if not isActive then return end
+    if not controlsBlocked and self.X_MODE == "LIST" and state.page ~= "CUSTOM" and not state.wheelOpen then
+        self:openList(state)                     -- back on the lane: the STAMP page
+    end
     wheel = state.wheelOpen
 
     local dpad = self.VIEW.dpad
     local list = self.X_MODE == "LIST"
     for _, d in ipairs(DIRS) do dpad[d] = nil end
-    if wheel and list then
+    if wheel and list and self:onCustomPage(state) then
+        for d, slot in pairs(self.CUSTOM_PAGE) do dpad[d] = CustomProgs:get(slot) and slot or (slot .. " +") end
+    elseif wheel and list then
         local page = self.WHEEL[state.wheelPage] or self.WHEEL[1]
         for d, name in pairs(page) do dpad[d] = self.MOODS[name] or name end
     elseif wheel then
@@ -932,12 +1148,16 @@ function Lane:updateVisuals(dt, state, controlsBlocked, isActive)
     end
     local face = self.VIEW.face
     if list then
-        if wheel then
-            face.B, face.A, face.Y, face.X = "STAMP", "MORE", "", "CLOSE"
-            self.VIEW.l1, self.VIEW.r1, self.VIEW.both = "< RHYTHM", "RHYTHM >", nil
+        if wheel and state.page == "SAVE" then
+            face.B, face.A, face.Y, face.X = "SAVE", "", "BACK", "SKIP"
+            self.VIEW.l1, self.VIEW.r1, self.VIEW.both = "-", "-", nil
+            return
+        elseif wheel then
+            face.B, face.A, face.Y, face.X = "STAMP", "MORE", "CLEAR", "CUSTOM"
+            self.VIEW.l1, self.VIEW.r1, self.VIEW.both = "< SHORTER", "LONGER >", nil
             return
         end
-        face.B, face.A, face.Y, face.X = "CHORD", "COLOUR", "CLEAR", "PROGS"
+        face.B, face.A, face.Y, face.X = "CHORD", "COLOUR", "CLEAR", "SAVE"
     else
         face.B, face.A, face.Y, face.X = "WRITE", "COLOUR", "CLEAR", "STAMP"
     end
@@ -990,6 +1210,12 @@ end
 
 Lane.SOUND_ROW = 4
 
+-- The LENGTH row: AUTO, then Lane.LENGTHS
+local LENGTH_ROW, LENGTH_ROW_LABELS = { "AUTO" }, { "AUTO" }
+for i, l in ipairs(Lane.LENGTHS) do
+    LENGTH_ROW[i + 1], LENGTH_ROW_LABELS[i + 1] = l, Lane.LENGTH_LABELS[i]
+end
+
 function Lane:getSoundRows(state)
     local bars = {}
     for i, b in ipairs(self.BARS) do bars[i] = b .. " BARS" end
@@ -1003,6 +1229,8 @@ function Lane:getSoundRows(state)
         sound,
         listRow("COLOUR", "COLOUR", Theory.COLOURS, indexOf(Theory.COLOURS, state.colour), "CHORDS"),
         listRow("SPICE", "SPICE", ChordKit.SPICES, indexOf(ChordKit.SPICES, state.spiceLevel), "CHORDS"),
+        listRow("LENGTH", "LENGTH", LENGTH_ROW_LABELS, indexOf(LENGTH_ROW, state.length), "STAMP"),
+        listRow("FEEL", "FEEL", self.FEELS, indexOf(self.FEELS, state.feel), "STAMP"),
     }
 end
 
@@ -1037,6 +1265,10 @@ function Lane:cycleSetting(state, key, delta)
     elseif key == "SPICE" then
         state.spiceLevel = step(ChordKit.SPICES, state.spiceLevel, delta)
         state.spice, state.spiceKey = {}, nil
+    elseif key == "LENGTH" then
+        state.length = step(LENGTH_ROW, state.length, delta)
+    elseif key == "FEEL" then
+        state.feel = step(self.FEELS, state.feel, delta)
     end
 end
 
@@ -1089,7 +1321,11 @@ function Lane:spans(state, track)
 end
 
 function Lane:getDpadSubtitle(state)
-    if state.wheelOpen then return self.X_MODE == "LIST" and "PROGRESSIONS" or "PROGRESSION" end
+    if state.wheelOpen and self.X_MODE == "LIST" then
+        if state.page == "SAVE" then return "SAVE TO" end
+        return self.PAGE_NAMES[state.wheelPage] or "PROGRESSIONS"
+    end
+    if state.wheelOpen then return "PROGRESSION" end
     if Input.down.A then return "COLOUR" end
     return Looper.playing and "CHORD" or "CHORD (B WRITES)"
 end
@@ -1099,7 +1335,7 @@ end
 -- ---------------------------------------------------------------------------
 function Lane:saveState(state)
     return { bars = state.bars, grid = state.grid, colour = state.colour, spice = state.spiceLevel, patch = state.patch,
-             preview = state.previewStyle, picked = state.picked, rhythm = state.rhythm }
+             preview = state.previewStyle, picked = state.picked, length = state.length, feel = state.feel }
 end
 
 function Lane:loadState(state, data)
@@ -1122,8 +1358,12 @@ function Lane:loadState(state, data)
     for _, p in ipairs(ChordKit.PROGRESSIONS) do
         if data.picked == p.name then state.picked = p.name end
     end
-    for _, r in ipairs(self.RHYTHMS) do
-        if data.rhythm == r then state.rhythm = r end
+    if CustomProgs.isSlot(data.picked) then state.picked = data.picked end
+    for _, l in ipairs(LENGTH_ROW) do
+        if data.length == l then state.length = l end
+    end
+    for _, f in ipairs(self.FEELS) do
+        if data.feel == f then state.feel = f end
     end
     Patches.load(self, state, data.patch)
 end

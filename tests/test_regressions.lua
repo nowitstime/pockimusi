@@ -443,21 +443,21 @@ return {
         S:stopPregen()
     end },
 
-    { "Lane closes X wheel on track switch and ignores unowned X release", function()
+    { "Lane closes the progression list on track switch and ignores unowned X release", function()
         local M = H.loadMain()
         local L = M.Looper
         H.play(0.05)
         -- Go to Track C (5 = LANE)
         for _ = 1, 4 do H.tap("SELECT") end
         H.eq(L.activeTrack, L.LANE, "on Track C")
-        H.hold("X"); H.play(0.4)                   -- open wheel
+        H.play(0.05)                               -- the STAMP page is open
         H.hold("UP"); H.play(0.05)                 -- hover a progression
         local st = L.tracks[L.LANE].state
         H.truthy(st.wheelOpen and st.preview, "wheel open with preview")
         H.tap("SELECT")                            -- leave Track C while X still held
         H.falsy(st.wheelOpen, "wheel closed on track switch")
         H.eq(st.preview, nil, "preview cleared on track switch")
-        H.release("UP", "X"); H.play(0.05)
+        H.release("UP"); H.play(0.05)
         -- Return to Track C, open Transport page, press X there, release START then X: must not stamp
         for _ = 1, 4 do H.tap("SELECT") end
         local before = #L.tracks[L.LANE].events
