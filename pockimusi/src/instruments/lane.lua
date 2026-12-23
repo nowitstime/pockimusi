@@ -134,8 +134,6 @@ local Lane = {
     },
 }
 
-local ROMAN_LABELS = { NEUTRAL = "I", UP = "bVI", DOWN = "vi", LEFT = "IV", RIGHT = "V",
-                       UP_LEFT = "ii", UP_RIGHT = "iii", DOWN_LEFT = "bVII", DOWN_RIGHT = "iv" }
 local WHEEL_LABELS = { NEUTRAL = "PLAIN", UP = "7", UP_RIGHT = "9", RIGHT = "ADD9", UP_LEFT = "6",
                        LEFT = "SUS4", DOWN_LEFT = "SUS2", DOWN = "DIM", DOWN_RIGHT = "AUG" }
 local DIRS = { "NEUTRAL", "UP", "UP_RIGHT", "RIGHT", "DOWN_RIGHT", "DOWN", "DOWN_LEFT", "LEFT", "UP_LEFT" }
@@ -203,7 +201,7 @@ function Lane:progressionChords(state, name)
 end
 
 function Lane:numeral(chord)
-    return ChordKit:numeral(chord)
+    return Theory:numeral(chord)
 end
 
 -- One box (GRID row): its length in ticks, and its label
@@ -1144,7 +1142,7 @@ function Lane:updateVisuals(dt, state, controlsBlocked, isActive)
     elseif self.DPAD_NAMES then
         for _, d in ipairs(DIRS) do dpad[d] = Theory:chordName(self:chordFor(state, d)) end
     else
-        for k, v in pairs(ROMAN_LABELS) do dpad[k] = v end
+        for _, d in ipairs(DIRS) do dpad[d] = Theory:dirNumeral(d) end
     end
     local face = self.VIEW.face
     if list then

@@ -74,7 +74,13 @@ function Chrome:drawLaneView(def, state, track, col)
     elseif state.wheelOpen then
         local p = state.hover and def:progression(state.hover)
         big = p and p.name or "POINT AT ONE"
-        sub = p and table.concat(p.romans, " ") .. "  -  LET GO TO PICK" or "L1 / R1: MORE PROGRESSIONS"
+        if p then
+            local nums = {}
+            for i, d in ipairs(p.dirs) do nums[i] = Theory:dirNumeral(d) end
+            sub = table.concat(nums, " ") .. "  -  LET GO TO PICK"
+        else
+            sub = "L1 / R1: MORE PROGRESSIONS"
+        end
         bigCol = col
     elseif Input.down.A then
         big, sub, bigCol = "COLOUR", running and "THE CHORD PLAYING" or "THE CHORD BEHIND THE PLAYHEAD", col

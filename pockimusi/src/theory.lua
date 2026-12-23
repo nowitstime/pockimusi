@@ -54,9 +54,14 @@ end
 -- flat 5th), so followers play them too; the others change the voicing.
 Theory.COLOURS = { "TRIAD", "7TH", "9TH", "SUS4", "ADD9", "SUS2", "6TH", "AUG", "DIM" }
 
--- Name suffix for a chord with the given third, seventh and colour
-local function colourSuffix(colour, third, seventh)
+-- On a diminished chord (ii in minor, vi in Dorian, iii in Mixolydian)
+local DIM_SUFFIX = { TRIAD = "dim", ["7TH"] = "m7b5", ["9TH"] = "m9b5",
+                     ADD9 = "dim(add9)", ["6TH"] = "dim7", DIM = "dim" }
+
+-- Name suffix for a chord with the given third, fifth, seventh and colour
+local function colourSuffix(colour, third, fifth, seventh)
     local minor = (third == 3)
+    if minor and fifth == 6 and DIM_SUFFIX[colour] then return DIM_SUFFIX[colour] end
     if colour == "7TH" or colour == "9TH" then
         local n = (colour == "7TH") and "7" or "9"
         if minor then return (seventh == 11) and ("mMaj" .. n) or ("m" .. n) end
@@ -205,7 +210,7 @@ function Theory:getChordForDirection(dirKey, l1, r1, colour)
         }
     end
 
-    local suffix = colourSuffix(colour, thirdInterval, seventhInterval)
+    local suffix = colourSuffix(colour, thirdInterval, fifthInterval, seventhInterval)
     local res = {
         name = noteName .. suffix .. (isWide and " (WIDE)" or ""),
         roman = roman,
@@ -245,7 +250,50 @@ function Theory:chordName(chord)
     local rel = (chord.root or 0) % 12
     local abs = (key + rel) % 12
     local flat = FLAT_STEPS[rel] or (key == 5 and rel == 5)
-    return (flat and self.FLAT_NAMES or self.NOTE_NAMES)[abs + 1] .. (chord.suffix or "")
+    local suffix = chord.suffix or ""
+    if chord.third == 3 and chord.fifth == 6 then   -- songs saved before "dim" was named say "m"
+        suffix = colourSuffix(chord.colour or "TRIAD", 3, 6, chord.seventh)
+    end
+    return (flat and self.FLAT_NAMES or self.NOTE_NAMES)[abs + 1] .. suffix
+end
+
+-- Roman numerals for the current scale, by semitones above the key root.
+-- Minor keys count from the minor scale (A minor: i, III = C, VI = F,
+-- VII = G); Major and Mixolydian from the major one. Case follows the
+-- chord's own third, so "V" is major and "v" minor.
+local function degrees(list)
+    local out = {}
+    for i, up in ipairs(list) do
+        out[i - 1] = { major = up, minor = up:gsub("[IV]+", string.lower) }
+    end
+    return out
+end
+local MAJOR_DEGREES = degrees({ "I", "bII", "II", "bIII", "III", "IV", "bV", "V", "bVI", "VI", "bVII", "VII" })
+local DEGREES = {
+    MAJ = MAJOR_DEGREES,
+    MIX = MAJOR_DEGREES,
+    MIN = degrees({ "I", "bII", "II", "III", "#III", "IV", "bV", "V", "VI", "#VI", "VII", "#VII" }),
+    DOR = degrees({ "I", "bII", "II", "III", "#III", "IV", "bV", "V", "bVI", "VI", "VII", "#VII" }),
+}
+-- Short tags after a numeral ("V7", "IVsus4"), and those on a diminished chord
+local COLOUR_TAG = { TRIAD = "", ["7TH"] = "7", ["9TH"] = "9", SUS4 = "sus4", ADD9 = "add9",
+                     SUS2 = "sus2", ["6TH"] = "6", AUG = "+", DIM = "dim" }
+local DIM_TAG = { TRIAD = "dim", ["7TH"] = "7b5", ["9TH"] = "9b5", ADD9 = "dimadd9", ["6TH"] = "dim7" }
+
+-- "V7", "vi", "IV+", "iidim": a chord (key-relative data as above) as a
+-- numeral in the current scale. `chord.roman` is not this: it names the
+-- chord's place on the D-pad and stays the same in every scale.
+function Theory:numeral(chord)
+    local colour = chord.colour or "TRIAD"
+    local minor = (chord.third == 3)
+    local d = DEGREES[self.SCALES[self.scaleIndex].name][(chord.root or 0) % 12]
+    local tag = (minor and chord.fifth == 6 and DIM_TAG[colour]) or COLOUR_TAG[colour] or ""
+    return (minor and d.minor or d.major) .. tag
+end
+
+-- The numeral of a D-pad direction's plain chord
+function Theory:dirNumeral(dirKey)
+    return self:numeral(self:getChordForDirection(dirKey, false, false))
 end
 
 -- Chord-follow (SPEC §5): the pitch of a D-pad degree played over `chord`

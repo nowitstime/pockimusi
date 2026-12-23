@@ -42,7 +42,7 @@ function Chrome:drawInstrumentVisualizer(def, state, track, col, t)
         love.graphics.setFont(self.fontSmall)
         self:setColor(col)
         local octStr = chord.isWide and "WIDE OPEN" or (chord.octShift < 0 and "OCT -1" or (chord.octShift > 0 and "OCT +1" or "OCT 0"))
-        local sub = string.format("%s  -  %s  -  %s", chord.roman, octStr, chord.colour or "TRIAD")
+        local sub = string.format("%s  -  %s  -  %s", Theory:numeral(chord), octStr, chord.colour or "TRIAD")
         if state.follow then sub = sub .. "  -  FOLLOW" end
         local patch = def:getPatch(state)
         if patch and patch.id ~= def.DEFAULT_PATCH then sub = sub .. "  -  " .. patch.label end

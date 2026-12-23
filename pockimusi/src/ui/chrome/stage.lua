@@ -404,6 +404,8 @@ function Chrome:getControlLabels(def, state, mode)
     return dpadLabels, faceLabels, flashMap, activeMap
 end
 
+local CHORD_DIRS = { "NEUTRAL", "UP", "UP_RIGHT", "RIGHT", "DOWN_RIGHT", "DOWN", "DOWN_LEFT", "LEFT", "UP_LEFT" }
+
 -- The play surface's labels: those of the instrument's stage view, with the
 -- instrument's own VIEW.dpad / VIEW.face in their place where it has them
 function Chrome:getInstrumentLabels(def, state)
@@ -423,8 +425,11 @@ function Chrome:getInstrumentLabels(def, state)
         end
         flashMap = state.padFlash
     elseif kind == "harp" then
-        dpadLabels = { NEUTRAL = "I", UP = "bVI", DOWN = "vi", LEFT = "IV", RIGHT = "V", UP_LEFT = "ii", UP_RIGHT = "iii", DOWN_LEFT = "bVII", DOWN_RIGHT = "IVm" }
-        if state.follow then dpadLabels = { NEUTRAL = "FOLLOW" } end
+        if state.follow then
+            dpadLabels = { NEUTRAL = "FOLLOW" }
+        else
+            for _, d in ipairs(CHORD_DIRS) do dpadLabels[d] = Theory:dirNumeral(d) end
+        end
         local chord = state.currentChord or Theory:getChordForDirection("NEUTRAL", false, false, state.colour)
         local n = chord.notes
         faceLabels = {

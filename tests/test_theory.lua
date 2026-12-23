@@ -52,6 +52,50 @@ return {
         H.eq(notes(c), "0 3 7 12", "notes")
     end },
 
+    { "numerals follow the scale: plain chords on every D-pad direction", function()
+        local T = H.fresh().Theory
+        local dirs = { "NEUTRAL", "UP_LEFT", "UP_RIGHT", "LEFT", "RIGHT", "DOWN", "DOWN_LEFT", "UP", "DOWN_RIGHT" }
+        local expect = {
+            MAJ = "I ii iii IV V vi bVII bVI iv",
+            MIN = "i iidim III iv v VI VII VI iv",
+            DOR = "i ii III IV v vidim VII bVI iv",
+            MIX = "I ii iiidim IV v vi bVII bVI iv",
+        }
+        for s, scale in ipairs(T.SCALES) do
+            for _, root in ipairs({ 1, 10 }) do
+                T.rootIndex, T.scaleIndex = root, s
+                local out = {}
+                for i, d in ipairs(dirs) do out[i] = T:dirNumeral(d) end
+                H.eq(table.concat(out, " "), expect[scale.name], scale.name)
+            end
+        end
+    end },
+
+    { "numerals: colours, and a chord kept through a scale change", function()
+        local T = H.fresh().Theory
+        local function num(dir, colour) return T:numeral(T:getChordForDirection(dir, false, false, colour)) end
+        H.eq(num("RIGHT", "7TH"), "V7", "V7")
+        H.eq(num("LEFT", "SUS4"), "IVsus4", "IVsus4")
+        H.eq(num("RIGHT", "AUG"), "V+", "V+")
+        local c, am = T:getChordForDirection("NEUTRAL"), T:getChordForDirection("DOWN")
+        T.scaleIndex = 2
+        H.eq(T:numeral(c), "I", "a C major chord in C minor is still major")
+        H.eq(T:numeral(am), "#vi", "Am in C minor")
+        H.eq(num("RIGHT", "7TH"), "v7", "v7 in minor")
+        H.eq(num("RIGHT", "AUG"), "V+", "AUG makes it major")
+        H.eq(num("UP_LEFT", "7TH"), "ii7b5", "half-diminished")
+    end },
+
+    { "the ii of a minor key is named diminished, in old songs too", function()
+        local T = H.fresh().Theory
+        T.rootIndex, T.scaleIndex = 10, 2      -- A minor
+        local c = T:getChordForDirection("UP_LEFT", false, false)
+        H.eq(c.name, "Bdim", "name")
+        H.eq(notes(c), "11 14 17 23", "notes B D F B")
+        H.eq(T:getChordForDirection("UP_LEFT", false, false, "7TH").name, "Bm7b5", "7th")
+        H.eq(T:chordName({ root = 2, third = 3, fifth = 6, seventh = 10, colour = "TRIAD", suffix = "m" }), "Bdim", "saved as Bm")
+    end },
+
     { "key change transposes chords", function()
         local T = H.fresh().Theory
         T.rootIndex = 3            -- D

@@ -47,9 +47,8 @@ local ChordKit = {
         NEUTRAL = "TRIAD", UP = "7TH", UP_RIGHT = "9TH", RIGHT = "ADD9", UP_LEFT = "6TH",
         LEFT = "SUS4", DOWN_LEFT = "SUS2", DOWN = "DIM", DOWN_RIGHT = "AUG",
     },
-    -- Short tags after a roman numeral ("V7", "IVsus4")
-    COLOUR_TAG = { TRIAD = "", ["7TH"] = "7", ["9TH"] = "9", SUS4 = "sus4", ADD9 = "add9",
-                   SUS2 = "sus2", ["6TH"] = "6", AUG = "+", DIM = "dim" },
+    -- The D-pad's chords as fixed names (Lane.MOVES is keyed by them). What
+    -- the screen shows is Theory:numeral, which follows the scale.
     ROMAN_LABELS = { NEUTRAL = "I", UP = "bVI", DOWN = "vi", LEFT = "IV", RIGHT = "V",
                      UP_LEFT = "ii", UP_RIGHT = "iii", DOWN_LEFT = "bVII", DOWN_RIGHT = "iv" },
 
@@ -73,13 +72,6 @@ function ChordKit:recolour(chord, colour)
     local data = self:chordData(Theory:getChordForDirection(dir, false, false, colour))
     data.key = chord.key
     return data
-end
-
--- "V7", "vi", "IV+": a chord as a numeral with its colour
-function ChordKit:numeral(chord)
-    local dir = chord.dirKey or DIR[chord.roman]
-    local roman = (dir and self.ROMAN_LABELS[dir]) or chord.roman or "?"
-    return roman .. (self.COLOUR_TAG[chord.colour or "TRIAD"] or "")
 end
 
 -- ---------------------------------------------------------------------------
