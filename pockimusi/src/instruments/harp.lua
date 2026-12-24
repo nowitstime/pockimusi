@@ -87,6 +87,7 @@ function Harp:followedChord(state, chord, l1, r1)
     for i = 1, #notes do notes[i] = notes[i] + oct end
     while #notes < 4 do notes[#notes + 1] = notes[#notes - 2] + 12 end
     return { name = Theory:chordName(chord), roman = chord.roman or "?", colour = chord.colour or "TRIAD",
+             root = chord.root, third = chord.third, fifth = chord.fifth,
              notes = notes, octShift = oct, isWide = false, followed = true }
 end
 

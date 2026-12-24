@@ -36,6 +36,8 @@ COLOUR, DELETE and STAMP are edits: they work without recording, and each press 
 
 All built from the nine D-pad chords, so any of them can be played by hand too.
 
+The numerals below are for a major key. On screen they follow the scale (`Theory:numeral`): in A minor, POP reads i v VI iv.
+
 | Name | Chords | Known as |
 | :-- | :-- | :-- |
 | POP | I V vi IV | the four-chord pop song |

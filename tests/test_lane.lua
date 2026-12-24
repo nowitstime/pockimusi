@@ -498,6 +498,10 @@ return {
         def.DPAD_NAMES = false
         H.play(0.05)
         H.eq(def.VIEW.dpad.UP, "bVI", "CHORDS: D-PAD NUMERALS")
+        M.Theory.rootIndex, M.Theory.scaleIndex = 10, 2     -- A minor
+        H.play(0.05)
+        H.eq(def.VIEW.dpad.NEUTRAL, "i", "Am is i in A minor")
+        H.eq(def.VIEW.dpad.DOWN, "VI", "F is VI in A minor")
     end },
 
     { "every view and switch draws: ORBIT, GRID, CLASSIC; list open; long lanes", function()
