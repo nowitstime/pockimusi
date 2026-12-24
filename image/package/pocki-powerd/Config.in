@@ -2,6 +2,7 @@ config BR2_PACKAGE_POCKI_POWERD
 	bool "pocki-powerd"
 	select BR2_PACKAGE_ALSA_LIB
 	select BR2_PACKAGE_ALSA_LIB_MIXER
+	select BR2_PACKAGE_ZLIB
 	help
 	  Power key, volume and brightness keys (with an on-screen
 	  pop-up state file), headphone switching and low-battery

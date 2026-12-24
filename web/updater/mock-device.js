@@ -1,6 +1,6 @@
 // Demo mode for the updater page (index.html?mock): a pretend RG35XX Plus in
 // the browser. It speaks pocki-usbd's protocol (HELLO LIST GET PUT DEL COMMIT
-// ABORT, image/package/pocki-powerd/src/pocki-usbd.c) over a fake Web Serial
+// ABORT TIME SHOT PRESS EVENTS REBOOT POWEROFF, image/package/pocki-powerd/src/pocki-usbd.c) over a fake Web Serial
 // port, with an in-memory POCKIMUSI drive seeded below. Used for trying the
 // page without a handheld and for screenshots; nothing reaches a real device.
 "use strict";
@@ -90,8 +90,31 @@
     return (b) => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = t[(c ^ b[i]) & 0xff] ^ (c >>> 8); return ((c ^ 0xffffffff) >>> 0).toString(16).padStart(8, "0"); };
   })();
 
+  // Two days of battery history: played down, asleep overnight, charged, off
+  {
+    const rows = [];
+    let t = now - 2 * 86400, up = 30, pct = 92;
+    const row = (st, ev) => rows.push([t, Math.round(up), Math.round(pct), Math.round(3300 + pct * 8.5), st === "Charging" ? 900 : ev === "wake" ? -20 : -380, st, ev].join(","));
+    const go = (min, perHour, st) => { for (let m = 0; m < min; m += 5) { t += 300; up += 300; pct = Math.max(4, Math.min(100, pct + perHour / 12)); row(st, "sample"); } };
+    row("Discharging", "boot"); go(200, -13, "Discharging"); row("Discharging", "sleep");
+    t += 9 * 3600; up += 9 * 3600; pct -= 5; row("Discharging", "wake"); go(100, -13, "Discharging");
+    go(80, 45, "Charging"); row("Discharging", "off");
+    t += 6 * 3600; up = 30; row("Discharging", "boot"); go(150, -12, "Discharging"); row("Discharging", "off");
+    t = now - 5400; up = 30; pct = 82; row("Discharging", "boot"); go(85, -3, "Discharging");
+    put("logs/battery.csv", rows.join("\n") + "\n");
+  }
+
+  async function mockScreen(pressed) {
+    const c = Object.assign(document.createElement("canvas"), { width: 640, height: 480 }), g = c.getContext("2d");
+    g.fillStyle = "#13121b"; g.fillRect(0, 0, 640, 480);
+    g.fillStyle = "#8f7bff"; g.font = "bold 44px system-ui"; g.textAlign = "center"; g.fillText("Pretend screen", 320, 225);
+    g.fillStyle = "#9799ad"; g.font = "20px system-ui"; g.fillText(`${new Date().toLocaleTimeString()} · last press: ${pressed}`, 320, 265);
+    const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+
   class MockPort {
-    constructor() { this.ops = []; this.payload = null; this.inbuf = new Uint8Array(0); this.battery = 78; }
+    constructor() { this.ops = []; this.payload = null; this.inbuf = new Uint8Array(0); this.battery = 78; this.events = false; this.clockOff = -5400; this.pressed = "nothing yet"; }
     getInfo() { return { usbVendorId: 0x1d6b, usbProductId: 0x0104 }; }
     async open() {
       this.readable = new ReadableStream({ start: (c) => { this.ctl = c; } });
@@ -133,7 +156,8 @@
       const [cmd, ...rest] = line.split(" "); const arg = rest.join(" ");
       if (cmd === "HELLO") {
         const l = fs.get("Pockimusi.love");
-        return this.say(`OK pockimusi-usb 1 love=${l ? `${l.bytes.length}:${l.mtime}` : "builtin"} battery=${this.battery}`);
+        this.events = false;
+        return this.say(`OK pockimusi-usb 1 love=${l ? `${l.bytes.length}:${l.mtime}` : "builtin"} battery=${this.battery} features=time,shot,press,events,power`);
       }
       if (cmd === "LIST") {
         if (arg && arg !== "." && !safe(arg)) return this.say("ERR bad path");
@@ -178,6 +202,28 @@
         this.ops = this.ops.filter((o) => o.path !== arg); this.ops.push({ path: arg, del: true });
         return this.say("OK");
       }
+      if (cmd === "TIME") {
+        if (arg) this.clockOff = +arg - Date.now() / 1000;
+        const t = Math.floor(Date.now() / 1000 + this.clockOff);
+        return this.say(`OK ${t} rtc=${t}`);
+      }
+      if (cmd === "SHOT") {
+        mockScreen(this.pressed).then((png) => { this.say(`OK ${png.length} ${crc32(png)}`); this.ctl.enqueue(png); });
+        return;
+      }
+      if (cmd === "EVENTS") { this.events = arg === "ON"; return this.say("OK"); }
+      if (cmd === "PRESS") {
+        const [names, ms = 80] = rest, t = Math.round(performance.now());
+        this.pressed = names;
+        setTimeout(() => {
+          this.say("OK");
+          if (!this.events) return;
+          this.say(...names.split("+").map((n) => `!KEY ${n} 1 ${t}`));
+          setTimeout(() => this.say(...names.split("+").map((n) => `!KEY ${n} 0 ${t + +ms}`)), 150);
+        }, +ms);
+        return;
+      }
+      if (cmd === "REBOOT" || cmd === "POWEROFF") return this.say("OK");
       if (cmd === "ABORT") { this.ops = []; return this.say("OK"); }
       if (cmd === "COMMIT") {
         let done = 0;
