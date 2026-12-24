@@ -7,13 +7,13 @@
 POCKI_POWERD_SITE = $(BR2_EXTERNAL_POCKIMUSI_PATH)/package/pocki-powerd/src
 POCKI_POWERD_SITE_METHOD = local
 POCKI_POWERD_LICENSE = Apache-2.0
-POCKI_POWERD_DEPENDENCIES = alsa-lib
+POCKI_POWERD_DEPENDENCIES = alsa-lib zlib
 
 define POCKI_POWERD_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -Wall -Wextra -O2 \
 		-o $(@D)/pocki-powerd $(@D)/pocki-powerd.c -lasound
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -Wall -Wextra -O2 \
-		-o $(@D)/pocki-usbd $(@D)/pocki-usbd.c
+		-o $(@D)/pocki-usbd $(@D)/pocki-usbd.c $(@D)/shot.c -lz
 endef
 
 define POCKI_POWERD_INSTALL_TARGET_CMDS

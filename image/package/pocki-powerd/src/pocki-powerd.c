@@ -21,6 +21,12 @@
  * on-screen pop-up: seq, kind (volume|brightness), value, max, muted, output
  * (speaker|headphones|usb). Plugging headphones in or out pops up the new level.
  *
+ * Battery history: a line in <data>/logs/battery.csv every 5 minutes and at
+ * every change (see log_battery), which the web updater graphs.
+ *
+ * SIGUSR1 (pocki-usbd's POWEROFF and REBOOT) turns off like the power key; with
+ * /run/pocki-reboot there, PID 1 restarts the device instead.
+ *
  * Levels are kept in <data>/conf/system.txt and restored at start:
  *   volume=22                    speaker
  *   volume_headphones=12         3.5 mm jack (the jack can't tell headphones
@@ -51,6 +57,7 @@
 #include <fcntl.h>
 #include <linux/input.h>
 #include <linux/reboot.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -76,6 +83,8 @@
 #define IDLE_DIM_BRIGHTNESS 10      /* percent while dimmed */
 #define SLEEP_AUTO_OFF_SEC 1800LL   /* auto-poweroff after 30 min in s2idle */
 #define BATTERY_POLL_MS 30000LL     /* battery check cadence */
+#define BATTERY_LOG_MS 300000LL     /* battery history: a line at least this often */
+#define BATTERY_LOG_MAX (128 * 1024) /* bytes; a longer file loses its older half */
 #define LOG_PERSIST_MS 60000LL      /* copy changed live logs to the card */
 #define SAVE_DEBOUNCE_MS 3000LL     /* coalesce rapid vol/brightness writes */
 #define USB_SETTLE_MS 1000LL        /* follow-up scan after /dev/snd event */
@@ -122,6 +131,7 @@ static long long woke_at_ms;         /* last s2idle resume (debounce bouncy powe
 static long long last_change_ms;     /* last vol/brightness change (for save debounce) */
 static long long last_battery_ms;    /* last battery check */
 static long long last_log_copy_ms;   /* last copy of /run/logs to the card */
+static long long started_ms;         /* when this daemon started */
 static long long usb_settle_at;      /* deferred USB card re-check, or 0 */
 
 static long long now_ms(void)
@@ -595,6 +605,96 @@ static pid_t find_love(void)
 	return find_proc("love");
 }
 
+/* One line of battery history, straight onto the card (the kernel writes it
+ * out with the rest within a minute):
+ *
+ *   time,uptime,percent,mV,mA,status,event
+ *
+ * time is Unix time by the device's clock, uptime counts seconds including
+ * sleep, status is the kernel's (Charging, Discharging, Full, Not charging),
+ * event is boot, sample, sleep, wake or off. mA is empty if there's no gauge
+ * for it. Not a .txt, so pocki-init doesn't move it aside at every start. */
+static int logged_pct = -1;
+static char logged_status[32];
+static long long logged_ms;
+
+static void log_battery(const char *event)
+{
+	char path[512], status[32], ma[16] = "";
+	int pct = read_int(BATTERY "/capacity", -1);
+	long long uv = read_ll(BATTERY "/voltage_now", 0);
+	long long ua = read_ll(BATTERY "/current_now", LLONG_MIN);
+	FILE *f;
+	if (pct < 0)
+		return;
+	read_str(BATTERY "/status", status, sizeof(status));
+	if (ua != LLONG_MIN)
+		snprintf(ma, sizeof(ma), "%d", (int)(ua / 1000));
+	snprintf(path, sizeof(path), "%s/logs/battery.csv", data_dir);
+	f = fopen(path, "ae");
+	if (!f)
+		return;
+	fprintf(f, "%lld,%lld,%d,%lld,%s,%s,%s\n", (long long)time(NULL), boottime_sec(),
+		pct, uv / 1000, ma, status, event);
+	fclose(f);
+	logged_pct = pct;
+	snprintf(logged_status, sizeof(logged_status), "%s", status);
+	logged_ms = now_ms();
+}
+
+/* Keep the newer half of a history that has grown too long (about a month of
+ * all-day use) */
+static void trim_battery_log(void)
+{
+	char path[512], tmp[520], *buf, *start;
+	struct stat st;
+	size_t n;
+	FILE *f;
+	snprintf(path, sizeof(path), "%s/logs/battery.csv", data_dir);
+	if (stat(path, &st) != 0 || st.st_size <= BATTERY_LOG_MAX)
+		return;
+	buf = malloc(BATTERY_LOG_MAX / 2 + 1);
+	f = fopen(path, "re");
+	if (!buf || !f || fseek(f, -(BATTERY_LOG_MAX / 2), SEEK_END) != 0) {
+		if (f)
+			fclose(f);
+		free(buf);
+		return;
+	}
+	n = fread(buf, 1, BATTERY_LOG_MAX / 2, f);
+	fclose(f);
+	buf[n] = 0;
+	start = strchr(buf, '\n');   /* the first line is probably cut */
+	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+	f = start ? fopen(tmp, "we") : NULL;
+	if (f) {
+		int ok = fputs(start + 1, f) >= 0;
+		ok &= fflush(f) == 0 && fsync(fileno(f)) == 0;
+		ok &= fclose(f) == 0;
+		if (!ok || rename(tmp, path) != 0)
+			unlink(tmp);
+	}
+	free(buf);
+}
+
+/* With every battery check; the first one is right at power-on, where it would
+ * only hold up the launch */
+static void battery_history(void)
+{
+	char status[32];
+	if (!logged_ms) {
+		if (now_ms() - started_ms < BATTERY_POLL_MS / 2)
+			return;
+		trim_battery_log();
+		log_battery("boot");
+		return;
+	}
+	read_str(BATTERY "/status", status, sizeof(status));
+	if (now_ms() - logged_ms >= BATTERY_LOG_MS || strcmp(status, logged_status) != 0 ||
+	    read_int(BATTERY "/capacity", -1) != logged_pct)
+		log_battery("sample");
+}
+
 /* Live logs sit in tmpfs (/run/logs, see pocki-init). Copy them to the data
  * partition (only the files that changed since the last copy) and fsync them,
  * so a hard freeze or a hang in sleep still leaves the last minute of logs on
@@ -650,6 +750,7 @@ static void shutdown_now(const char *why)
 	if (fd >= 0)
 		close(fd);
 	save_settings();
+	log_battery("off");
 	/* If the web updater is mid-COMMIT, wait for /run/pocki-hold to clear
 	 * before stopping daemons or cutting power. */
 	for (i = 0; i < 300 && access("/run/pocki-hold", F_OK) == 0; i++)
@@ -688,7 +789,8 @@ static void shutdown_now(const char *why)
 			if (umount(data_dir) != 0)
 				mount(NULL, data_dir, NULL, MS_REMOUNT | MS_RDONLY, NULL);
 		}
-		reboot(LINUX_REBOOT_CMD_POWER_OFF);
+		reboot(access("/run/pocki-reboot", F_OK) == 0 ? LINUX_REBOOT_CMD_RESTART
+							      : LINUX_REBOOT_CMD_POWER_OFF);
 		_exit(0);
 	}
 	kill(love, SIGTERM);
@@ -789,6 +891,7 @@ static void enter_sleep(void)
 	fprintf(stderr, "pocki-powerd: entering s2idle sleep\n");
 	fflush(stderr);
 	save_settings();
+	log_battery("sleep");
 	copy_live_logs();   /* a hang in sleep or resume still leaves these */
 	sync();
 	write_str("/sys/power/pm_async", "0\n");
@@ -825,6 +928,7 @@ static void enter_sleep(void)
 		fprintf(stderr, "pocki-powerd: sleep alarm on external power, sleeping again\n");
 	}
 
+	log_battery("wake");
 	fprintf(stderr, "pocki-powerd: woke after %lld s\n", t_after - t_before);
 	fflush(stderr);
 	last_log_copy_ms = 0;   /* copy on the next loop, with the wake line */
@@ -927,9 +1031,19 @@ static int next_timeout(void)
 	return due > now ? (int)(due - now) : 0;
 }
 
+static volatile sig_atomic_t off_requested;
+
+static void on_sigusr1(int sig)
+{
+	(void)sig;
+	off_requested = 1;
+}
+
 static void run_timers(void)
 {
 	long long now = now_ms();
+	if (off_requested)
+		shutdown_now("asked over USB");
 	if (power_down_at && now - power_down_at >= POWER_HOLD_MS)
 		shutdown_now("power key");
 	if (sleep_requested) {
@@ -954,6 +1068,7 @@ static void run_timers(void)
 	if ((now - last_battery_ms) >= BATTERY_POLL_MS) {
 		last_battery_ms = now;
 		check_battery();
+		battery_history();
 	}
 	if ((now - last_log_copy_ms) >= LOG_PERSIST_MS) {
 		last_log_copy_ms = now;
@@ -1019,6 +1134,7 @@ int main(int argc, char **argv)
 	struct pollfd fds[MAX_DEV];
 	int n = 0, i;
 	int snd_idx = -1;
+	sigset_t block, waiting;
 	DIR *d;
 	struct dirent *e;
 
@@ -1029,8 +1145,15 @@ int main(int argc, char **argv)
 	if (argc > 1)
 		data_dir = argv[1];
 	signal(SIGCHLD, SIG_DFL);
+	/* only let SIGUSR1 in while waiting in ppoll(), so it can't slip in just
+	 * before the wait and go unnoticed until the next timer */
+	signal(SIGUSR1, on_sigusr1);
+	sigemptyset(&block);
+	sigaddset(&block, SIGUSR1);
+	sigprocmask(SIG_BLOCK, &block, &waiting);
+	sigdelset(&waiting, SIGUSR1);
 
-	last_activity_ms = now_ms();
+	started_ms = last_activity_ms = now_ms();
 	last_battery_ms = last_activity_ms - BATTERY_POLL_MS;
 	/* first copy 20 s in, once pocki-init has written boot.txt */
 	last_log_copy_ms = last_activity_ms - LOG_PERSIST_MS + 20000;
@@ -1083,7 +1206,9 @@ int main(int argc, char **argv)
 	started = 1;
 
 	for (;;) {
-		int r = poll(fds, n, next_timeout());
+		int ms = next_timeout();
+		struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
+		int r = ppoll(fds, n, &ts, &waiting);
 		if (r < 0 && errno != EINTR)
 			break;
 		for (i = 0; r > 0 && i < n; i++) {

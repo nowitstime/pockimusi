@@ -5,9 +5,12 @@
  * Usage: pocki-usbd <data dir>      (the POCKIMUSI partition)
  *
  * Text commands, one per line; every reply line starts OK or ERR. Paths are
- * relative to the data dir: no "..", no leading "/".
+ * relative to the data dir: no "..", no leading "/". tools/pocki_usb.py is a
+ * client for scripts, web/updater the one for people.
  *
  *   HELLO                  OK pockimusi-usb 1 love=<size>:<mtime> battery=<pct>
+ *                          features=<list>. Also starts a session: EVENTS
+ *                          off, every held button up
  *   LIST <dir>             OK, then "F <size> <mtime> <name>" or
  *                          "D 0 <mtime> <name>" lines, then END
  *   GET <path>             OK <size> <crc32>, then <size> raw bytes
@@ -21,6 +24,31 @@
  *                          then let pocki-init start the game again. OK <n>
  *   ABORT                  forget pending PUTs and DELs. OK
  *
+ * Features (HELLO lists the ones this build has):
+ *   time   TIME            OK <unix time> rtc=<unix time, or none>
+ *          TIME <unix time>
+ *                          set the clock, and the RTC that keeps it while the
+ *                          device is off. Same reply, read back
+ *   shot   SHOT            OK <size> <crc32>, then <size> bytes of PNG: what
+ *                          is on the screen
+ *   press  PRESS <buttons> [ms]
+ *                          press, hold for ms (80, up to 3000), let go. OK
+ *                          once they're up. "L1+A" presses both at once
+ *          DOWN <buttons>  press and keep holding. OK. Everything still held
+ *          UP <buttons>    is let go after 10 s without a command
+ *   events EVENTS ON|OFF   OK, and while on, a line for every button change:
+ *                          "!KEY <button> <1 down, 0 up> <uptime ms>"
+ *   power  REBOOT          OK, then the game saves and quits as with the power
+ *          POWEROFF        key, and the device restarts or turns off
+ *
+ * Buttons: UP DOWN LEFT RIGHT A B X Y L1 R1 L2 R2 SELECT START MENU VOLUP
+ * VOLDOWN, and POWER in !KEY lines only. They go in and come out at the input
+ * devices, so the game and pocki-powerd can't tell a PRESS from a finger.
+ *
+ * Lines starting with "!" aren't replies. They only come between a reply and
+ * the next command being read, never inside a reply or its bytes; a client
+ * skips them when it looks for a reply.
+ *
  * The game is stopped before anything is moved, so its save-on-quit can't
  * overwrite a save that was just restored, and a half-sent file is never
  * loaded. While no cable is in, it sleeps in read().
@@ -29,6 +57,8 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/input.h>
+#include <linux/rtc.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -36,16 +66,26 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "shot.h"
 
 #define TTY "/dev/ttyGS0"
 #define INCOMING ".incoming"
 #define MAX_OPS 64
 #define MAX_PUT (64L * 1024 * 1024)
 #define PAYLOAD_TIMEOUT_MS 10000
+#define RTC "/dev/rtc0"         /* the PCF8563 (kernel patch 20156) */
+#define TIME_MIN 1767225600LL   /* 2026-01-01: anything earlier is a mistake */
+#define TIME_MAX 4102444800LL   /* 2100-01-01: the PCF8563 has a 2-digit year */
+#define PRESS_MS 80
+#define PRESS_MAX_MS 3000
+#define HOLD_MAX_MS 10000
 
 static const char *data_dir = "/mnt/POCKIMUSI";
 static int fd = -1;
@@ -197,13 +237,186 @@ static ssize_t fill(int timeout_ms)
 	}
 }
 
+/* ---- buttons ---------------------------------------------------------------- */
+enum { PAD, VOLUME, POWER, N_INPUTS };
+static const char *const input_names[N_INPUTS] = {
+	"gpio-keys-gamepad", "gpio-keys-volume", "axp20x-pek",
+};
+static int input_fd[N_INPUTS] = { -1, -1, -1 };
+
+/* By what the game calls them (and what's printed on the case). The device
+ * tree has X and Y the other way round: BTN_WEST is the top button, X. See
+ * SDL_GAMECONTROLLERCONFIG in pocki-init and GAMEPAD_MAP in src/input.lua. */
+static struct button {
+	const char *name;
+	int code;
+	int input;
+	int held;      /* by DOWN */
+} buttons[] = {
+	{ "UP", BTN_DPAD_UP, PAD, 0 },       { "DOWN", BTN_DPAD_DOWN, PAD, 0 },
+	{ "LEFT", BTN_DPAD_LEFT, PAD, 0 },   { "RIGHT", BTN_DPAD_RIGHT, PAD, 0 },
+	{ "A", BTN_EAST, PAD, 0 },           { "B", BTN_SOUTH, PAD, 0 },
+	{ "X", BTN_WEST, PAD, 0 },           { "Y", BTN_NORTH, PAD, 0 },
+	{ "L1", BTN_TL, PAD, 0 },            { "R1", BTN_TR, PAD, 0 },
+	{ "L2", BTN_TL2, PAD, 0 },           { "R2", BTN_TR2, PAD, 0 },
+	{ "SELECT", BTN_SELECT, PAD, 0 },    { "START", BTN_START, PAD, 0 },
+	{ "MENU", BTN_MODE, PAD, 0 },
+	{ "VOLUP", KEY_VOLUMEUP, VOLUME, 0 }, { "VOLDOWN", KEY_VOLUMEDOWN, VOLUME, 0 },
+	{ "POWER", KEY_POWER, POWER, 0 },
+};
+#define N_BUTTONS (sizeof(buttons) / sizeof(buttons[0]))
+
+static int events_on;
+static int64_t last_command_ms;
+
+static void close_inputs(void)
+{
+	int i;
+	for (i = 0; i < N_INPUTS; i++) {
+		if (input_fd[i] >= 0)
+			close(input_fd[i]);
+		input_fd[i] = -1;
+	}
+}
+
+/* Open the ones that aren't open yet. They're only open while needed: every
+ * open evdev is woken for every button */
+static void open_inputs(void)
+{
+	DIR *d = opendir("/dev/input");
+	struct dirent *e;
+	while (d && (e = readdir(d))) {
+		char path[300], name[64] = "";
+		int f, i, clock = CLOCK_MONOTONIC;
+		if (strncmp(e->d_name, "event", 5) != 0)
+			continue;
+		snprintf(path, sizeof(path), "/dev/input/%s", e->d_name);
+		f = open(path, O_RDWR | O_CLOEXEC | O_NONBLOCK);
+		if (f < 0)
+			continue;
+		ioctl(f, EVIOCGNAME(sizeof(name) - 1), name);
+		for (i = 0; i < N_INPUTS; i++)
+			if (input_fd[i] < 0 && strcmp(name, input_names[i]) == 0)
+				break;
+		if (i < N_INPUTS) {
+			ioctl(f, EVIOCSCLOCKID, &clock);   /* for !KEY's uptime */
+			input_fd[i] = f;
+		} else
+			close(f);
+	}
+	if (d)
+		closedir(d);
+}
+
+/* Writing to an evdev puts the event through the input core as if the
+ * hardware had sent it, to everyone reading that device */
+static int send_button(const struct button *b, int down)
+{
+	struct input_event ev[2];
+	memset(ev, 0, sizeof(ev));
+	ev[0].type = EV_KEY;
+	ev[0].code = (unsigned short)b->code;
+	ev[0].value = down;
+	ev[1].type = EV_SYN;
+	ev[1].code = SYN_REPORT;
+	return write(input_fd[b->input], ev, sizeof(ev)) == (ssize_t)sizeof(ev) ? 0 : -1;
+}
+
+static int any_held(void)
+{
+	size_t i;
+	for (i = 0; i < N_BUTTONS; i++)
+		if (buttons[i].held)
+			return 1;
+	return 0;
+}
+
+static void release_all(void)
+{
+	size_t i;
+	for (i = 0; i < N_BUTTONS; i++)
+		if (buttons[i].held) {
+			send_button(&buttons[i], 0);
+			buttons[i].held = 0;
+		}
+}
+
+static void set_events(int on)
+{
+	events_on = 0;
+	close_inputs();         /* also drops button changes from before "on" */
+	if (on || any_held())
+		open_inputs();
+	events_on = on;
+}
+
+/* Pass on what one input device has to say. A line that doesn't fit because
+ * nobody is reading the port is dropped: a button must never block us */
+static void push_events(int idx)
+{
+	struct input_event ev[16];
+	ssize_t len = read(input_fd[idx], ev, sizeof(ev));
+	int k, n = len > 0 ? (int)(len / (ssize_t)sizeof(ev[0])) : 0;
+	if (len < 0 && errno == ENODEV) {
+		close(input_fd[idx]);
+		input_fd[idx] = -1;
+		return;
+	}
+	for (k = 0; k < n; k++) {
+		struct pollfd pf = { fd, POLLOUT, 0 };
+		size_t i;
+		if (ev[k].type != EV_KEY || ev[k].value > 1)
+			continue;
+		for (i = 0; i < N_BUTTONS; i++)
+			if (buttons[i].input == idx && buttons[i].code == ev[k].code)
+				break;
+		if (i < N_BUTTONS && poll(&pf, 1, 0) == 1 && (pf.revents & POLLOUT))
+			reply("!KEY %s %d %lld", buttons[i].name, ev[k].value,
+			      (long long)ev[k].input_event_sec * 1000 +
+				      (long long)ev[k].input_event_usec / 1000);
+	}
+}
+
+/* Between commands: wait for the port to have something, meanwhile pushing
+ * button changes and letting go of buttons a client forgot about */
+static void wait_command(void)
+{
+	for (;;) {
+		struct pollfd pf[1 + N_INPUTS];
+		int i, wait_ms = -1;
+		if (any_held()) {
+			int64_t rem = last_command_ms + HOLD_MAX_MS - monotonic_ms();
+			if (rem <= 0) {
+				release_all();
+				if (!events_on)
+					close_inputs();
+				continue;
+			}
+			wait_ms = (int)rem;
+		}
+		pf[0] = (struct pollfd){ fd, POLLIN, 0 };
+		for (i = 0; i < N_INPUTS; i++)   /* poll() skips fd -1 */
+			pf[1 + i] = (struct pollfd){ events_on ? input_fd[i] : -1, POLLIN, 0 };
+		if (poll(pf, 1 + N_INPUTS, wait_ms) < 0 && errno != EINTR)
+			return;
+		if (pf[0].revents)
+			return;
+		for (i = 0; i < N_INPUTS; i++)
+			if (pf[1 + i].revents)
+				push_events(i);
+	}
+}
+
 /* a line without the newline; -1 when the port went away */
 static int read_line(char *out, size_t len)
 {
 	size_t n = 0;
 	for (;;) {
 		if (rpos == rlen) {
-			ssize_t r = fill(-1);
+			ssize_t r;
+			if (n == 0)
+				wait_command();
+			r = fill(-1);
 			if (r < 0)
 				return -1;
 			if (r == 0)
@@ -277,11 +490,15 @@ static void incoming(char *out, size_t len, const char *rel)
 }
 
 /* ---- commands -------------------------------------------------------------- */
+#define FEATURES "time,shot,press,events,power"
+
 static void cmd_hello(void)
 {
 	char path[512], bat[16] = "?";
 	struct stat st;
 	FILE *f = fopen("/sys/class/power_supply/battery/capacity", "r");
+	release_all();
+	set_events(0);
 	if (f) {
 		if (fgets(bat, sizeof(bat), f))
 			bat[strcspn(bat, "\r\n")] = 0;
@@ -289,10 +506,10 @@ static void cmd_hello(void)
 	}
 	full(path, sizeof(path), "Pockimusi.love");
 	if (stat(path, &st) == 0)
-		reply("OK pockimusi-usb 1 love=%lld:%lld battery=%s", (long long)st.st_size,
+		reply("OK pockimusi-usb 1 love=%lld:%lld battery=%s features=" FEATURES, (long long)st.st_size,
 		      (long long)st.st_mtime, bat);
 	else
-		reply("OK pockimusi-usb 1 love=builtin battery=%s", bat);
+		reply("OK pockimusi-usb 1 love=builtin battery=%s features=" FEATURES, bat);
 }
 
 static void cmd_list(const char *rel)
@@ -535,7 +752,7 @@ static void cmd_del(const char *rel)
 	reply("OK");
 }
 
-static pid_t find_love(void)
+static pid_t find_proc(const char *name)
 {
 	DIR *d = opendir("/proc");
 	struct dirent *e;
@@ -555,7 +772,7 @@ static pid_t find_love(void)
 		if (fgets(comm, sizeof(comm), f))
 			comm[strcspn(comm, "\n")] = 0;
 		fclose(f);
-		if (strcmp(comm, "love") == 0)
+		if (strcmp(comm, name) == 0)
 			found = pid;
 	}
 	closedir(d);
@@ -587,7 +804,7 @@ static void cmd_commit(void)
 	/* pocki-init: relaunch instead of powering off, and wait for /run/pocki-hold */
 	touch("/run/pocki-hold");
 	touch("/run/pocki-restart");
-	love = find_love();
+	love = find_proc("love");
 	if (love > 0) {
 		kill(love, SIGTERM); /* Pockimusi saves on quit */
 		for (i = 0; i < 100 && kill(love, 0) == 0; i++)
@@ -622,6 +839,183 @@ static void cmd_commit(void)
 		reply("ERR %d changes failed (%d done)", failed, done);
 	else
 		reply("OK %d", done);
+}
+
+/* ---- features ---------------------------------------------------------------- */
+static long long read_rtc(void)
+{
+	struct rtc_time rt;
+	struct tm tm = { 0 };
+	int f = open(RTC, O_RDONLY | O_CLOEXEC), r;
+	if (f < 0)
+		return -1;
+	r = ioctl(f, RTC_RD_TIME, &rt);   /* fails if the RTC lost its power */
+	close(f);
+	if (r < 0)
+		return -1;
+	tm.tm_sec = rt.tm_sec;
+	tm.tm_min = rt.tm_min;
+	tm.tm_hour = rt.tm_hour;
+	tm.tm_mday = rt.tm_mday;
+	tm.tm_mon = rt.tm_mon;
+	tm.tm_year = rt.tm_year;
+	return (long long)timegm(&tm);
+}
+
+static int write_rtc(time_t t)
+{
+	struct rtc_time rt = { 0 };
+	struct tm tm;
+	int f = open(RTC, O_WRONLY | O_CLOEXEC), r;
+	if (f < 0)
+		return -1;
+	gmtime_r(&t, &tm);   /* the RTC runs on UTC, as the kernel expects */
+	rt.tm_sec = tm.tm_sec;
+	rt.tm_min = tm.tm_min;
+	rt.tm_hour = tm.tm_hour;
+	rt.tm_mday = tm.tm_mday;
+	rt.tm_mon = tm.tm_mon;
+	rt.tm_year = tm.tm_year;
+	r = ioctl(f, RTC_SET_TIME, &rt);
+	close(f);
+	return r;
+}
+
+static void cmd_time(const char *arg)
+{
+	long long rtc;
+	char num[24] = "none";
+	if (*arg) {
+		char *end;
+		struct timeval tv = { 0 };
+		long long t = strtoll(arg, &end, 10);
+		if (*end || t < TIME_MIN || t >= TIME_MAX) {
+			reply("ERR usage: TIME [<seconds since 1970, UTC>]");
+			return;
+		}
+		tv.tv_sec = (time_t)t;
+		if (settimeofday(&tv, NULL) != 0) {
+			reply("ERR %s", strerror(errno));
+			return;
+		}
+		if (write_rtc((time_t)t) != 0)
+			fprintf(stderr, "pocki-usbd: could not set %s: %s\n", RTC, strerror(errno));
+	}
+	rtc = read_rtc();
+	if (rtc >= 0)
+		snprintf(num, sizeof(num), "%lld", rtc);
+	reply("OK %lld rtc=%s", (long long)time(NULL), num);
+}
+
+static void cmd_shot(void)
+{
+	char err[128] = "no picture";
+	size_t len = 0;
+	unsigned char *png = shot_png(&len, err, sizeof(err));
+	if (!png) {
+		reply("ERR %s", err);
+		return;
+	}
+	reply("OK %zu %08x", len, crc_update(0, png, len));
+	write_all(png, len);
+	free(png);
+}
+
+/* "L1+A" -> the buttons, or -1 after an ERR reply */
+static int parse_buttons(char *list, struct button **out, int max)
+{
+	char *save = NULL, *tok;
+	int n = 0;
+	for (tok = strtok_r(list, "+", &save); tok; tok = strtok_r(NULL, "+", &save)) {
+		size_t i;
+		for (i = 0; i < N_BUTTONS; i++)
+			if (strcasecmp(buttons[i].name, tok) == 0)
+				break;
+		if (i == N_BUTTONS || n == max) {
+			reply("ERR unknown button %s", tok);
+			return -1;
+		}
+		if (buttons[i].input == POWER) {
+			reply("ERR POWER would put the device to sleep: use REBOOT or POWEROFF");
+			return -1;
+		}
+		out[n++] = &buttons[i];
+	}
+	if (!n) {
+		reply("ERR which button?");
+		return -1;
+	}
+	open_inputs();
+	for (max = 0; max < n; max++)
+		if (input_fd[out[max]->input] < 0) {
+			reply("ERR no input device %s", input_names[out[max]->input]);
+			return -1;
+		}
+	return n;
+}
+
+enum { DO_PRESS, DO_DOWN, DO_UP };
+
+static void cmd_buttons(char *arg, int what)
+{
+	struct button *b[N_BUTTONS];
+	char *ms_arg = strchr(arg, ' ');
+	int ms = PRESS_MS, n, i, failed = 0;
+	if (ms_arg) {
+		char *end;
+		long v;
+		*ms_arg++ = 0;
+		v = strtol(ms_arg, &end, 10);
+		if (what != DO_PRESS || *end || v < 1 || v > PRESS_MAX_MS) {
+			reply("ERR usage: PRESS <buttons> [1-%d ms], DOWN <buttons>, UP <buttons>", PRESS_MAX_MS);
+			return;
+		}
+		ms = (int)v;
+	}
+	n = parse_buttons(arg, b, (int)N_BUTTONS);
+	if (n > 0) {
+		for (i = 0; what != DO_UP && i < n; i++)
+			failed |= send_button(b[i], 1);
+		if (what == DO_PRESS)
+			usleep((useconds_t)ms * 1000);
+		for (i = n - 1; what != DO_DOWN && i >= 0; i--)
+			failed |= send_button(b[i], 0);
+		for (i = 0; i < n; i++)
+			b[i]->held = what == DO_DOWN;
+		if (failed)
+			reply("ERR could not send the button: %s", strerror(errno));
+		else
+			reply("OK");
+	}
+	if (!events_on && !any_held())
+		close_inputs();
+}
+
+static void cmd_events(const char *arg)
+{
+	int on = strcasecmp(arg, "ON") == 0;
+	if (!on && strcasecmp(arg, "OFF") != 0) {
+		reply("ERR usage: EVENTS ON|OFF");
+		return;
+	}
+	set_events(on);
+	reply("OK");
+}
+
+/* pocki-powerd does the rest, the same as for the power key: it has the game
+ * save and quit, then pocki-init unmounts the card and turns off or restarts */
+static void cmd_power(int restart)
+{
+	pid_t powerd = find_proc("pocki-powerd");
+	if (powerd <= 0) {
+		reply("ERR pocki-powerd isn't running");
+		return;
+	}
+	release_all();
+	if (restart)
+		touch("/run/pocki-reboot");
+	reply("OK");
+	kill(powerd, SIGUSR1);
 }
 
 static int open_port(void)
@@ -665,6 +1059,7 @@ int main(int argc, char **argv)
 				arg = line + strlen(line);
 			if (!*line)
 				continue;
+			last_command_ms = monotonic_ms();
 			if (!strcmp(line, "HELLO"))
 				cmd_hello();
 			else if (!strcmp(line, "LIST"))
@@ -677,12 +1072,30 @@ int main(int argc, char **argv)
 				cmd_del(arg);
 			else if (!strcmp(line, "COMMIT"))
 				cmd_commit();
+			else if (!strcmp(line, "TIME"))
+				cmd_time(arg);
+			else if (!strcmp(line, "SHOT"))
+				cmd_shot();
+			else if (!strcmp(line, "PRESS"))
+				cmd_buttons(arg, DO_PRESS);
+			else if (!strcmp(line, "DOWN"))
+				cmd_buttons(arg, DO_DOWN);
+			else if (!strcmp(line, "UP"))
+				cmd_buttons(arg, DO_UP);
+			else if (!strcmp(line, "EVENTS"))
+				cmd_events(arg);
+			else if (!strcmp(line, "REBOOT"))
+				cmd_power(1);
+			else if (!strcmp(line, "POWEROFF"))
+				cmd_power(0);
 			else if (!strcmp(line, "ABORT")) {
 				clear_incoming();
 				reply("OK");
 			} else
 				reply("ERR unknown command %s", line);
 		}
+		release_all();
+		set_events(0);
 		close(fd);
 		fd = -1;
 		clear_incoming();
