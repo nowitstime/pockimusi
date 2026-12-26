@@ -188,6 +188,40 @@ POCKI_API void pocki_render_i16(PockiEngine *eng, int16_t *interleaved_lr, uint3
 POCKI_API void pocki_read_telemetry(const PockiEngine *eng, PockiTelemetry *out);
 POCKI_API void pocki_record_xrun(PockiEngine *eng);
 
+/* A drum hit now, from the button thread: its own queue, so it never shares the
+ * single-producer command queue with the app's thread. 0 when it is full. */
+POCKI_API int pocki_cmd_drum_live(PockiEngine *eng, uint8_t track, uint16_t drum_idx,
+                                  float semis, float vel, float decay_mod, float tone);
+
+/* Button thread (fast_keys.c, Linux with evdev; elsewhere start returns 0).
+ * Buttons are in Input.BUTTON_LIST order: UP DOWN LEFT RIGHT, the pads
+ * B A Y X, then L1 R1 L2 R2 SELECT START. */
+#define POCKI_KEYS_BUTTONS   14
+#define POCKI_KEYS_FIRST_PAD 4
+#define POCKI_KEYS_PADS      4
+typedef struct {
+    float    semis, vel, decay, tone;
+    uint16_t drum;
+    uint8_t  track;
+    uint8_t  reserved;
+} PockiPadHit;
+/* device: the evdev name; index: each button's SDL joystick button (0-based) */
+POCKI_API int  pocki_keys_start(PockiEngine *eng, const char *device, const int16_t *index);
+/* The same from an open file of input_events (it is closed at the end) */
+POCKI_API int  pocki_keys_start_fd(PockiEngine *eng, int fd, const uint16_t *codes);
+POCKI_API void pocki_keys_stop(void);
+POCKI_API int  pocki_keys_running(void);
+/* What the 4 pads play while exactly the other buttons in `others` are down;
+ * hits == NULL: nothing, leave every press to the app */
+POCKI_API void pocki_keys_arm(uint32_t others, const PockiPadHit *hits);
+/* The app saw a press. 1: the thread already played it; 0: the app plays it */
+POCKI_API int  pocki_keys_take(int pad);
+/* 1 (once): the thread played a tap that was over before the app took it */
+POCKI_API int  pocki_keys_take_tap(int pad);
+/* Drop presses the app isn't going to take (a page has the buttons) */
+POCKI_API void pocki_keys_forget(void);
+POCKI_API void pocki_keys_stats(uint32_t *played, uint32_t *declined, uint32_t *worst_us);
+
 /* Worst-case 24-voice + full FX benchmark helpers (run on an isolated engine) */
 POCKI_API void pocki_bench_setup(PockiEngine *eng);
 POCKI_API void pocki_bench_setup_heavy(PockiEngine *eng);

@@ -322,6 +322,29 @@ static int test_drums_choke_and_pump(void) {
     return 1;
 }
 
+/* 8b. Pad hits from the button thread: same sound as a queued hit, own queue */
+static int test_drum_live_queue(void) {
+    PockiEngine *a = alloc_engine(33u), *b = alloc_engine(33u);
+    CHECK(a != NULL && b != NULL, "alloc_engine");
+    static float ba[256 * 2], bb[256 * 2];
+    CHECK(pocki_cmd_drum(a, 0u, 1u, 7u, 2.0f, 0.9f, 1.2f, 0.8f), "queued snare");
+    CHECK(pocki_cmd_drum_live(b, 1u, 7u, 2.0f, 0.9f, 1.2f, 0.8f), "live snare");
+    for (int i = 0; i < 20; i++) {
+        pocki_render(a, ba, 256u);
+        pocki_render(b, bb, 256u);
+        CHECK(memcmp(ba, bb, sizeof ba) == 0, "live hit is identical to a queued one");
+    }
+    int queued = 0;
+    for (int i = 0; i < 100; i++) queued += pocki_cmd_drum_live(b, 1u, 7u, 0.0f, 0.5f, 1.0f, 1.0f);
+    CHECK(queued == 32, "a full live queue drops hits instead of overwriting");
+    pocki_render(b, bb, 256u);
+    CHECK(pocki_cmd_drum_live(b, 1u, 7u, 0.0f, 0.5f, 1.0f, 1.0f), "room again after a render");
+    CHECK(!pocki_cmd_drum_live(b, 1u, 7u, NAN, 0.5f, 1.0f, 1.0f), "bad pitch refused");
+    free(a);
+    free(b);
+    return 1;
+}
+
 /* 9. Brickwall limiter ceiling under 32 simultaneous loud voices */
 static int test_limiter_ceiling(void) {
     PockiEngine *eng = alloc_engine(55u);
@@ -1876,6 +1899,7 @@ int main(void) {
     run_test("voice_budget_and_stealing",   test_voice_budget_and_stealing);
     run_test("pitch_glide_and_register",    test_pitch_glide_and_register);
     run_test("drums_choke_and_pump",        test_drums_choke_and_pump);
+    run_test("drum_live_queue",             test_drum_live_queue);
     run_test("limiter_ceiling",             test_limiter_ceiling);
     run_test("fx_and_reset",                test_fx_and_reset);
     run_test("telemetry_xruns",             test_telemetry_xruns);

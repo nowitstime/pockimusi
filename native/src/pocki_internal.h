@@ -62,6 +62,7 @@
 #endif
 
 #define POCKI_CMD_MASK (POCKI_CMD_QUEUE_SIZE - 1u)
+#define POCKI_LIVE_QUEUE_SIZE 32u /* power of 2: hits from the button thread */
 #define POCKI_NUM_BUSES (POCKI_NUM_TRACKS + 1) /* 0..3 = tracks 1..4, 4 = aux/click */
 #define POCKI_PCM_MAGIC 0x50434D31u /* "PCM1" */
 #define POCKI_NUM_PATCHES 43
@@ -550,6 +551,11 @@ struct PockiEngine {
     _Atomic uint_least32_t cmd_head;
     _Atomic uint_least32_t cmd_tail;
     PockiCmd cmd_ring[POCKI_CMD_QUEUE_SIZE];
+
+    /* The button thread's own SPSC queue (pocki_cmd_drum_live) */
+    _Atomic uint_least32_t live_head;
+    _Atomic uint_least32_t live_tail;
+    PockiCmd live_ring[POCKI_LIVE_QUEUE_SIZE];
 
     /* Render-thread-only sorted pending queue for future-timestamped events */
     PockiCmd pending[POCKI_PENDING_MAX];

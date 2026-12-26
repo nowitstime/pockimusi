@@ -123,6 +123,11 @@ POWERD=$!
 # card shows up about a second after power-on, after the launch, so a check
 # here was too early). pocki-powerd's volume keys set its level too.
 export POCKIDSP_PREFER_USB=1
+# Drum pads sound without waiting for the next screen frame: the audio library
+# reads these buttons itself (native/src/fast_keys.c). "fastpads=0" in
+# conf/audio.txt turns it off.
+export POCKIDSP_FAST_KEYS=gpio-keys-gamepad
+grep -qs '^fastpads=0' "$DATA/conf/audio.txt" && unset POCKIDSP_FAST_KEYS
 
 # ---- Boot log (in the background, so it doesn't hold up the launch) -----------
 TL=$(cut -d' ' -f1 /proc/uptime)

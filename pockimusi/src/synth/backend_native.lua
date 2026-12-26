@@ -222,6 +222,8 @@ function BackendNative:shutdown()
         self._thread = nil
     end
     self._threadStuck = nil
+    -- The button thread (src/fastpads.lua) queues hits on this engine
+    if self._lib then pcall(function() self._lib.pocki_keys_stop() end) end
     if self._lib and self._shimActive == "miniaudio" then
         pcall(function() self._lib.pocki_host_stop() end)
     end
