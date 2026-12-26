@@ -246,6 +246,29 @@ return {
         H.eq(M.Patterns.summary("D").broken, true, "D broken")
     end },
 
+    { "a slot summary isn't worked out again until the slot's file changes", function()
+        local M = H.loadMain()
+        H.play(0.1)
+        local P, Save = M.Patterns or require("src.patterns"), require("src.save")
+        M.Looper.bpm = 100
+        P.save("E")
+        local real, decodes = Save.decode, 0
+        Save.decode = function(...) decodes = decodes + 1; return real(...) end
+        local ok, err = pcall(function()
+            H.eq(P.summary("E").bpm, 100, "read")
+            H.eq(P.summary("E").bpm, 100, "again")
+            H.eq(decodes, 1, "decoded once")
+            M.Looper.bpm = 120
+            P.save("E")
+            H.eq(P.summary("E").bpm, 120, "the new file")
+            H.eq(decodes, 2, "decoded again")
+            P.save("F"); P.clear("E")
+            H.eq(P.summary("E").empty, true, "emptied")
+        end)
+        Save.decode = real
+        if not ok then error(err, 0) end
+    end },
+
     { "the slot summary reads tempo, key, instruments and notes", function()
         local M = boot()
         recordHit("B")
@@ -580,8 +603,8 @@ return {
             L.activeTrack = 1
             for _, mode in ipairs({ "NORMAL", "REC_LATCH", "REC_HOLD", "FX" }) do
                 local l, r, tint, rc = C2:cornerItems(mode)
-                local lw = C2:drawCornerCell(0, l, tint, rc, true)
-                local rw = C2:drawCornerCell(0, r, tint, false, true)
+                local lw = C2:cornerCellWidth(l)
+                local rw = C2:cornerCellWidth(r)
                 -- the tempo always fits; the chord pill too, resting or recording
                 -- (holding L2 on the widest labels it steps aside)
                 local tempo = C2:drawTopMiddle(0, false, true)

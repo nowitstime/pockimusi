@@ -65,13 +65,20 @@ function Patterns.isSlot(slot)
     return false
 end
 
--- Read a slot's file: the decoded { slot, saved, session } table, or nil
--- (nil, reason) when it is missing or unreadable
-function Patterns.read(slot)
+-- A slot's file as text, or nil, reason
+function Patterns.readText(slot)
     local name = Patterns.fileName(slot)
     if not FileWriter:exists(name) then return nil, "empty" end
     local text = FileWriter:read(name)
     if not text then return nil, "unreadable" end
+    return text
+end
+
+-- Read a slot's file: the decoded { slot, saved, session } table, or nil
+-- (nil, reason) when it is missing or unreadable
+function Patterns.read(slot)
+    local text, reason = Patterns.readText(slot)
+    if not text then return nil, reason end
     local data, err = Save.decode(text)
     if type(data) ~= "table" or type(data.session) ~= "table" then
         return nil, err or "not a pattern file"
@@ -85,7 +92,15 @@ end
 --     lanes = { { id, muted, notes = { { from, to }, ... } } x4 } }
 -- lanes: where each track's notes sit, as fractions of the loop (0..1), for
 -- the little tape deck in the slot list
+-- Decoding a file is the slow part, and song mode asks for a summary at every
+-- pattern switch and for all 26 on opening its page, while the music plays: a
+-- summary is kept for as long as the file's text is the same.
+local summaries = {}        -- slot -> { text = the file it was made from, out = summary }
 function Patterns.summary(slot)
+    local text = Patterns.readText(slot)
+    local kept = summaries[slot]
+    if kept and text and kept.text == text then return kept.out end
+    summaries[slot] = nil
     local data, reason = Patterns.read(slot)
     if not data then
         return (reason == "empty") and { empty = true } or { broken = true }
@@ -153,6 +168,7 @@ function Patterns.summary(slot)
         end
         Theory.rootIndex, Theory.scaleIndex = prevRoot, prevScale
     end
+    summaries[slot] = { text = text, out = out }
     return out
 end
 
