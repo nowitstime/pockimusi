@@ -311,7 +311,8 @@ function Patterns.goTo(slot)
         local data, reason = Patterns.read(slot)
         if not data then return false, "PATTERN " .. slot .. " COULDN'T BE READ" end
     end
-    Patterns.flush()
+    -- the loop on screen couldn't be kept: don't replace it
+    if not Patterns.flush() then return false, "SAVE FAILED - SEE LOG" end
     if exists then
         local ok, err = Patterns.load(slot)
         if not ok then return false, err end

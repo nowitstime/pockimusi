@@ -177,7 +177,12 @@ end
 local testVoices = {}
 local TEST_KEYS = { h = { patch = "bass_saw", track = 3, semis = 0 }, g = { patch = "pad_warm", track = 4, semis = 0, bright = 0.6, move = 0.5 } }
 
-function love.keypressed(key)
+function love.gamepadpressed(_, button) Input:padEvent(button, true) end
+function love.gamepadreleased(_, button) Input:padEvent(button, false) end
+function love.gamepadaxis(_, axis, value) Input:axisEvent(axis, value) end
+
+function love.keypressed(key, _, isRepeat)
+    if not isRepeat then Input:keyEvent(key, true) end
     if key == "escape" then
         love.event.quit()
     elseif key == "f9" then
@@ -210,6 +215,7 @@ function love.keypressed(key)
 end
 
 function love.keyreleased(key)
+    Input:keyEvent(key, false)
     if testVoices[key] then
         testVoices[key]:noteOff()
         testVoices[key] = nil
