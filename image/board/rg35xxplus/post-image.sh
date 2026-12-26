@@ -10,4 +10,7 @@ cp "$BOARD_DIR/data/README.txt" "$BINARIES_DIR/README.txt"
 # half the bytes for U-Boot to read off the card, and LZ4 unpacks in ~30 ms.
 # The plain Image stays on the card as boot.cmd's fallback.
 "$HOST_DIR/bin/lz4" -9 -f -q "$BINARIES_DIR/Image" "$BINARIES_DIR/Image.lz4"
+# The direct-boot card's boot loader area: SPL, TF-A and the kernel, no U-Boot
+# (an experiment, see direct-boot/README.md)
+sh "$BOARD_DIR/direct-boot/mkdirect.sh" "$BINARIES_DIR/direct.bin"
 exec support/scripts/genimage.sh -c "$BOARD_DIR/genimage.cfg"

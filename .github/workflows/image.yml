@@ -52,11 +52,12 @@ jobs:
 
       # Everything under image/ that the base build depends on. Left out:
       # what only the assemble stage uses (overlay, post-build/post-image,
-      # boot.cmd, genimage.cfg, data/, pocki-powerd, docs and tools).
+      # boot.cmd, genimage.cfg, direct-boot/, data/, pocki-powerd, docs and
+      # tools).
       - name: Base key
         id: key
         env:
-          BASE_HASH: ${{ hashFiles('image/**', '!image/board/rg35xxplus/rootfs-overlay/**', '!image/board/rg35xxplus/post-build.sh', '!image/board/rg35xxplus/post-image.sh', '!image/board/rg35xxplus/boot.cmd', '!image/board/rg35xxplus/genimage.cfg', '!image/board/rg35xxplus/data/**', '!image/package/pocki-powerd/**', '!image/**/*.md', '!image/notes/**', '!image/tools/**') }}
+          BASE_HASH: ${{ hashFiles('image/**', '!image/board/rg35xxplus/rootfs-overlay/**', '!image/board/rg35xxplus/post-build.sh', '!image/board/rg35xxplus/post-image.sh', '!image/board/rg35xxplus/boot.cmd', '!image/board/rg35xxplus/genimage.cfg', '!image/board/rg35xxplus/direct-boot/**', '!image/board/rg35xxplus/data/**', '!image/package/pocki-powerd/**', '!image/**/*.md', '!image/notes/**', '!image/tools/**') }}
         run: echo "base=br-base-v1-${BUILDROOT_VERSION}-${BASE_HASH}" >> "$GITHUB_OUTPUT"
 
       - name: Restore base bundle
@@ -144,13 +145,20 @@ jobs:
       - name: Compress image
         run: |
           cd "$BR_OUT/images"
-          gzip -9 -k -f pockimusi-rg35xxplus.img
+          gzip -9 -k -f pockimusi-rg35xxplus.img pockimusi-rg35xxplus-direct.img
           ls -la
 
       - uses: actions/upload-artifact@v4
         with:
           name: pockimusi-rg35xxplus-img
           path: image-out/images/pockimusi-rg35xxplus.img.gz
+          compression-level: 0
+
+      # The experiment that starts Linux without U-Boot (direct-boot/README.md)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pockimusi-rg35xxplus-direct-img
+          path: image-out/images/pockimusi-rg35xxplus-direct.img.gz
           compression-level: 0
 
       - name: Attach image to the release (tags only)

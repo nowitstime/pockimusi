@@ -49,12 +49,18 @@
  * pocki-powerd --held <key code> exits 0 if that key (e.g. 314, BTN_SELECT) is
  * held down right now on any input device, else 1. pocki-init uses it for
  * Select at power-on (USB-drive mode).
+ *
+ * pocki-powerd --power-on-hold <ms> sets how long the power key must be held
+ * to turn the device on (128, 512, 1000 or 2000) and prints the old and new
+ * setting. See power_on_hold().
  */
 #define _GNU_SOURCE
 #include <alsa/asoundlib.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/i2c.h>
+#include <linux/i2c-dev.h>
 #include <linux/input.h>
 #include <linux/reboot.h>
 #include <limits.h>
@@ -1090,6 +1096,85 @@ static int print_since_power_on(void)
 	return 1;
 }
 
+/* The AXP717's REG 26H bits 1:0 (ONLEVEL): how long the power key is held
+ * before the PMIC turns the device on. Its datasheet's default is 1 s, spent
+ * before anything else can start. The PMIC keeps the register while it is
+ * powered by the battery, switched off or not, so one write covers every later
+ * power-on, whichever card is in. Linux has no driver for it (axp20x-pek's
+ * "startup" is another chip's register), hence the I2C access from here. */
+#define AXP717_KEY_REG 0x26
+static int axp717_open(int *addr)
+{
+	DIR *d = opendir("/sys/bus/i2c/devices");
+	struct dirent *e;
+	int fd = -1;
+
+	while (d && fd < 0 && (e = readdir(d))) {
+		char path[320], compat[32] = "";
+		int bus;
+		FILE *f;
+		if (sscanf(e->d_name, "%d-%x", &bus, (unsigned int *)addr) != 2)
+			continue;
+		snprintf(path, sizeof(path), "/sys/bus/i2c/devices/%s/of_node/compatible", e->d_name);
+		f = fopen(path, "r");
+		if (!f)
+			continue;
+		if (fread(compat, 1, sizeof(compat) - 1, f) > 0 && strcmp(compat, "x-powers,axp717") == 0) {
+			snprintf(path, sizeof(path), "/dev/i2c-%d", bus);
+			fd = open(path, O_RDWR | O_CLOEXEC);
+		}
+		fclose(f);
+	}
+	if (d)
+		closedir(d);
+	return fd;
+}
+
+static int axp717_read(int fd, int addr, unsigned char reg, unsigned char *val)
+{
+	struct i2c_msg m[2] = {
+		{ .addr = addr, .len = 1, .buf = &reg },
+		{ .addr = addr, .flags = I2C_M_RD, .len = 1, .buf = val },
+	};
+	struct i2c_rdwr_ioctl_data x = { m, 2 };
+	return ioctl(fd, I2C_RDWR, &x) == 2 ? 0 : -1;
+}
+
+static int power_on_hold(int ms)
+{
+	static const int levels[4] = { 128, 512, 1000, 2000 };
+	unsigned char old, now, buf[2];
+	struct i2c_msg m = { .len = 2, .buf = buf };
+	struct i2c_rdwr_ioctl_data x = { &m, 1 };
+	int addr = 0, fd, i;
+
+	for (i = 0; i < 4 && levels[i] != ms; i++)
+		;
+	if (i == 4) {
+		fprintf(stderr, "power-on hold: 128, 512, 1000 or 2000, not %d\n", ms);
+		return 2;
+	}
+	fd = axp717_open(&addr);
+	if (fd < 0 || axp717_read(fd, addr, AXP717_KEY_REG, &old) != 0) {
+		fprintf(stderr, "power-on hold: no AXP717 to ask\n");
+		return 1;
+	}
+	now = old;
+	if ((old & 3) != i) {
+		buf[0] = AXP717_KEY_REG;
+		buf[1] = (old & ~3) | i;
+		m.addr = addr;
+		if (ioctl(fd, I2C_RDWR, &x) != 1 || axp717_read(fd, addr, AXP717_KEY_REG, &now) != 0) {
+			fprintf(stderr, "power-on hold: write failed: %s\n", strerror(errno));
+			return 1;
+		}
+	}
+	printf("power-on hold: was %d ms, now %d ms (reg 26h %02x -> %02x)\n",
+	       levels[old & 3], levels[now & 3], old, now);
+	close(fd);
+	return (now & 3) == i ? 0 : 1;
+}
+
 static int key_held(int code)
 {
 	unsigned long keys[(KEY_MAX + 8 * sizeof(long)) / (8 * sizeof(long))];
@@ -1140,6 +1225,8 @@ int main(int argc, char **argv)
 
 	if (argc > 1 && strcmp(argv[1], "--since-power-on") == 0)
 		return print_since_power_on();
+	if (argc > 2 && strcmp(argv[1], "--power-on-hold") == 0)
+		return power_on_hold(atoi(argv[2]));
 	if (argc > 2 && strcmp(argv[1], "--held") == 0)
 		return key_held(atoi(argv[2])) ? 0 : 1;
 	if (argc > 1)
