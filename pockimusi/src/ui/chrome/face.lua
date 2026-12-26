@@ -299,6 +299,76 @@ local function flushFaceText(self, font, q, n)
     end
 end
 
+local FACE_R = 24
+
+-- One playing pad: rings, lens, flash, icon; its words go on the queues.
+-- Returns how many words each queue holds now
+local function facePad(self, btn, x, y, col, label, fl, isActive, nTiny, nSmall, nMed)
+    local C = Config.COLORS
+    local shade = Config.shade
+    local ft, fs, fm = self.fontTiny, self.fontSmall, self.fontMed
+    local r = FACE_R
+    local lit = isActive or fl > 0.5
+
+    if fl > 0.05 then
+        self:setColor(col, fl * 0.75)
+        love.graphics.circle("line", x, y, r + 7)
+        self:drawStarGlint(x, y, r + 10, col, fl * 0.6)
+    end
+
+    self:setColor(shade(col, 0.5))
+    love.graphics.circle("line", x, y, r + 3)
+    self:setColor(shade(col, 0.14))
+    love.graphics.circle("fill", x, y, r)
+    if isActive then
+        self:setColor(col)
+        love.graphics.circle("fill", x, y, r)
+    elseif fl > 0.02 then
+        self:setColor(col, math_min(1, fl * 1.2))
+        love.graphics.circle("fill", x, y, r)
+    end
+    self:setColor(col)
+    love.graphics.setLineWidth(1.6)
+    love.graphics.circle("line", x, y, r)
+    love.graphics.setLineWidth(1)
+
+    local fg = lit and C.BG or C.TEXT
+    local icon = type(label) == "string" and self.FACE_ICONS[label]
+    if not label or label == "" then
+        self:drawDiamond(x, y, lit and 3.5 or 2.2, lit and C.BG or shade(col, 0.6))
+    elseif icon then
+        self:setColor(fg)
+        icon(self, x, y - 5, fg)
+        local word = self.FACE_ICON_WORDS[label] or label
+        nTiny = pushFaceText(faceTinyQ, nTiny, word, math_floor(x - ft:getWidth(word) * 0.5), y + 5, fg, 1.0)
+    elseif type(label) == "table" and label.l1 and label.l2 then
+        nTiny = pushFaceText(faceTinyQ, nTiny, label.l1, math_floor(x - ft:getWidth(label.l1) * 0.5), y - 7, lit and C.BG or col, 1.0)
+        nSmall = pushFaceText(faceSmallQ, nSmall, label.l2, math_floor(x - fs:getWidth(label.l2) * 0.5), y + 4, fg, 1.0)
+    else
+        local text = tostring(label or btn)
+        local s1, s2 = text:match("^(%S+)%s+(%S+)$")
+        if s1 and s2 then
+            nTiny = pushFaceText(faceTinyQ, nTiny, s1, math_floor(x - ft:getWidth(s1) * 0.5), y - 7, lit and C.BG or col, 1.0)
+            nSmall = pushFaceText(faceSmallQ, nSmall, s2, math_floor(x - fs:getWidth(s2) * 0.5), y + 4, fg, 1.0)
+        elseif #text <= 3 then
+            local tw, th = fm:getWidth(text), self:lineHeight(fm)
+            nMed = pushFaceText(faceMedQ, nMed, text, math_floor(x - tw * 0.5), math_floor(y - th * 0.5), fg, 1.0)
+        else
+            local tw, th = fs:getWidth(text), self:lineHeight(fs)
+            nSmall = pushFaceText(faceSmallQ, nSmall, text, math_floor(x - tw * 0.5), math_floor(y - th * 0.5), fg, 1.0)
+        end
+    end
+    return nTiny, nSmall, nMed
+end
+
+-- A flashing pad on top of the kept ring (its lens covers the resting one)
+local function drawFlashingPad(self, btn, x, y, col, label, fl, isActive)
+    local nTiny, nSmall, nMed = facePad(self, btn, x, y, col, label, fl, isActive, 0, 0, 0)
+    flushFaceText(self, self.fontTiny, faceTinyQ, nTiny)
+    flushFaceText(self, self.fontSmall, faceSmallQ, nSmall)
+    flushFaceText(self, self.fontMed, faceMedQ, nMed)
+end
+
 function Chrome:drawCircleFaceButtons(cx, cy, faceLabels, col, flashMap, activeMap)
     local C = Config.COLORS
     local shade = Config.shade
@@ -306,7 +376,7 @@ function Chrome:drawCircleFaceButtons(cx, cy, faceLabels, col, flashMap, activeM
         col = self.MOCK_WING_QUIET
     end
     local R_ORB = 54
-    local r = 24
+    local r = FACE_R
     local pos = FACE_POS_BUF
     pos.X.x, pos.X.y = cx,         cy - R_ORB
     pos.Y.x, pos.Y.y = cx - R_ORB, cy
@@ -442,58 +512,14 @@ function Chrome:drawCircleFaceButtons(cx, cy, faceLabels, col, flashMap, activeM
         else
             local fl = (flashMap and flashMap[btn]) or 0.0
             local isActive = (activeMap and activeMap[btn]) or (Input.down[btn] and not Input.down.R2)
-            local btnCol = col
-            local lit = isActive or fl > 0.5
-
-            if fl > 0.05 then
-                self:setColor(btnCol, fl * 0.75)
-                love.graphics.circle("line", p.x, p.y, r + 7)
-                self:drawStarGlint(p.x, p.y, r + 10, btnCol, fl * 0.6)
-            end
-
-            self:setColor(shade(btnCol, 0.5))
-            love.graphics.circle("line", p.x, p.y, r + 3)
-            self:setColor(shade(btnCol, 0.14))
-            love.graphics.circle("fill", p.x, p.y, r)
-            if isActive then
-                self:setColor(btnCol)
-                love.graphics.circle("fill", p.x, p.y, r)
-            elseif fl > 0.02 then
-                self:setColor(btnCol, math_min(1, fl * 1.2))
-                love.graphics.circle("fill", p.x, p.y, r)
-            end
-            self:setColor(btnCol)
-            love.graphics.setLineWidth(1.6)
-            love.graphics.circle("line", p.x, p.y, r)
-            love.graphics.setLineWidth(1)
-
-            local fg = lit and C.BG or C.TEXT
             local label = faceLabels and faceLabels[btn]
-            local icon = type(label) == "string" and self.FACE_ICONS[label]
-            if not label or label == "" then
-                self:drawDiamond(p.x, p.y, lit and 3.5 or 2.2, lit and C.BG or shade(btnCol, 0.6))
-            elseif icon then
-                self:setColor(fg)
-                icon(self, p.x, p.y - 5, fg)
-                local word = self.FACE_ICON_WORDS[label] or label
-                nTiny = pushFaceText(faceTinyQ, nTiny, word, math_floor(p.x - ft:getWidth(word) * 0.5), p.y + 5, fg, 1.0)
-            elseif type(label) == "table" and label.l1 and label.l2 then
-                nTiny = pushFaceText(faceTinyQ, nTiny, label.l1, math_floor(p.x - ft:getWidth(label.l1) * 0.5), p.y - 7, lit and C.BG or btnCol, 1.0)
-                nSmall = pushFaceText(faceSmallQ, nSmall, label.l2, math_floor(p.x - fs:getWidth(label.l2) * 0.5), p.y + 4, fg, 1.0)
-            else
-                local text = tostring(label or btn)
-                local s1, s2 = text:match("^(%S+)%s+(%S+)$")
-                if s1 and s2 then
-                    nTiny = pushFaceText(faceTinyQ, nTiny, s1, math_floor(p.x - ft:getWidth(s1) * 0.5), p.y - 7, lit and C.BG or btnCol, 1.0)
-                    nSmall = pushFaceText(faceSmallQ, nSmall, s2, math_floor(p.x - fs:getWidth(s2) * 0.5), p.y + 4, fg, 1.0)
-                elseif #text <= 3 then
-                    local tw, th = fm:getWidth(text), self:lineHeight(fm)
-                    nMed = pushFaceText(faceMedQ, nMed, text, math_floor(p.x - tw * 0.5), math_floor(p.y - th * 0.5), fg, 1.0)
-                else
-                    local tw, th = fs:getWidth(text), self:lineHeight(fs)
-                    nSmall = pushFaceText(faceSmallQ, nSmall, text, math_floor(p.x - tw * 0.5), math_floor(p.y - th * 0.5), fg, 1.0)
-                end
+            if fl > 0.02 and self.panelCache.recording then
+                -- a flash fades a little every frame: the resting pad stays in
+                -- the kept picture and the flashing one is drawn over it
+                self.panelCache:live(drawFlashingPad, self, btn, p.x, p.y, col, label, fl, isActive)
+                fl = 0.0
             end
+            nTiny, nSmall, nMed = facePad(self, btn, p.x, p.y, col, label, fl, isActive, nTiny, nSmall, nMed)
         end
     end
 

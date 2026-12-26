@@ -84,21 +84,28 @@ end
 -- ----------------------------------------------------------------------------
 -- Marks (ribbons, threads, bends, star hits) — zero per-event table allocs
 -- ----------------------------------------------------------------------------
-local function drawRibbonSeg(self, sx, sw, cy, h, col, lit)
+-- A lit note is drawn over its resting picture (`over`), so its band only adds
+-- what is missing to the lit strength: 1 - (1 - rest) * (1 - over) = lit
+local RIBBON_REST, RIBBON_LIT = 0.18, 0.35
+local THREAD_REST, THREAD_LIT = 0.12, 0.22
+local RIBBON_OVER = 1 - (1 - RIBBON_LIT) / (1 - RIBBON_REST)
+local THREAD_OVER = 1 - (1 - THREAD_LIT) / (1 - THREAD_REST)
+
+local function drawRibbonSeg(self, sx, sw, cy, h, col, lit, over)
     sw = math_max(sw, 1)
-    self:setColor(col, lit and 0.35 or 0.18)
+    self:setColor(col, lit and (over and RIBBON_OVER or RIBBON_LIT) or RIBBON_REST)
     love.graphics.rectangle("fill", sx, cy - h * 0.5, sw, h, 2, 2)
     self:setColor(col, lit and 1.0 or 0.75)
     love.graphics.rectangle("fill", sx, cy - 1, sw, 2, 1, 1)
 end
 
-function Chrome:drawRibbon(x, w, x0, x1, cy, col, lit, open, h)
+function Chrome:drawRibbon(x, w, x0, x1, cy, col, lit, open, h, over)
     local C = Config.COLORS
     w = math_max(w, 3)
     h = h or 5
-    drawRibbonSeg(self, x, math_min(w, x1 - x), cy, h, col, lit)
+    drawRibbonSeg(self, x, math_min(w, x1 - x), cy, h, col, lit, over)
     if x + w > x1 then
-        drawRibbonSeg(self, x0, x + w - x1, cy, h, col, lit)
+        drawRibbonSeg(self, x0, x + w - x1, cy, h, col, lit, over)
     end
     self:setColor(lit and C.TEXT or col)
     love.graphics.circle("fill", x, cy, lit and 2.3 or 1.9)
@@ -111,9 +118,9 @@ function Chrome:drawRibbon(x, w, x0, x1, cy, col, lit, open, h)
     end
 end
 
-local function drawThreadSeg(self, sx, sw, cy, col, lit, s)
+local function drawThreadSeg(self, sx, sw, cy, col, lit, s, over)
     sw = math_max(sw, 1)
-    self:setColor(col, lit and 0.22 or 0.12)
+    self:setColor(col, lit and (over and THREAD_OVER or THREAD_LIT) or THREAD_REST)
     love.graphics.rectangle("fill", sx, cy - 2 * s, sw, 4 * s, 2, 2)
     self:setColor(col, lit and 1.0 or 0.8)
     love.graphics.setLineWidth(1.4)
@@ -121,12 +128,12 @@ local function drawThreadSeg(self, sx, sw, cy, col, lit, s)
     love.graphics.setLineWidth(1)
 end
 
-function Chrome:drawThread(x, w, x0, x1, cy, col, lit, open, s)
+function Chrome:drawThread(x, w, x0, x1, cy, col, lit, open, s, over)
     local C = Config.COLORS
     w = math_max(w, 3)
-    drawThreadSeg(self, x, math_min(w, x1 - x), cy, col, lit, s)
+    drawThreadSeg(self, x, math_min(w, x1 - x), cy, col, lit, s, over)
     if x + w > x1 then
-        drawThreadSeg(self, x0, x + w - x1, cy, col, lit, s)
+        drawThreadSeg(self, x0, x + w - x1, cy, col, lit, s, over)
     end
     local ex = x + w
     if ex > x1 then ex = x0 + (ex - x1) end
@@ -145,7 +152,7 @@ function Chrome:drawThread(x, w, x0, x1, cy, col, lit, open, s)
     self:drawStarGlint(x, cy, 3.6 * s, lit and C.TEXT or col, 1.0)
 end
 
-function Chrome:drawBendMarks(ev, x, x1, laneW, ey, col, s, loopTicks, style, age, len)
+function Chrome:drawBendMarks(ev, x, x1, laneW, ey, col, s, loopTicks, style, age, len, over)
     local C = Config.COLORS
     local prevSemis = ev.semis or 0
     local bend = ev.bend
@@ -159,6 +166,7 @@ function Chrome:drawBendMarks(ev, x, x1, laneW, ey, col, s, loopTicks, style, ag
             local nextDt = (bend[k + 1] and bend[k + 1].dt) or len
             local on = age and age >= kf.dt and age < nextDt
             local my = ey + d * 4 * s
+            local shown = on or not over       -- (the rest are in the picture)
             if on then
                 self:setColor(col, 0.35)
                 love.graphics.circle("fill", bx, my, 3.6 * s)
@@ -166,7 +174,9 @@ function Chrome:drawBendMarks(ev, x, x1, laneW, ey, col, s, loopTicks, style, ag
             else
                 self:setColor(col, 0.6)
             end
-            if style == "CARET" then
+            if not shown then
+                -- nothing
+            elseif style == "CARET" then
                 local y0 = ey + d * 3 * s
                 love.graphics.setLineWidth(on and 1.6 or 1.2)
                 love.graphics.line(bx - 2.2 * s, y0, bx, y0 + d * 2.4 * s, bx + 2.2 * s, y0)
@@ -182,7 +192,7 @@ function Chrome:drawBendMarks(ev, x, x1, laneW, ey, col, s, loopTicks, style, ag
     end
 end
 
-function Chrome:drawBentRibbon(ev, x, w, x0, x1, cy, col, lit, open, s, loopTicks, laneW, thread, age, spread)
+function Chrome:drawBentRibbon(ev, x, w, x0, x1, cy, col, lit, open, s, loopTicks, laneW, thread, age, spread, over)
     local C = Config.COLORS
     local base = ev.semis or 0
     local amp = math_max(1.5, 3 * (spread or 1))
@@ -231,11 +241,13 @@ function Chrome:drawBentRibbon(ev, x, w, x0, x1, cy, col, lit, open, s, loopTick
     end
     runs[#runs + 1] = run
     local bandW = (thread and 4 or 5) * s
-    local bandA = thread and (lit and 0.22 or 0.12) or (lit and 0.35 or 0.18)
+    local bandA
+    if thread then bandA = lit and (over and THREAD_OVER or THREAD_LIT) or THREAD_REST
+    else bandA = lit and (over and RIBBON_OVER or RIBBON_LIT) or RIBBON_REST end
     local coreW = thread and 1.4 or 2
     local coreA = thread and (lit and 1.0 or 0.8) or (lit and 1.0 or 0.75)
     for _, r in ipairs(runs) do
-        if #r >= 4 then
+        if #r >= 4 and (lit or not over) then
             self:setColor(col, bandA)
             love.graphics.setLineWidth(bandW)
             love.graphics.line(r)
@@ -382,18 +394,19 @@ end
 -- Main Tape Deck renderer
 --
 -- Drawn as two panels (src/ui/panelcache.lua): the chord strip, and the deck.
--- What stays still (frame, grid, headers, lanes, hits, and held notes while
--- stopped) is kept as a picture; what moves every frame while playing is
--- drawn on top through PanelCache:live(): the playhead, the meters, the LIFE
--- flares, and held notes on a playing track (they light and fill as the
--- playhead crosses them).
+-- What stays still (frame, grid, headers, lanes, hits, held notes at rest) is
+-- kept as a picture; what moves while playing is drawn on top through
+-- PanelCache:live(): the playhead, the meters, the LIFE flares, notes being
+-- recorded, and what lights up on the held notes sounding right now.
 -- ----------------------------------------------------------------------------
 
 -- Per-frame values the event drawers share (no per-frame allocation)
 local F = { lanes = { {}, {}, {}, {} } }
 
--- One event, as the deck shows it
-local function drawDeckEvent(self, t, ev)
+-- One event, as the deck shows it. mode: nil = all of it (a note being
+-- recorded), "REST" = as it looks when it isn't sounding, "OVER" = what
+-- sounding adds, drawn on top of the REST picture
+local function drawDeckEvent(self, t, ev, mode)
     local C = Config.COLORS
     local o, Lc = F.o, F.lanes[t]
     local lx, laneW, loopTicks = F.lx, F.laneW, F.loopTicks
@@ -406,10 +419,11 @@ local function drawDeckEvent(self, t, ev)
     end
     local ey = Lc.cy + self:eventRow(def, ev) * spread
     if len > 0 or ev.open then
-        local lit = track.sounding[ev] or ev.open
+        local over = (mode == "OVER")
+        local lit = mode ~= "REST" and (track.sounding[ev] or ev.open)
         local w = len / loopTicks * laneW
         local age
-        if Looper.playing and not track.muted then
+        if mode ~= "REST" and Looper.playing and not track.muted then
             local a = (Looper.tick - ev.tick) % loopTicks
             if a < len then age = a end
         end
@@ -418,11 +432,11 @@ local function drawDeckEvent(self, t, ev)
         local isThread = (ink == "STAR-THREAD")
         if bentLine then
             self:drawBentRibbon(ev, x, w, lx, lx + laneW, ey, col, lit, ev.open, s, loopTicks, laneW,
-                isThread, age, spread)
+                isThread, age, spread, over)
         elseif isThread then
-            self:drawThread(x, w, lx, lx + laneW, ey, col, lit, ev.open, s)
+            self:drawThread(x, w, lx, lx + laneW, ey, col, lit, ev.open, s, over)
         else
-            self:drawRibbon(x, w, lx, lx + laneW, ey, col, lit, ev.open, math_max(3, 5 * s))
+            self:drawRibbon(x, w, lx, lx + laneW, ey, col, lit, ev.open, math_max(3, 5 * s), over)
         end
         if not isThread or bentLine then
             if lit then
@@ -432,7 +446,7 @@ local function drawDeckEvent(self, t, ev)
             self:drawStarGlint(x, ey, (isThread and 3.6 or 3.8) * s, lit and C.TEXT or col, 1.0)
         end
         if ev.bend and not bentLine then
-            self:drawBendMarks(ev, x, lx + laneW, laneW, ey, col, s, loopTicks, o.BEND, age, len)
+            self:drawBendMarks(ev, x, lx + laneW, laneW, ey, col, s, loopTicks, o.BEND, age, len, over)
         end
     else
         self:drawHitStar(x, ey, ev.vel or 0.85, col, s, ev.chance, track.muted)
@@ -596,16 +610,22 @@ local function drawDeckPanel(self)
         self:drawDiamond(lx, cy, endR, tColor)
         self:drawDiamond(lx + lw, cy, endR, tColor)
 
-        -- Events: hits stay in the picture; held notes too, unless the
-        -- track is playing (then they light and fill as the playhead passes)
-        local heldLive = playing and not track.muted
+        -- Events: hits and held notes stay in the picture; a held note that
+        -- sounds (or bends under the playhead) is lit on top of it
+        local sounding = track.sounding
+        local passing = playing and not track.muted
         local events = track.events
         for i = 1, #events do
             local ev = events[i]
-            if ev.open or (heldLive and (ev.len or 0) > 0) then
+            if ev.open then
                 Panels:live(drawDeckEvent, self, t, ev)
             else
-                drawDeckEvent(self, t, ev)
+                drawDeckEvent(self, t, ev, "REST")
+                local len = ev.len or 0
+                if len > 0 and (sounding[ev]
+                        or (passing and ev.bend and (Looper.tick - ev.tick) % loopTicks < len)) then
+                    Panels:live(drawDeckEvent, self, t, ev, "OVER")
+                end
             end
             -- LIFE animation as the playhead passes
             if life and playing and not track.muted and not ev.open then

@@ -213,36 +213,32 @@ function Chrome:cornerItems(mode)
     return left, right, tint, rec
 end
 
--- One corner cell from x; returns its width. dry = measure only
-function Chrome:drawCornerCell(x, items, tint, rec, dry)
-    local C = Config.COLORS
+-- Where item i starts, after the one before it (a tag sits closer; between
+-- hints there's a divider, whose x is returned second)
+local function cornerNext(items, i, cx, gap)
+    if i == 1 then return cx end
+    if items[i - 1].tag then return cx + 4 end
+    return cx + gap + 1 + gap, cx + gap
+end
+
+-- How wide a corner cell is
+function Chrome:cornerCellWidth(items)
     local pad, gap = self.CORNER_PAD, self.CORNER_GAP
-    local w = pad
-    local function each(fn)
-        local cx = x + pad
-        for i, it in ipairs(items) do
-            if i > 1 then
-                if items[i - 1].tag then
-                    cx = cx + 4
-                else
-                    cx = cx + gap
-                    fn("sep", cx)
-                    cx = cx + 1 + gap
-                end
-            end
-            cx = fn(it, cx)
-        end
-        return cx
+    local f = self.fontTiny
+    local cx = pad
+    for i = 1, #items do
+        local it = items[i]
+        cx = cornerNext(items, i, cx, gap)
+        if it.tag then cx = cx + 10 + f:getWidth(it.tag) + 1
+        else cx = self:drawUnifiedHint(cx, it, it.cap or Config.COLORS.MUTED, true) end
     end
-    if dry then
-        local f = self.fontTiny
-        return each(function(it, cx)
-            if it == "sep" then return cx end
-            if it.tag then return cx + 10 + f:getWidth(it.tag) + 1 end
-            return self:drawUnifiedHint(cx, it, it.cap or C.MUTED, true)
-        end) + pad - x
-    end
-    w = self:drawCornerCell(x, items, tint, rec, true)
+    return cx + pad
+end
+
+-- One corner cell from x, w = its cornerCellWidth
+function Chrome:drawCornerCell(x, items, tint, rec, w)
+    local C = Config.COLORS
+    local gap = self.CORNER_GAP
     local bg = rec and Config.shade(C.RED, 0.16) or Config.shade(tint, 0.13)
     local line = rec and C.RED or Config.shade(tint, 0.47)
     self:setColor(bg)
@@ -250,25 +246,28 @@ function Chrome:drawCornerCell(x, items, tint, rec, dry)
     self:setColor(line)
     love.graphics.rectangle("line", x + 0.5, CELL_Y + 0.5, w - 1, CELL_H - 1, 4, 4)
     local mid = self.CORNER_MID
-    self:atHintLine(mid, function()
-        each(function(it, cx)
-            if it == "sep" then
-                self:setColor(rec and Config.shade(C.RED, 0.45) or Config.shade(tint, 0.47))
-                love.graphics.rectangle("fill", cx, mid - 7, 1, 15)
-                return cx
-            end
-            if it.tag then
-                local f = self.fontTiny
-                self:setColor(C.RED)
-                love.graphics.circle("fill", cx + 3, mid, 3)
-                love.graphics.setFont(f)
-                self:printBold(it.tag, cx + 10, math_floor(mid - self:lineHeight(f) * 0.5))
-                return cx + 10 + f:getWidth(it.tag) + 1
-            end
-            return self:drawUnifiedHint(cx, it, it.cap or C.MUTED)
-        end)
-    end)
-    return w
+    local prevMid = self:setHintLine(mid)
+    local cx = x + self.CORNER_PAD
+    for i = 1, #items do
+        local it = items[i]
+        local sep
+        cx, sep = cornerNext(items, i, cx, gap)
+        if sep then
+            self:setColor(rec and Config.shade(C.RED, 0.45) or Config.shade(tint, 0.47))
+            love.graphics.rectangle("fill", sep, mid - 7, 1, 15)
+        end
+        if it.tag then
+            local f = self.fontTiny
+            self:setColor(C.RED)
+            love.graphics.circle("fill", cx + 3, mid, 3)
+            love.graphics.setFont(f)
+            self:printBold(it.tag, cx + 10, math_floor(mid - self:lineHeight(f) * 0.5))
+            cx = cx + 10 + f:getWidth(it.tag) + 1
+        else
+            cx = self:drawUnifiedHint(cx, it, it.cap or C.MUTED)
+        end
+    end
+    self:setHintLine(prevMid)
 end
 
 -- TEST: TOP BAR MIDDLE (2026-12-03). FULL is the middle below. NO-CHORD drops
@@ -475,9 +474,9 @@ function Chrome:drawTempoDoor(x, capW, door, mode)
         love.graphics.rectangle("fill", x0 + 4, DOOR_LINE_Y, (x1 - x0 - 8) * frac, 1.5)
     end
     if door == "ON" then
-        self:atHintLine(self.CORNER_MID, function()
-            self:drawUnifiedCap(x - capW, CAP_START_K, frac and col or Config.shade(col, 0.6), false, frac)
-        end)
+        local prevMid = self:setHintLine(self.CORNER_MID)
+        self:drawUnifiedCap(x - capW, CAP_START_K, frac and col or Config.shade(col, 0.6), false, frac)
+        self:setHintLine(prevMid)
     end
 end
 
@@ -516,14 +515,15 @@ function Chrome:drawCornersTopBar()
     local left, right, tint, rec = self:cornerItems(mode)
     local lx, rx = 14, 626
     if #left > 0 then
-        local w = self:drawCornerCell(13, left, tint, rec)
+        local w = self:cornerCellWidth(left)
+        self:drawCornerCell(13, left, tint, rec, w)
         self:drawLatchFlash(w)
         lx = 13 + w
     end
     if #right > 0 then
-        local w = self:drawCornerCell(0, right, tint, false, true)
+        local w = self:cornerCellWidth(right)
         rx = 627 - w
-        self:drawCornerCell(rx, right, tint, false)
+        self:drawCornerCell(rx, right, tint, false, w)
     end
     -- the middle, centred on the screen (the chord pill goes first when it
     -- doesn't fit), with room for the door's START cap

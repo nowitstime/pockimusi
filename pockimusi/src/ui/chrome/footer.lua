@@ -433,46 +433,50 @@ function Chrome:holdFill(keys)
     return nil
 end
 
+-- One keycap w wide, its keys' words `inner` wide in all
+local function paintCap(self, x, keys, col, lit, w, inner, plusW)
+    local C = Config.COLORS
+    local f = self.fontTiny
+    self:setColor(lit and col or C.BG)
+    love.graphics.rectangle("fill", x, MID - 8, w, 16, 8, 8)
+    self:setColor(col)
+    love.graphics.rectangle("line", x, MID - 8, w, 16, 8, 8)
+    love.graphics.setFont(f)
+    local ty = math_floor(MID - self:lineHeight(f) * 0.5)
+    local tx = x + math_floor((w - inner) * 0.5)
+    for i = 1, #keys do
+        local k = keys[i]
+        if i > 1 then
+            self:setColor(lit and C.BG or Config.shade(col, 0.7))
+            love.graphics.print("+", math_floor(tx + 1), ty)
+            tx = tx + plusW
+        end
+        self:setColor(lit and C.BG or col)
+        love.graphics.print(k, math_floor(tx), ty)
+        tx = tx + f:getWidth(k)
+    end
+end
+
 -- Keycap: one key, or keys pressed together with a small + inside. Lit when
 -- every key is down; with fill (0..1) only that much of it, from the left.
 -- Returns its width
 function Chrome:drawUnifiedCap(x, keys, col, dry, fill)
-    local C = Config.COLORS
     local f = self.fontTiny
     local plusW, padX = f:getWidth("+") + 2, 5
     local inner = 0
-    for i, k in ipairs(keys) do
-        inner = inner + f:getWidth(k) + (i > 1 and plusW or 0)
+    for i = 1, #keys do
+        inner = inner + f:getWidth(keys[i]) + (i > 1 and plusW or 0)
     end
     local w = math_max(16, inner + padX * 2)
     if dry then return w end
-    local function paint(lit)
-        self:setColor(lit and col or C.BG)
-        love.graphics.rectangle("fill", x, MID - 8, w, 16, 8, 8)
-        self:setColor(col)
-        love.graphics.rectangle("line", x, MID - 8, w, 16, 8, 8)
-        love.graphics.setFont(f)
-        local ty = math_floor(MID - self:lineHeight(f) * 0.5)
-        local tx = x + math_floor((w - inner) * 0.5)
-        for i, k in ipairs(keys) do
-            if i > 1 then
-                self:setColor(lit and C.BG or Config.shade(col, 0.7))
-                love.graphics.print("+", math_floor(tx + 1), ty)
-                tx = tx + plusW
-            end
-            self:setColor(lit and C.BG or col)
-            love.graphics.print(k, math_floor(tx), ty)
-            tx = tx + f:getWidth(k)
-        end
-    end
     local lit = allDown(keys)
     if lit and fill and fill < 1 then
-        paint(false)
+        paintCap(self, x, keys, col, false, w, inner, plusW)
         local prev = Display:pushClip(x, MID - 9, w * math_max(0, fill), 18)
-        paint(true)
+        paintCap(self, x, keys, col, true, w, inner, plusW)
         Display:popClip(prev)
     else
-        paint(lit)
+        paintCap(self, x, keys, col, lit, w, inner, plusW)
     end
     return w
 end
