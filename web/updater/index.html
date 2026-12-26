@@ -2207,6 +2207,7 @@ const CORE_FLAGS = [
   ["audio_shim", ["MINIAUDIO", "QUEUEABLE"], "MINIAUDIO", "Audio output"],
   ["msaa", ["", "0", "2", "4"], "", "MSAA"],
   ["audio_block", ["", "64", "128", "256", "512", "1024", "2048"], "", "Audio block"],
+  ["lua_jit", ["", "1", "0"], "", "Lua compiler (test)"],
 ];
 let flagSourceNote = "built-in list";
 async function loadFlagSource() {

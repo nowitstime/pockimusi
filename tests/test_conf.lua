@@ -4,12 +4,12 @@ local H = require("helpers")
 
 -- Run conf.lua in a sandbox: no files on disk except `disk`, and a fake
 -- love.filesystem holding `archive` (the mounted Pockimusi.love)
-local function runConf(disk, archive)
+local function runConf(disk, archive, jitLib)
     local env = {
         ipairs = ipairs, pairs = pairs, pcall = pcall, type = type, tostring = tostring,
         tonumber = tonumber,
         table = table, string = string,
-        jit = { os = "Linux", arch = "arm64" },
+        jit = jitLib or { os = "Linux", arch = "arm64" },
         os = { getenv = function(k)
             if k == "XDG_DATA_HOME" then return "/data/conf" end
             if k == "HOME" then return "/data" end
@@ -50,5 +50,24 @@ return {
     { "audio_v2=0 in display.txt keeps OpenAL on", function()
         local t = runConf({ ["/data/conf/love/pockimusi/display.txt"] = "audio_v2=0\n" }, LIB_IN_ARCHIVE)
         H.eq(t.modules.audio, true, "the player chose v1")
+    end },
+    { "lua_jit in display.txt switches LuaJIT's compiler; no line leaves it alone", function()
+        local FILE = "/data/conf/love/pockimusi/display.txt"
+        local function calls(text)
+            local seen = {}
+            local fake = {
+                os = "Linux", arch = "arm64",
+                on = function() seen[#seen + 1] = "on" end,
+                off = function() seen[#seen + 1] = "off" end,
+                status = function() return seen[#seen] == "on" end,
+            }
+            runConf({ [FILE] = text }, {}, fake)
+            return table.concat(seen, ",")
+        end
+        H.eq(calls(nil), "", "no display.txt")
+        H.eq(calls("prefs=3\nmsaa=2\n"), "", "no line")
+        H.eq(calls("prefs=3\nlua_jit=1\n"), "on")
+        H.eq(calls("lua_jit=0\nprefs=3\n"), "off")
+        H.eq(calls("xlua_jit=1\n"), "", "another key")
     end },
 }

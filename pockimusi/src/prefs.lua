@@ -23,7 +23,7 @@ function Prefs.defaultAudioShim()
 end
 
 -- Number settings only set by editing display.txt (Prefs.write keeps them)
-Prefs.HAND_KEYS = { "msaa", "audio_block" }
+Prefs.HAND_KEYS = { "msaa", "audio_block", "lua_jit" }
 
 function Prefs.read(validStyles)
     local fs = love and love.filesystem
