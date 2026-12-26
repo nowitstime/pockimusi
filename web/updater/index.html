@@ -1569,6 +1569,7 @@ const FRIENDLY = {
   "system.txt": ["Volume (per output) and brightness", "Saved by the system keys"],
   "timezone.txt": ["Time zone", "POSIX TZ string"],
   "governor.txt": ["CPU governor", "Override for the CPU speed policy"],
+  "screen.txt": ["Screen test", "\"direct\" draws straight to the screen, without LÖVE or the GPU"],
   "debug.txt": ["Debug switches", "\"perf\" turns on the perf log, \"strace\" traces the game's start"],
 };
 function friendly(path) {
@@ -2489,6 +2490,10 @@ function renderDevSettings() {
   g.value = ["performance", "powersave"].includes(gov) ? gov : ""; g.disabled = S.busy;
   g.onchange = () => setConf("governor.txt", g.value ? `${g.value}\n` : "", "CPU governor");
   line("CPU governor", "15 s after launch. Default has a ~1 GHz floor.", g);
+
+  const sd = el("input", { type: "checkbox", checked: confText("screen.txt").includes("direct"), disabled: S.busy });
+  sd.onchange = () => setConf("screen.txt", sd.checked ? "direct\n" : "", "Screen test");
+  line("Screen without LÖVE (test)", "Draws straight to the screen, no LÖVE or GPU. Goes back to LÖVE by itself if it fails.", sd);
 
   const pf = el("input", { type: "checkbox", checked: debugWords().includes("perf"), disabled: S.busy });
   pf.onchange = () => setDebugWord("perf", pf.checked, "Debug: perf log");

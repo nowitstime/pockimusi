@@ -51,6 +51,11 @@ jobs:
       - name: Build self-contained Pockimusi.love (with native libs)
         run: python3 build.py --native-libs native/zig-out/libs --bytecode
 
+      - name: Run the game without LÖVE (pockiscreen)
+        run: |
+          sudo apt-get install -y libfreetype-dev
+          python3 tests/test_pockiscreen.py
+
       - name: Upload Pockimusi.love artifact
         uses: actions/upload-artifact@v4
         with:
