@@ -78,6 +78,18 @@ local function readDisplayTxt()
     return cachedDisplayTxt, cachedDisplayDir
 end
 
+-- LÖVE turns LuaJIT's compiler off on 64-bit ARM, so on the handheld every
+-- line of Lua is interpreted. "lua_jit=1" in display.txt turns it on (a test:
+-- about a quarter less Lua work in simulation, not yet proven on the device);
+-- "lua_jit=0" turns it off anywhere. Without the line, LÖVE's choice stands.
+local function applyLuaJit()
+    local want = ("\n" .. (readDisplayTxt() or "")):match("\n%s*lua_jit=([01])")
+    if not (want and jit and jit.on and jit.off) then return end
+    if want == "1" then jit.on() else jit.off() end
+    if print then print("[Pockimusi] lua_jit=" .. want .. " (display.txt): compiler " .. (jit.status() and "on" or "off")) end
+end
+pcall(applyLuaJit)
+
 local function wantsNativeMiniaudio()
     if not (os and os.getenv and io and io.open) then return false end
     if not (jit and jit.os == "Linux") then return false end

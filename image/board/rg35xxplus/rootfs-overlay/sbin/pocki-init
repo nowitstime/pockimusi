@@ -266,21 +266,49 @@ perf_env() {
   export POCKIMUSI_BUILD
 }
 
+# ---- Start the game: with LÖVE, or without it (a test) -----------------------
+# "direct" in POCKIMUSI/conf/screen.txt runs the game on pockiscreen, which
+# draws straight to the screen with no LÖVE, SDL or GPU driver to load
+# (package/pocki-powerd/src/screen). It exits 75 when it can't run here, and
+# LÖVE starts instead; after an error the next start uses LÖVE too, until the
+# power goes off or the web updater restarts the game.
+SCREEN_FAILED=
+run_game() {
+  TRACE=
+  # Debugging: "strace" in POCKIMUSI/conf/debug.txt traces startup to logs/strace.txt
+  grep -qs strace "$DATA/conf/debug.txt" && TRACE="strace -f -tt -o $LOGDIR/strace.txt"
+  : > "$LOGDIR/pockimusi.txt"
+  if [ -z "$SCREEN_FAILED" ] && grep -qs direct "$DATA/conf/screen.txt"; then
+    DIR=$GAME
+    if [ -f "$GAME" ]; then   # a .love is a zip; this needs a folder
+      DIR=/run/pocki-game
+      rm -rf "$DIR"
+      mkdir -p "$DIR"
+      unzip -q -o "$GAME" -d "$DIR" -x 'libs/android*' 'libs/macos*' 'libs/windows*' 'libs/linux-x86*' \
+        >> "$LOGDIR/pockimusi.txt" 2>&1
+    fi
+    ( cd "$DIR" && exec $TRACE luajit /usr/share/pockiscreen/host.lua "$DIR" ) >> "$LOGDIR/pockimusi.txt" 2>&1
+    st=$?
+    [ "$st" = 0 ] && return 0
+    # Stopped by the power key or the web updater: not its fault
+    [ -e /run/poweroff ] || [ -e /run/pocki-restart ] && return $st
+    SCREEN_FAILED=1
+    [ "$st" = 75 ] || return $st
+  fi
+  $TRACE love "$GAME" >> "$LOGDIR/pockimusi.txt" 2>&1
+}
+
 printf '\033[?25l\033[2J' > /dev/tty1
 while true; do
   perf_env
-  # Debugging: "strace" in POCKIMUSI/conf/debug.txt traces startup to logs/strace.txt
-  if grep -qs strace "$DATA/conf/debug.txt"; then
-    strace -f -tt -o "$LOGDIR/strace.txt" love "$GAME" > "$LOGDIR/pockimusi.txt" 2>&1
-  else
-    love "$GAME" > "$LOGDIR/pockimusi.txt" 2>&1
-  fi
+  run_game
   status=$?
   sync
   # Web updater (pocki-usbd COMMIT): it stopped LÖVE to put new files in
   # place; wait until it's done (/run/pocki-hold), then start the game again.
   if [ -e /run/pocki-restart ] && [ ! -e /run/poweroff ]; then
     rm -f /run/pocki-restart
+    SCREEN_FAILED=
     printf '\033[2J\033[H' > /dev/tty1
     echo "Updating..." > /dev/tty1
     i=0
