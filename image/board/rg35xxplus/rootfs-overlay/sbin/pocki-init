@@ -3,22 +3,28 @@
 # the POCKIMUSI partition, and run Pockimusi. The power button saves (LÖVE
 # quits, Pockimusi autosaves on quit) and turns the device off.
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
-P0=$(pocki-powerd --since-power-on 2>/dev/null)   # seconds since SoC reset
+# Boot speed: every command that isn't built into the shell costs a fork and
+# an exec, so the steps before the launch use builtins where they can.
 
 mount -t proc proc /proc
 mount -t sysfs sys /sys
 mount -t devtmpfs dev /dev 2>/dev/null
 mount -t tmpfs tmp /tmp
 mount -t tmpfs run /run
-T0=$(cut -d' ' -f1 /proc/uptime)
+read -r T0 _ < /proc/uptime
 # Batch SD card dirty writebacks to reduce flash wakeups and wear
 echo 3000 > /proc/sys/vm/dirty_writeback_centisecs 2>/dev/null
 echo 6000 > /proc/sys/vm/dirty_expire_centisecs 2>/dev/null
 echo performance > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null
 # Read the big libraries LÖVE loads into the page cache on another core while
-# init carries on (sequential reads beat page faults from squashfs)
-cat /usr/lib/libgallium-*.so /usr/lib/liblove-11.5.so /usr/lib/libSDL2-2.0.so.0* \
-    /usr/lib/libluajit-5.1.so.2* /usr/lib/libstdc++.so.6* /usr/bin/love > /dev/null 2>&1 &
+# init carries on (sequential reads beat page faults from squashfs). In the
+# order LÖVE needs them: the 21 MB GPU driver is only opened with the window,
+# and read first it kept the card busy while everything else waited behind it.
+cat /usr/bin/love /usr/lib/liblove-11.5.so /usr/lib/libstdc++.so.6 \
+    /usr/lib/libSDL2-2.0.so.0 /usr/lib/libluajit-5.1.so.2 \
+    /usr/lib/libfreetype.so.6 /usr/lib/libasound.so.2 \
+    /usr/share/pockimusi/libs/linux-aarch64/libpockidsp.so \
+    /usr/lib/libEGL.so.1 /usr/lib/libgallium-*.so > /dev/null 2>&1 &
 # GPU: stay in ROCKNIX's proven 420-600 MHz range (the 648 MHz point is an
 # overclock, and lower 216/312 MHz OPPs can destabilize Panfrost devfreq)
 echo 420000000 > /sys/class/devfreq/1800000.gpu/min_freq 2>/dev/null
@@ -27,6 +33,13 @@ echo 600000000 > /sys/class/devfreq/1800000.gpu/max_freq 2>/dev/null
 # ---- Data partition (POCKIMUSI) ----------------------------------------------
 DATA=/mnt/POCKIMUSI
 for i in 1 2 3 4 5 6 7 8 9 10; do
+  # Our own card's third partition, straight from sysfs (genimage.cfg sets the
+  # disk signature); otherwise look at every partition's label
+  DEV=$(grep -ls PARTUUID=504f434b-03 /sys/class/block/*/uevent)
+  if [ -n "$DEV" ]; then
+    DEV=${DEV%/uevent}; DEV=/dev/${DEV##*/}
+    [ -b "$DEV" ] && break
+  fi
   DEV=$(findfs LABEL=POCKIMUSI 2>/dev/null) && break
   sleep 0.1
 done
@@ -69,7 +82,9 @@ fi
 # only after a power cut is it still set, so only then run the (slower) check.
 # FAT32 keeps that flag at byte 0x41 of the boot sector.
 if [ -n "$DEV" ]; then
-  state=$(dd if="$DEV" bs=1 skip=65 count=1 2>/dev/null | od -An -tu1 | tr -d ' ')
+  read -r state <<EOF
+$(od -An -tu1 -j65 -N1 "$DEV" 2>/dev/null)
+EOF
   if [ $(( ${state:-0} & 1 )) = 1 ]; then
     echo "Checking the POCKIMUSI drive after a power cut..." > /dev/tty1
     fsck.fat -a -w "$DEV" > /tmp/fsck.txt 2>&1
@@ -90,12 +105,15 @@ mkdir -p "$LOGDIR" "$PERSIST_LOGDIR" "$DATA/conf"
 # Keep the last run's logs as previous-*.txt: pocki-powerd copies the live logs
 # to the card every minute, which would otherwise overwrite the logs of a run
 # that ended in a freeze or a hard power-off before anyone could read them.
-for lf in "$PERSIST_LOGDIR"/*.txt; do
-  case "${lf##*/}" in previous-*) continue ;; esac
-  [ -f "$lf" ] && mv -f "$lf" "$PERSIST_LOGDIR/previous-${lf##*/}" 2>/dev/null
-done
+# In the background, so the launch doesn't wait for a dozen FAT writes (that
+# copy is 20 s away; turning off waits for this to finish).
+( for lf in "$PERSIST_LOGDIR"/*.txt; do
+    case "${lf##*/}" in previous-*) continue ;; esac
+    [ -f "$lf" ] && mv -f "$lf" "$PERSIST_LOGDIR/previous-${lf##*/}" 2>/dev/null
+  done
+  [ -f /tmp/fsck.txt ] && cp /tmp/fsck.txt "$PERSIST_LOGDIR/fsck.txt" ) &
+ROTATE=$!
 LOG=$LOGDIR/boot.txt
-[ -f /tmp/fsck.txt ] && cp /tmp/fsck.txt "$PERSIST_LOGDIR/fsck.txt"
 flush_logs() {
   [ -d "$PERSIST_LOGDIR" ] || return 0
   for lf in "$LOGDIR"/*; do
@@ -125,9 +143,14 @@ POWERD=$!
 export POCKIDSP_PREFER_USB=1
 
 # ---- Boot log (in the background, so it doesn't hold up the launch) -----------
-TL=$(cut -d' ' -f1 /proc/uptime)
-PL=$(pocki-powerd --since-power-on 2>/dev/null)
-( sleep 5
+read -r TL _ < /proc/uptime
+( # Both clocks tick alike, so one reading gives the time from power-on to
+  # kernel start, and with it the other two
+  read -r UN _ < /proc/uptime
+  PN=$(pocki-powerd --since-power-on 2>/dev/null)
+  P0=$(awk "BEGIN { printf \"%.2f\", $PN - $UN + $T0 }" 2>/dev/null)
+  PL=$(awk "BEGIN { printf \"%.2f\", $PN - $UN + $TL }" 2>/dev/null)
+  sleep 5
 {
   echo "Pockimusi appliance boot log"
   echo "Times: 'power-on' counts from SoC reset (after the PMIC turns on, so it"
@@ -136,6 +159,12 @@ PL=$(pocki-powerd --since-power-on 2>/dev/null)
   echo "power-on before launch: $PL"
   echo "uptime at init start: $T0"
   echo "uptime before launch: $TL"
+  # How long the power key is held before the PMIC turns the device on: 1 s from
+  # the factory, before any of the times above. The PMIC remembers it. Another
+  # length (512, 1000 or 2000) can go in POCKIMUSI/conf/power_on_hold.txt.
+  HOLD=128
+  [ -f "$DATA/conf/power_on_hold.txt" ] && HOLD=$(tr -d ' \r\n' < "$DATA/conf/power_on_hold.txt")
+  pocki-powerd --power-on-hold "$HOLD"
   echo; echo "### uname";      uname -a
   echo; echo "### cmdline";    cat /proc/cmdline
   echo; echo "### display";    ls -la /dev/fb* /dev/dri 2>&1
@@ -304,6 +333,7 @@ while true; do
   # logs/crash.txt, show the end of it, and start Pockimusi again. Three
   # crashes within two minutes: leave the message up for 20 s and turn off.
   if [ "$status" != 0 ] && [ ! -e /run/poweroff ]; then
+    wait "$ROTATE" 2>/dev/null   # or the new crash.txt would be renamed too
     { echo "=== Pockimusi stopped (exit $status) at $(cut -d' ' -f1 /proc/uptime) s uptime ==="
       cat "$LOGDIR/pockimusi.txt"
       echo "=== dmesg (end) ==="; dmesg | tail -n 60
@@ -348,6 +378,7 @@ while true; do
   killall pocki-usbd 2>/dev/null
   wait "$POWERD" "$USBD" "$BOOTLOG_PID" "$PERF_PID" "$GOV_PID" 2>/dev/null
   pocki-usb stop 2>/dev/null
+  wait "$ROTATE" 2>/dev/null
   flush_logs
   sync
   umount "$DATA" 2>/dev/null || mount -o remount,ro "$DATA" 2>/dev/null

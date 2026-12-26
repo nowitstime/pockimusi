@@ -13,8 +13,16 @@ local Prefs = {
     -- choice: it is dropped once and the new default shows
     -- 3: the one-line top bar became the default (2026-12-04): topbar= and
     -- door= are dropped once the same way
-    VERSION = 3,
+    -- 4: the boot screen became off by default on the handheld (2026-12-26):
+    -- boot= is dropped once there; elsewhere it stays as it was
+    VERSION = 4,
 }
+
+-- Started by the handheld's launcher (pocki-init or Pockimusi.sh)
+function Prefs.isHandheld()
+    local getenv = os and os.getenv
+    return ((getenv and getenv("POCKIMUSI_UP0")) or "") ~= ""
+end
 
 function Prefs.defaultAudioShim()
     local osName = love and love.system and love.system.getOS and love.system.getOS()
@@ -66,6 +74,7 @@ function Prefs.read(validStyles)
     out.version = tonumber(text:match("prefs=(%d+)")) or 1
     if out.version < 2 then out.mockOpts.LAYOUT = nil end
     if out.version < 3 then out.mockOpts.TOPBAR, out.mockOpts.DOOR = nil, nil end
+    if out.version < 4 and Prefs.isHandheld() then out.mockOpts.BOOT = nil end
 
     local rec = text:match("recent=([%u,%-]+)\n")
     if rec then

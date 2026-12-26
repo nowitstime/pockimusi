@@ -164,7 +164,9 @@ Started 2026-12-10. `[~]` = built into the image, waiting for the device check.
   - [~] CPU governor: `performance` while starting, `schedutil` 15 s after launch; one word in `POCKIMUSI/conf/governor.txt` overrides it. Verify 0 xruns on the AUDIO BENCH page.
   - [~] Timing from power-on: `pocki-powerd --since-power-on` reads the arm64 system counter (counts from SoC reset, so it includes SPL/TF-A/U-Boot). `boot.txt` logs it at init start and before launch; `POCKIMUSI_UP0` is now init start. `boot.txt` is written in the background.
   - Re-measure cold boot with the Step 1 stopwatch + `boot timeline` log.
-  - Candidate: the AXP717 power-key "on" time (how long the key must be held before the PMIC turns on) counts in the stopwatch but not in any log. Find the register and shorten it if it is long.
+  - [~] The AXP717 power-key "on" time counts in the stopwatch but in no log. Register 26H bits 1:0, 1 s by default; `pocki-powerd --power-on-hold` sets 128 ms (`conf/power_on_hold.txt` overrides). To confirm on device: that it survives power-off.
+  - [~] Boot screen (6.4 s) off by default on the handheld; `initcall_blacklist=jent_mod_init nokaslr` in `boot.cmd`; `pocki-init` with fewer forks, log rotation in the background and the libraries prefetched in the order LÖVE opens them.
+  - [~] Experiment: [direct boot](../image/board/rg35xxplus/direct-boot/README.md), SPL → TF-A → Linux without U-Boot, as a second card image.
 - [ ] **Dev loop & public release:**
   - Optional dev variant: Wi-Fi + Dropbear SSH + `tools/deploy` script to push `Pockimusi.love` and restart without rebooting (needs its own fragment that turns networking back on).
   - [x] [image.yml](../.github/workflows/image.yml) on a `v*` tag: waits for release.yml's `Pockimusi.love`, assembles the image from the cached base bundle, runs `make legal-info`, and attaches `Pockimusi-RG35XXPlus.img.gz` + `pockimusi-rg35xxplus-legal-info.tar` to the release (first shipped with **`v0.3.0`**).

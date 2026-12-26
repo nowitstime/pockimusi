@@ -277,6 +277,33 @@ return {
         C2:setMockOpt("BEND", "LINE"); C2:setMockOpt("LIFE", "ON")
     end },
 
+    { "the boot screen starts off on the handheld, once, and stays on if turned on", function()
+        local realGetenv = os.getenv
+        local old = "prefs=3\nstyle=CRISP\nfullscreen=0\nfont=NEON\naudio_v2=0\naudio_shim=MINIAUDIO\nboot=ON\nstats=ON\n"
+        local ok, err = pcall(function()
+            H.keepFiles = true
+            H.files["display.txt"] = old
+            boot(640, 480)
+            H.eq(require("src.ui.chrome").mockOpt.BOOT, "ON", "a computer: as it was")
+            os.getenv = function(k) if k == "POCKIMUSI_UP0" then return "0.70" end return realGetenv(k) end
+            H.files["display.txt"] = nil
+            boot(640, 480)
+            H.eq(require("src.ui.chrome").mockOpt.BOOT, "OFF", "the handheld, a new card: off")
+            H.files["display.txt"] = old
+            boot(640, 480)
+            local C = require("src.ui.chrome")
+            H.eq(C.mockOpt.BOOT, "OFF", "an older file's boot=ON was the old default")
+            H.eq(C.mockOpt.STATS, "ON", "its other settings stay")
+            C:setMockOpt("BOOT", "ON")
+            require("src.ui.display"):save()
+            boot(640, 480)
+            H.eq(require("src.ui.chrome").mockOpt.BOOT, "ON", "turned on since: kept")
+        end)
+        os.getenv = realGetenv
+        H.keepFiles = false
+        if not ok then error(err, 0) end
+    end },
+
     { "CORNERS is the default layout; an older display.txt's layout gives way to it once", function()
         boot(640, 480)
         H.eq(require("src.ui.chrome").mockOpt.LAYOUT, "CORNERS", "a new install: CORNERS")
@@ -292,7 +319,7 @@ return {
         -- Saved since (versioned), a CLASSIC choice sticks
         C2:setMockOpt("LAYOUT", "CLASSIC")
         require("src.ui.display"):save()
-        H.truthy(H.files["display.txt"]:find("prefs=3\n", 1, true), "the file says which version wrote it")
+        H.truthy(H.files["display.txt"]:find("prefs=4\n", 1, true), "the file says which version wrote it")
         boot(640, 480)
         H.eq(require("src.ui.chrome").mockOpt.LAYOUT, "CLASSIC", "a choice made since is kept")
         H.keepFiles = false

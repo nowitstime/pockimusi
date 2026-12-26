@@ -13,6 +13,7 @@ local Looper      = require("src.looper")
 local Instruments = require("src.instruments")
 local Modes       = require("src.modes")
 local Display     = require("src.ui.display")
+local Prefs       = require("src.prefs")
 
 local math_floor = math.floor
 local math_sin   = math.sin
@@ -89,6 +90,11 @@ Chrome.mockOpt = {
     UNDOHINT = "TAKE",
     CHVIEW = "ORBIT", CHX = "LIST", CHSTARS = "ON", CHFIT = "ON", CHDPAD = "NAMES",
 }
+
+-- On the handheld (its launcher exports POCKIMUSI_UP0) the boot screen starts
+-- off: 6.4 s of animation is longer than the whole boot before it. MENU ->
+-- BOOT SCREEN turns it on.
+if Prefs.isHandheld() then Chrome.mockOpt.BOOT = "OFF" end
 
 -- The defaults, kept for the perf log's session line (src/perflog.lua), which
 -- names the settings that differ from them
