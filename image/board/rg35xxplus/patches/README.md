@@ -22,3 +22,4 @@ The file prefixes keep ROCKNIX's apply order (mainline, then device, then versio
 ## Our own patches
 
 - `linux/40001-mfd-axp20x-axp717-power-off.patch`: mainline powers the PMIC off through `AXP20X_OFF_CTRL` (0x32), which the AXP717 doesn't have, so the device stayed on after `poweroff`. The AXP717's power-off bit is 0x27 bit 0 (what U-Boot uses).
+- `linux/40005-drm-panel-mipi-power-up-in-the-background.patch`: the panel's two 120 ms waits (sleep exit, backlight) no longer hold up the rest of the boot.

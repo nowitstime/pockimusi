@@ -74,3 +74,39 @@ CONFIG_HZ=100
 # CONFIG_DRM_SUN6I_DSI is not set
 # CONFIG_SND_SUN4I_I2S is not set
 # CONFIG_SND_SUN4I_SPDIF is not set
+
+# Boot speed: the card gives U-Boot roughly 20 MB/s, so every MB of kernel is
+# wait, and so are self-tests nobody reads.
+# The jitter RNG's start-up test is ~70 M instructions, over half of what the
+# kernel does before init in QEMU; the Crypto Engine's TRNG seeds the pool here
+# CONFIG_CRYPTO_JITTERENTROPY is not set
+# CONFIG_CRYPTO_DRBG is not set
+# Kernel address randomisation: relocates the whole kernel at every start
+# CONFIG_RANDOMIZE_BASE is not set
+# Other vendors' hardware and kernel features Pockimusi doesn't use
+# CONFIG_ARM_SMMU is not set
+# CONFIG_ARM_SMMU_V3 is not set
+# CONFIG_ARM_SCMI_PROTOCOL is not set
+# CONFIG_TEE is not set
+# CONFIG_IO_URING is not set
+# CONFIG_NUMA is not set
+# CONFIG_MEMCG is not set
+# CONFIG_CPUSETS is not set
+# CONFIG_COMPAT is not set
+# CONFIG_ARM_CCI_PMU is not set
+# CONFIG_ARM_DSU_PMU is not set
+# CONFIG_ARM_SPE_PMU is not set
+# CONFIG_ARM_CORESIGHT_PMU_ARCH_SYSTEM_PMU is not set
+# CONFIG_SERIAL_AMBA_PL011 is not set
+# CONFIG_SERIAL_XILINX_PS_UART is not set
+# CONFIG_SERIAL_FSL_LPUART is not set
+# CONFIG_SERIAL_FSL_LINFLEXUART is not set
+# CONFIG_DRM_PANEL_SIMPLE is not set
+# CONFIG_TYPEC is not set
+# CONFIG_CRYPTO_DEV_CCREE is not set
+# CONFIG_CRYPTO_DEV_SUN8I_SS is not set
+# CONFIG_CRYPTO_KRB5 is not set
+# CONFIG_CRYPTO_CAMELLIA is not set
+# CONFIG_CRYPTO_SM4_GENERIC is not set
+# CONFIG_CRYPTO_BLAKE2B is not set
+# CONFIG_CRYPTO_ZSTD is not set
