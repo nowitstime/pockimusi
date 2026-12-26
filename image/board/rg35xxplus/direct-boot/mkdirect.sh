@@ -35,6 +35,14 @@ python3 "$HERE/mkpayload.py" "$W/direct.bin" "$BINARIES_DIR/Image.lz4" "$W/kerne
 SPL_SIZE=$(od -An -tu4 -j16 -N4 "$BINARIES_DIR/u-boot-sunxi-with-spl.bin" | tr -d ' ')
 dd if="$BINARIES_DIR/u-boot-sunxi-with-spl.bin" of="$W/direct" bs="$SPL_SIZE" count=1 2>/dev/null
 cp "$BINARIES_DIR/bl31.bin" "$W/bl31.bin"
+# The FIT SPL reads: a small tree that says where each part goes, then the
+# parts, each on whole sectors so SPL reads it straight to its place instead of
+# copying it with the caches off. Put together here with dtc, because
+# Buildroot's host mkimage comes without FIT support.
+size() { wc -c < "$1" | tr -d ' '; }
+round() { echo $(( ($1 + 511) / 512 * 512 )); }
+PAYLOAD=$(size "$W/payload.bin"); ATF=$(size "$W/bl31.bin"); FDT=$(size "$W/kernel.dtb")
+ATF_AT=$(round "$PAYLOAD"); FDT_AT=$((ATF_AT + $(round "$ATF")))
 cat > "$W/direct.its" <<EOF
 /dts-v1/;
 / {
@@ -48,7 +56,8 @@ cat > "$W/direct.its" <<EOF
 			arch = "arm64";
 			compression = "none";
 			load = <$LOAD>;
-			data = /incbin/("payload.bin");
+			data-offset = <0>;
+			data-size = <$PAYLOAD>;
 		};
 		atf {
 			description = "ARM Trusted Firmware";
@@ -58,13 +67,15 @@ cat > "$W/direct.its" <<EOF
 			compression = "none";
 			load = <0x40000000>;
 			entry = <0x40000000>;
-			data = /incbin/("bl31.bin");
+			data-offset = <$ATF_AT>;
+			data-size = <$ATF>;
 		};
 		fdt-1 {
 			description = "allwinner/sun50i-h700-anbernic-rg35xx-2024";
 			type = "flat_dt";
 			compression = "none";
-			data = /incbin/("kernel.dtb");
+			data-offset = <$FDT_AT>;
+			data-size = <$FDT>;
 		};
 	};
 	configurations {
@@ -78,9 +89,10 @@ cat > "$W/direct.its" <<EOF
 	};
 };
 EOF
-# Data outside the FIT's own tree and on whole sectors, so SPL reads each part
-# straight to its place instead of copying it with the caches off
-( cd "$W" && mkimage -E -B 200 -f direct.its direct.itb > /dev/null )
-cat "$W/direct.itb" >> "$W/direct"
+dtc -q -I dts -O dtb -S 2048 -o "$W/direct.itb" "$W/direct.its"
+[ "$(size "$W/direct.itb")" = 2048 ]
+for f in direct.itb payload.bin bl31.bin kernel.dtb; do
+  dd if="$W/$f" bs=512 conv=sync 2>/dev/null
+done >> "$W/direct"
 cp "$W/direct" "$OUT"
 cp "$W/payload.bin" "$BINARIES_DIR/direct-payload.bin"
