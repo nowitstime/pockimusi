@@ -448,7 +448,7 @@ Event = {
 ## 10. Persistence ✅ (details: [PHASE_C.md](phases/PHASE_C.md))
 
 - **Autosave** after you touched something (≥ 10 s apart, at a moment with no buttons held, or after 30 s regardless), and on quit / focus loss: tempo, key, scale, bars, click, master volume, active track, and each track's instrument, settings, grid, swing, volume, mute, effects and events. Not saved: undo history, record latch, playhead.
-- **Background-thread file writer** (`src/filewriter.lua` + `src/filewriter_thread.lua`): session, pattern slot, and stats writes run in order on a `love.thread` (preventing SD-card autosave freezes on handhelds), with instant in-memory read-through for queued writes, synchronous fallback where threads are unavailable (Web/tests), and `flush()` on quit and focus loss.
+- **Background-thread file writer** (`src/filewriter.lua` + `src/filewriter_thread.lua`): session, pattern slot, and stats writes run in order on a `love.thread` (preventing SD-card autosave freezes on handhelds), with instant in-memory read-through for queued writes, synchronous fallback where threads are unavailable (Web/tests), and `flush()` on quit and focus loss. Each file is replaced only once its new text is completely written (`src/safewrite.lua`), and a write that fails (a full card) is kept in memory and tried again every 10 s and on quit.
 - Files live on the writable `POCKIMUSI` FAT32 partition (`conf/love/pockimusi/`) on the RG35XX Plus appliance image (accessible over USB-C via `/updater/` or Select USB-drive mode), in the port folder (`conf/love/pockimusi/`, via `XDG_DATA_HOME` in `Pockimusi.sh`) on PortMaster, standard LÖVE save dir on desktop, and user-reachable external app storage (`t.externalstorage = true` in `conf.lua`, with automatic one-time migration from internal storage in `src/migrate.lua`) on Android so exported `.wav` files are accessible.
 - Two alternating save slots with sequence numbers, so a power cut mid-write never loses the previous save. Plain Lua-style table text (`format = 1`, events v2), read back by a parser that never runs it as code; unreadable or newer files are ignored and the game still boots.
 - **Fresh session:** hold `L2 + R2 + SELECT` for about 1 s. Clears every track's notes and mutes; keeps tempo, key, scale, instruments, sounds and effects. Undoable with `L2 + R2 + LEFT`.
@@ -605,7 +605,7 @@ pockimusi/
       ├── assets/fonts/          # the font sets' faces and their licences (OFL)
       └── src/
            config.lua  theory.lua  input.lua  looper.lua  harmony.lua  modes.lua  track_fx.lua  toast.lua
-           session.lua  autosave.lua  filewriter.lua  filewriter_thread.lua  save.lua  prefs.lua  migrate.lua
+           session.lua  autosave.lua  filewriter.lua  filewriter_thread.lua  safewrite.lua  save.lua  prefs.lua  migrate.lua
            menu.lua  patterns.lua  soundcheck.lua  stats.lua  osd.lua  bytecode.lua  boottime.lua  perf.lua  perflog.lua  devstats.lua
            breaks.lua  chordkit.lua
            export/wav.lua
