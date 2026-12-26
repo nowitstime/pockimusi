@@ -99,6 +99,22 @@ void pocki_record_xrun(PockiEngine *eng);
 void pocki_bench_setup(PockiEngine *eng);
 void pocki_bench_setup_heavy(PockiEngine *eng);
 
+typedef struct {
+    float    semis, vel, decay, tone;
+    uint16_t drum;
+    uint8_t  track;
+    uint8_t  reserved;
+} PockiPadHit;
+int  pocki_keys_start(PockiEngine *eng, const char *device, const int16_t *index);
+int  pocki_keys_start_fd(PockiEngine *eng, int fd, const uint16_t *codes);
+void pocki_keys_stop(void);
+int  pocki_keys_running(void);
+void pocki_keys_arm(uint32_t others, const PockiPadHit *hits);
+int  pocki_keys_take(int pad);
+int  pocki_keys_take_tap(int pad);
+void pocki_keys_forget(void);
+void pocki_keys_stats(uint32_t *played, uint32_t *declined, uint32_t *worst_us);
+
 int  pocki_host_start(PockiEngine *eng, float sample_rate, uint32_t period_frames);
 int  pocki_host_start_async(PockiEngine *eng, float sample_rate, uint32_t period_frames);
 int  pocki_host_start_status(void);

@@ -32,6 +32,7 @@ local FILES = {
     "test_mix",
     "test_pump",
     "test_drums",
+    "test_fastpads",
     "test_session",
     "test_lane",
     "test_autosave",

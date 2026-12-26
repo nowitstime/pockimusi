@@ -552,6 +552,7 @@ function Instruments:update(dt, controlsBlocked)
             function(ev) self:playNote(track, ev) end,
             function(ev, opts) return self:holdNote(track, ev, opts) end)
     end
+    require("src.fastpads"):commit()
 
     -- Held notes end when their button goes up, a page takes the controls,
     -- or the track is no longer the active one

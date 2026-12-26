@@ -144,6 +144,8 @@ int pocki_init(PockiEngine *eng, float sample_rate, uint32_t seed) {
     eng->sample_pos = 0u;
     atomic_init(&eng->cmd_head, 0u);
     atomic_init(&eng->cmd_tail, 0u);
+    atomic_init(&eng->live_head, 0u);
+    atomic_init(&eng->live_tail, 0u);
     atomic_init(&eng->telem_seq, 0u);
     atomic_init(&eng->xruns, 0u);
     atomic_init(&eng->cmd_drops, 0u);
@@ -298,23 +300,45 @@ int pocki_cmd_voice_wobble(PockiEngine *eng, uint64_t at_sample, uint32_t voice_
     return pocki_push_cmd(eng, &cmd);
 }
 
+static int make_drum_cmd(PockiCmd *cmd, uint64_t at_sample, uint8_t track,
+                         uint16_t drum_idx, float semis, float vel,
+                         float decay_mod, float tone) {
+    if (!pocki_isfinite(semis)) return 0;
+    pocki_memzero(cmd, sizeof(*cmd));
+    cmd->type = CMD_DRUM;
+    cmd->at_sample = at_sample;
+    cmd->track = track;
+    cmd->idx = drum_idx;
+    cmd->f0 = pocki_clampf(semis, -96.0f, 96.0f);
+    cmd->f1 = pocki_sanitize(vel, 0.0f, 0.0f, 1.0f);
+    cmd->f2 = (!pocki_isfinite(decay_mod) || decay_mod <= 0.0f)
+            ? 1.0f : pocki_clampf(decay_mod, 0.05f, 8.0f);
+    cmd->f3 = (!pocki_isfinite(tone) || tone <= 0.0f)
+            ? 1.0f : pocki_clampf(tone, 0.05f, 1.0f);
+    return 1;
+}
+
 int pocki_cmd_drum(PockiEngine *eng, uint64_t at_sample, uint8_t track,
                    uint16_t drum_idx, float semis, float vel,
                    float decay_mod, float tone) {
-    if (!pocki_isfinite(semis)) return 0;
     PockiCmd cmd;
-    pocki_memzero(&cmd, sizeof(cmd));
-    cmd.type = CMD_DRUM;
-    cmd.at_sample = at_sample;
-    cmd.track = track;
-    cmd.idx = drum_idx;
-    cmd.f0 = pocki_clampf(semis, -96.0f, 96.0f);
-    cmd.f1 = pocki_sanitize(vel, 0.0f, 0.0f, 1.0f);
-    cmd.f2 = (!pocki_isfinite(decay_mod) || decay_mod <= 0.0f)
-           ? 1.0f : pocki_clampf(decay_mod, 0.05f, 8.0f);
-    cmd.f3 = (!pocki_isfinite(tone) || tone <= 0.0f)
-           ? 1.0f : pocki_clampf(tone, 0.05f, 1.0f);
+    if (!make_drum_cmd(&cmd, at_sample, track, drum_idx, semis, vel, decay_mod, tone)) return 0;
     return pocki_push_cmd(eng, &cmd);
+}
+
+int pocki_cmd_drum_live(PockiEngine *eng, uint8_t track, uint16_t drum_idx,
+                        float semis, float vel, float decay_mod, float tone) {
+    PockiCmd cmd;
+    if (!eng || !make_drum_cmd(&cmd, 0u, track, drum_idx, semis, vel, decay_mod, tone)) return 0;
+    uint32_t head = atomic_load_explicit(&eng->live_head, memory_order_relaxed);
+    uint32_t tail = atomic_load_explicit(&eng->live_tail, memory_order_acquire);
+    if ((head - tail) >= POCKI_LIVE_QUEUE_SIZE) {
+        atomic_fetch_add_explicit(&eng->cmd_drops, 1u, memory_order_relaxed);
+        return 0;
+    }
+    eng->live_ring[head & (POCKI_LIVE_QUEUE_SIZE - 1u)] = cmd;
+    atomic_store_explicit(&eng->live_head, head + 1u, memory_order_release);
+    return 1;
 }
 
 int pocki_cmd_choke_track(PockiEngine *eng, uint64_t at_sample, uint8_t track, float fade_sec) {
@@ -910,6 +934,17 @@ static void pocki_drain_commands(PockiEngine *eng) {
         }
     }
     atomic_store_explicit(&eng->cmd_tail, tail, memory_order_release);
+
+    /* 3. Pad hits from the button thread: always due now */
+    head = atomic_load_explicit(&eng->live_head, memory_order_acquire);
+    tail = atomic_load_explicit(&eng->live_tail, memory_order_relaxed);
+    while (tail != head) {
+        PockiCmd c = eng->live_ring[tail & (POCKI_LIVE_QUEUE_SIZE - 1u)];
+        tail++;
+        c.seq = ++eng->cmd_seq;
+        exec_cmd(eng, &c);
+    }
+    atomic_store_explicit(&eng->live_tail, tail, memory_order_release);
 }
 
 static void pocki_render_slices(PockiEngine *eng, float *interleaved_lr, uint32_t frames) {

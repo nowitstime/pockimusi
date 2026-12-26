@@ -51,6 +51,7 @@ Use a **spare** microSD card. Your muOS card stays as it is: going back is just 
      - **Volume per output:** the speaker, the 3.5 mm jack and each USB sound card (by USB vendor and product ID, up to 16) keep their own volume, and plugging in or out pops up the new level. Headphones with no saved level start at 12/31 (39 %). The jack only reports in/out, so all 3.5 mm headphones share one level.
      - Volume and brightness are saved in `POCKIMUSI/conf/system.txt` (`volume=` speaker, `volume_headphones=`, `volume_usb_<vid>_<pid>=`, `brightness=`); daemon log is `POCKIMUSI/logs/powerd.txt`.
    - **Time zone:** put a POSIX TZ string in `POCKIMUSI/conf/timezone.txt`, e.g. `CST6CDT,M3.2.0,M11.1.0` for US Central (no file: UTC). Pockimusi uses it for "saved at" times and per-day stats.
+   - **Fast drum pads:** the Drums pads sound without waiting for the next screen frame. If a pad misbehaves, `fastpads=0` in `POCKIMUSI/conf/audio.txt` goes back to the old way.
    - **Debugging:** `POCKIMUSI/logs/perf.txt` has CPU/GPU speed, temperature and `top` 10 s and 30 s after launch. With the word `strace` in `POCKIMUSI/conf/debug.txt`, the app's start is traced to `logs/strace.txt`.
    - **CPU speed:** full speed while starting, then the `schedutil` governor 15 s after launch, with a floor of about 1 GHz. The GPU is capped at 600 MHz, as ROCKNIX does. To keep full speed, put the word `performance` in `POCKIMUSI/conf/governor.txt`.
    - **Update the app:** copy a newer `Pockimusi.love` to the root of the `POCKIMUSI` drive. It wins over the built-in copy.

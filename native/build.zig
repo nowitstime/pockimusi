@@ -68,6 +68,10 @@ fn addCoreSources(b: *std.Build, mod: *std.Build.Module, include_host_miniaudio:
             .file = b.path("src/host_miniaudio.c"),
             .flags = hflags.items,
         });
+        mod.addCSourceFile(.{
+            .file = b.path("src/fast_keys.c"),
+            .flags = hflags.items,
+        });
     }
 }
 

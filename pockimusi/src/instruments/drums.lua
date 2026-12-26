@@ -12,6 +12,7 @@ local Config = require("src.config")
 local Input  = require("src.input")
 local Synth  = require("src.synth")
 local Looper = require("src.looper")
+local FastPads = require("src.fastpads")
 
 local clamp      = Config.clamp
 local math_floor = math.floor
@@ -333,6 +334,27 @@ function Drums:padDown(btn)
     return Input.down[btn]
 end
 
+-- A press of this pad this frame, and whether the button thread has already
+-- played its sound (src/fastpads.lua). Only the plain kit uses the thread:
+-- instruments built on Drums map their buttons differently.
+function Drums:takePress(btn)
+    if self ~= Drums then return self:padPressed(btn), nil end
+    local tap = FastPads:takeTap(btn)
+    if self:padPressed(btn) then
+        return true, (FastPads:take(btn) or tap) or nil
+    end
+    return tap, tap or nil
+end
+
+-- What a press before the next frame would play. Flams and ratchets are
+-- several hits timed from here, so those stay with Lua.
+function Drums:armFastPads(state, track)
+    if self ~= Drums or state.orn or state.ratchet then return end
+    FastPads:arm(track, function(pad)
+        return self:getPadSound(state, pad).id, self:hitValues(state, pad, state.velocity, state.decayMod)
+    end)
+end
+
 function Drums:updateInput(dt, state, track, emitEvent)
     self:computeExpression(state)
 
@@ -344,11 +366,15 @@ function Drums:updateInput(dt, state, track, emitEvent)
         state.skipTick, state.pendingTick = {}, {}
         state.lastRepeatSteps = nil
         for _, btn in ipairs(self.PADS) do
-            if self:padPressed(btn) then
+            local pressed, sounded = self:takePress(btn)
+            if pressed then
                 state.lastPad = btn
-                emitEvent(self:buildHit(state, track, btn, stepsPerBar and stepsPerBar * Looper.bars or nil))
+                local ev = self:buildHit(state, track, btn, stepsPerBar and stepsPerBar * Looper.bars or nil)
+                ev.sounded = sounded
+                emitEvent(ev)
             end
         end
+        if not stepsPerBar then self:armFastPads(state, track) end
         return
     end
 
@@ -369,7 +395,14 @@ function Drums:updateInput(dt, state, track, emitEvent)
 
     -- New presses: snap to the nearest tick or wait for the next one
     for _, btn in ipairs(self.PADS) do
-        if self:padPressed(btn) then
+        local pressed, sounded = self:takePress(btn)
+        if sounded then
+            -- Played before the repeat button counted: a hit of its own
+            state.lastPad = btn
+            local ev = self:buildHit(state, track, btn, total)
+            ev.sounded = true
+            emitEvent(ev)
+        elseif pressed then
             state.lastPad = btn
             local sinceTick = (u - tickTime(tickNow, sw)) * subDur
             local toNext = (tickTime(tickNow + 1, sw) - u) * subDur
@@ -427,11 +460,13 @@ end
 
 -- One hit, with its pad's tune and level
 function Drums:hit(ev, state, track, vel, decay)
-    local pad = ev.action
-    local tune = state.padTune[pad] or 0
-    local level = state.padLevel[pad] or 1.0
-    Synth:trigger(ev.soundId, (ev.semis or 0) + tune, clamp(vel * level, 0.0, 1.0), decay, nil, track.volume, track,
-        Drums.velTone(vel))
+    local tune, level, dec, tone = self:hitValues(state, ev.action, vel, decay)
+    Synth:trigger(ev.soundId, (ev.semis or 0) + tune, level, dec, nil, track.volume, track, tone)
+end
+
+-- semis, level, decay and tone of a hit on `pad`
+function Drums:hitValues(state, pad, vel, decay)
+    return state.padTune[pad] or 0, clamp(vel * (state.padLevel[pad] or 1.0), 0.0, 1.0), decay, Drums.velTone(vel)
 end
 
 -- Does a recorded hit play on this pass? Chance hits are rolled once per
@@ -457,6 +492,8 @@ function Drums:noteOn(ev, state, track, isPlayback)
     local vel   = ev.vel or 0.85
     local decay = ev.decay or 1.0
     local act   = ev.action
+    local sounded = ev.sounded             -- the button thread played it (never recorded)
+    ev.sounded = nil
 
     local mainDelay = 0.0
     if isPlayback then
@@ -471,7 +508,9 @@ function Drums:noteOn(ev, state, track, isPlayback)
         end
     end
 
-    if ev.orn == "flam" and not isPlayback then
+    if sounded then
+        -- nothing left to play
+    elseif ev.orn == "flam" and not isPlayback then
         -- Live flam: grace note now, main hit a moment later
         self:hit(ev, state, track, vel * 0.45, decay * 0.6)
         mainDelay = Looper.FLAM_TIME
@@ -483,7 +522,7 @@ function Drums:noteOn(ev, state, track, isPlayback)
     end
 
     local n = ev.ratchet
-    if n and n > 1 then
+    if n and n > 1 and not sounded then
         local span = self:getRatchetSpan(track)
         for i = 1, n - 1 do
             local v = vel * (1.0 - 0.18 * i)

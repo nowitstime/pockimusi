@@ -436,6 +436,7 @@ Event = {
 - **Dual-backend facade** (`src/synth/init.lua`):
   - **Native (`backend_native.lua` + `native_loader.lua`):** loaded via LuaJIT FFI from self-contained `Pockimusi.love` (`libs/<target>/`, detected in `conf.lua` even on Boot 1 so OpenAL stays off on ALSA handhelds) or side-by-side platform libs (`linux-aarch64`, `linux-x86_64`, `windows-x64`, `macos-x86_64`, `macos-aarch64`, `android-aarch64`). Two audio I/O shims: `QueueableSource` (desktop/Android) and `miniaudio.h` ALSA/WASAPI/CoreAudio (RG35XX Plus / low-latency handhelds).
   - **Handheld audio & startup performance:** async background sound-device open (`pocki_host_start_async()`), Linux `SCHED_FIFO` RT audio thread (`POCKIDSP_RT_PRIO`), hotplug USB-C headphone / USB audio switching (`POCKIDSP_PREFER_USB=1` opens `default:CARD=<id>`, polls ~1 s, and recovers cleanly on ALSA `-ENODEV` / `DISCONNECTED` without spinning the RT thread), ALSA underrun/xrun counting + device logging (`pocki_host_describe()`), line-buffered `stdout` at the top of `conf.lua` (so `logs/pockimusi.txt` streams live), configurable `audio_block=N` in `display.txt`, cached C drum bank (`src/synth/drum_bank_cache.lua`), and precompiled LuaJIT bytecode (`build.py --bytecode` + `src/bytecode.lua`).
+  - **Fast drum pads (handheld image, Drums only; not yet tried on the device):** a thread in the library (`native/src/fast_keys.c`, `POCKIDSP_FAST_KEYS` = the buttons' input device) reads presses from the kernel and queues the hit at once instead of at the next screen frame. Each frame Lua (`src/fastpads.lua`) says what the pads play and which other buttons it assumed held; a press that doesn't fit, flams, ratchets, note repeat and every other instrument stay with Lua, which records and draws every hit as before.
   - **Web (`backend_web.lua` + `web/pockidsp-worklet.js` + `web/pockidsp-bridge.js`):** zero-imports `pockidsp.wasm` (~144 KB) running inside a Web Audio `AudioWorklet` on GitHub Pages with zero `love.js` fork and zero `SharedArrayBuffer`, automatically scaling 44.1/48 kHz browser clocks and falling back to v1 if `AudioWorklet` is unavailable.
   - **V1 fallback (`backend_love.lua`):** kept intact and switchable via `MENU → TESTING` (`AUDIO ENGINE` / `AUDIO SHIM`), with `AUDIO BENCH` (TYPICAL & HEAVY 24-voice stress tests) and `SOUND CHECK` (loudness-matched V1 vs V2 A/B audition with per-sound V2 render-hash invalidation in `src/synth/v2_hashes.lua`).
 - **Synthesis, FX & offline export:**
@@ -595,7 +596,7 @@ pockimusi/
  ├── build.py                   # packs self-contained pockimusi/Pockimusi.love (+ native libs + --bytecode)
  ├── native/                    # Phase N portable C99/C11 DSP core (zig build test/bench/libs/wasm)
  │    ├── include/pockidsp.h
- │    ├── src/{engine,voice_sub,voice_fm,voice_formant,voice_ks,voice_wave,voice_drum,drum_pcm_gen,fx_track,bus_master,host_miniaudio,host_stub,wasm_exports}.c
+ │    ├── src/{engine,voice_sub,voice_fm,voice_formant,voice_ks,voice_wave,voice_drum,drum_pcm_gen,fx_track,bus_master,host_miniaudio,host_stub,fast_keys,wasm_exports}.c
  │    └── tests/{test_dsp,bench_dsp}.c
  ├── web/                       # Web AudioWorklet + bridge (pockidsp-worklet.js, pockidsp-bridge.js) & USB Web Updater (updater/index.html)
  ├── tools/                     # web_theme.py, render.py, screenshot.py, measure_v1_levels.lua, update_v2_hashes.lua
@@ -607,7 +608,7 @@ pockimusi/
            config.lua  theory.lua  input.lua  looper.lua  harmony.lua  modes.lua  track_fx.lua  toast.lua
            session.lua  autosave.lua  filewriter.lua  filewriter_thread.lua  save.lua  prefs.lua  migrate.lua
            menu.lua  patterns.lua  soundcheck.lua  stats.lua  osd.lua  bytecode.lua  boottime.lua  perf.lua  perflog.lua  devstats.lua
-           breaks.lua  chordkit.lua
+           breaks.lua  chordkit.lua  fastpads.lua
            export/wav.lua
            song/{init,page,tape}.lua
            instruments/{init,patches,util,drums,hands,breaks,bass,roller,wobble,harp,strum,pad,lead,dial,slide,valves,lane}.lua
