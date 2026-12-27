@@ -1856,6 +1856,40 @@ static int test_dsp_parameter_edge_cases(void) {
     return 1;
 }
 
+/* Every echo division keeps time down to the slowest tempo (60 BPM: 1/2 = 2 s) */
+static int test_echo_in_time_at_slow_tempos(void) {
+    static const float bpms[3] = { 60.0f, 90.0f, 115.0f };
+    static const float beats[5] = { 0.5f, 0.75f, 1.0f, 1.5f, 2.0f };
+    static float buf[512 * 2];
+    for (int t = 0; t < 3; t++) {
+        for (int d = 0; d < 5; d++) {
+            PockiEngine *eng = alloc_engine(7u);
+            CHECK(eng != NULL, "alloc_engine");
+            pocki_cmd_master(eng, 0.8f, 1.0f, bpms[t], 0u, 0.0f, 0u);
+            pocki_cmd_track_fx_ex(eng, 1u, 0u, POCKI_FX_ECHO, 1u, 1.0f, (float)d * 0.25f, 0.0f);
+            for (int i = 0; i < 100; i++) pocki_render(eng, buf, 512u);   /* delay settles */
+            PockiTelemetry tm;
+            pocki_read_telemetry(eng, &tm);
+            uint32_t want = (uint32_t)(beats[d] * 60.0f / bpms[t] * SR);
+            pocki_cmd_drum(eng, tm.sample_pos, 1u, 7u, 0.0f, 1.0f, 0.3f, 1.0f);
+            /* the loudest sample after the dry hit is over: the first repeat */
+            uint32_t at = 0u, pos = 0u;
+            float best = 0.0f;
+            while (pos < want + 8820u) {
+                pocki_render(eng, buf, 512u);
+                for (uint32_t n = 0; n < 512u; n++, pos++) {
+                    float a = fabsf(buf[n * 2u]);
+                    if (pos > 8820u && a > best) { best = a; at = pos; }
+                }
+            }
+            free(eng);
+            CHECK(best > 0.01f, "echo repeat is audible");
+            CHECK(fabsf((float)at - (float)want) < 0.03f * SR, "echo repeat lands on its division");
+        }
+    }
+    return 1;
+}
+
 static void run_test(const char *name, int (*fn)(void)) {
     if (fn()) {
         printf("  PASS  %s\n", name);
@@ -1911,6 +1945,7 @@ int main(void) {
     run_test("choke_preserves_future",      test_choke_track_preserves_future_starts);
     run_test("idle_gate_no_ghost_mute_fade",test_idle_gate_no_ghost_on_mute_and_fade);
     run_test("dsp_parameter_edge_cases",    test_dsp_parameter_edge_cases);
+    run_test("echo_in_time_slow_tempos",    test_echo_in_time_at_slow_tempos);
     printf("Result: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

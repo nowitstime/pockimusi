@@ -23,6 +23,11 @@ local Input = {
     comboUsed = { L2 = false, R2 = false, SELECT = false, START = false },
     repeated = {},            -- pressed, then auto-repeats while held (see REPEAT_*)
     repeatTimer = {},
+    -- Presses and releases since the last update, from LÖVE's events: a tap
+    -- that starts and ends inside one long frame is never seen by polling
+    tapDown = {},
+    tapUp = {},
+    axisHigh = {},            -- trigger axis -> past the threshold
 }
 
 -- The right thumb's fingering (lab/README.md): which face buttons are down
@@ -84,6 +89,35 @@ Input.GAMEPAD_MAP = {
     SELECT = { "back" },
     START  = { "start" },
 }
+
+-- KEY_MAP / GAMEPAD_MAP the other way round: key or pad button -> our button
+local KEY_BTN, PAD_BTN = {}, {}
+for btn, keys in pairs(Input.KEY_MAP) do for _, k in ipairs(keys) do KEY_BTN[k] = btn end end
+for btn, names in pairs(Input.GAMEPAD_MAP) do for _, n in ipairs(names) do PAD_BTN[n] = btn end end
+local AXIS_BTN = { triggerleft = "L2", triggerright = "R2" }
+
+function Input:noteEvent(btn, isDown)
+    if not btn then return end
+    if isDown then
+        self.tapDown[btn] = true
+    elseif not self.tapDown[btn] then
+        self.tapUp[btn] = true      -- let go first: with a press after it, a new tap
+    end
+end
+
+function Input:keyEvent(key, isDown) self:noteEvent(KEY_BTN[key], isDown) end
+function Input:padEvent(button, isDown) self:noteEvent(PAD_BTN[button], isDown) end
+
+-- The handheld's L2 / R2 arrive as trigger axes
+function Input:axisEvent(axis, value)
+    local btn = AXIS_BTN[axis]
+    if not btn then return end
+    local high = value > 0.45
+    if high ~= (self.axisHigh[axis] or false) then
+        self.axisHigh[axis] = high
+        self:noteEvent(btn, high)
+    end
+end
 
 function Input:pollRawButton(btn, joysticks)
     local keys = self.KEY_MAP[btn]
@@ -198,6 +232,14 @@ function Input:update(dt)
             end
         end
         local wasDown = self.down[btn]
+        local tapDown, tapUp = self.tapDown[btn], self.tapUp[btn]
+        self.tapDown[btn], self.tapUp[btn] = nil, nil
+        if tapDown and not wasDown then
+            isNowDown = true                -- down now, or tapped since the last frame
+        elseif tapDown and tapUp then
+            isNowDown = false               -- let go and pressed again: released this
+            self.tapDown[btn] = true        -- frame, pressed on the next
+        end
         self.pressed[btn]  = (isNowDown and not wasDown)
         self.released[btn] = (not isNowDown and wasDown)
         self.down[btn]     = isNowDown

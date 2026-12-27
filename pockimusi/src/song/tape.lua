@@ -9,6 +9,7 @@ local Synth    = require("src.synth")
 local Looper   = require("src.looper")
 local Session  = require("src.session")
 local Patterns = require("src.patterns")
+local FileWriter = require("src.filewriter")
 
 return function(Song)
 
@@ -340,6 +341,14 @@ function Song:playFromTop()
     return true
 end
 
+-- The song lets go of the loop, which carries on (or stays paused) by itself
+function Song:letGo()
+    self.playing = false
+    self:restoreOwnMutes()
+    self:takesOff()
+    self.playFx = { s = false, h = false, d = false, c = false }
+end
+
 function Song:stop()
     if self.recording or self.armed then self:stopRecording() end
     self.playing = false
@@ -382,7 +391,7 @@ end
 -- The armed recording begins (at a loop start)
 function Song:beginRecording()
     self.armed = false
-    self.data = { steps = { newStep(Session.patternSlot or "A", 0) } }
+    self.data.steps = { newStep(Session.patternSlot or "A", 0) }   -- the song's settings stay
     self.stepIdx, self.stepPos, self.stepFresh, self.lastTick = 1, 0, true, 0
     self:keepOwnMutes()
     self.playing = true
@@ -435,7 +444,7 @@ end
 function Song:clearSong()
     if self.recording then self:rolling(false) end
     self.undoData = copy(self.data)
-    self.data = { steps = {} }
+    self.data.steps = {}           -- AT THE END, SWITCH ON and FADE TIME stay
     self.playing, self.armed = false, false
     self.cursor = 1
     self:restoreOwnMutes()
@@ -477,7 +486,8 @@ function Song:save()
         Song._log("song save failed: " .. tostring(text))
         return false
     end
-    return love.filesystem.write(self.FILE, text) and true or false
+    -- on the file writer's thread: a card write here held up the frame
+    return FileWriter:write(self.FILE, text) and true or false
 end
 
 local KINDS = { mute = true, fx = true, fade = true }

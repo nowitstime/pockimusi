@@ -785,4 +785,47 @@ return {
         H.falsy(active.B, "pressed again: back off")
         H.release("R2"); H.play(0.05)
     end },
+
+    { "clearing or recording a new song keeps the song's settings", function()
+        local M = boot()
+        local Song = M.Song
+        Song:setOn(true); Song:goToPage()
+        Song.data.atEnd, Song.data.switchOn, Song.data.fadeBars = "LOOP", "NEXT BAR", 8
+        local function check(when)
+            H.eq(Song.data.atEnd, "LOOP", "at the end " .. when)
+            H.eq(Song.data.switchOn, "NEXT BAR", "switch on " .. when)
+            H.eq(Song.data.fadeBars, 8, "fade time " .. when)
+        end
+        Song:beginRecording(); Song:stopRecording()
+        check("after recording")
+        Song:clearSong()
+        check("after clearing")
+        H.falsy(Song:hasSong(), "no steps")
+    end },
+
+    { "deleting steps while the song is paused: it carries on at the right one", function()
+        local M = boot()
+        local L, Song = M.Looper, M.Song
+        twoPatterns(M, { bpmB = L.bpm })
+        Song:setOn(true); Song:goToPage()
+        L:setPlaying(false)
+        for _, s in ipairs({ "A", "B", "A" }) do Song:writeStep(s) end
+        Song:playFromTop()
+        H.play(L:getLoopDuration() + 0.2)
+        H.eq(Song.stepIdx, 2, "on step 2 (B)")
+        L:setPlaying(false)
+        Song.cursor = 1; Song:deleteStep()              -- one already played
+        H.truthy(Song.playing, "the song keeps its place")
+        H.eq(Song.stepIdx, 1, "B is step 1 now")
+        L:setPlaying(true)
+        H.play(L:getLoopDuration())
+        H.eq(Song.stepIdx, 2, "then the last A, not skipped")
+        H.truthy(Song.playing, "still the song")
+        L:setPlaying(false)
+        Song.cursor = 2; Song:deleteStep()              -- the one it is on
+        H.falsy(Song.playing, "the song lets go")
+        L:setPlaying(true)
+        H.play(L:getLoopDuration() * 1.5)
+        H.truthy(L.playing, "and the loop plays on by itself")
+    end },
 }

@@ -595,6 +595,16 @@ return {
         H.eq(#el, 1, "a settings page: its L1")
         H.eq(#er, 0, "a shoulder that does nothing is left out")
 
+        -- the Sound page: L1 / R1 change the instrument, except on track C
+        local tl, tr = C2:cornerItems("TRACK")
+        H.eq(tl[1].w, "< INSTRUMENT", "Sound page left: L1")
+        H.eq(tr[1].w, "INSTRUMENT >", "Sound page right: R1")
+        local was = L.activeTrack
+        L.activeTrack = L.LANE
+        local cl, cr = C2:cornerItems("TRACK")
+        H.eq(#cl + #cr, 0, "track C is always chords: no shoulders")
+        L.activeTrack = was
+
         -- every instrument's corners and the middle fit the top bar together
         local white = { 1, 1, 1, 1 }
         local orig = L.tracks[1].instrumentId
