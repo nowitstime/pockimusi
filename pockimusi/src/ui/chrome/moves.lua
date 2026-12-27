@@ -39,7 +39,7 @@ return function(Chrome)
 
 Chrome.MOVE_TIME   = 0.18      -- a page fade, a shelf sliding up
 Chrome.GLIDE_TIME  = 0.12      -- a selection moving to the next row
-Chrome.TRACK_TIME  = 0.30      -- the next track (its sky is in after 0.2)
+Chrome.TRACK_TIME  = 0.30      -- the next track scrolling in
 Chrome.SWAP_TIME   = 0.42
 Chrome.REC_TIME    = 0.32
 Chrome.STAMP_TIME  = 0.45
@@ -619,48 +619,32 @@ local function ring(self, x, y, r, col, a, wide)
     lg.setLineWidth(1)
 end
 
--- TEST: TRACK MOVE, how the next track comes in. The star's step along the
--- floor and down the deck is in all of them.
---   LIST    the stages scroll like the deck's list: the next track, one row
---           down, comes up from below; track C, over the rows, from above
---   DROP    the stage goes the way the star goes: the next track from above
---   SCROLL  sideways, like the tracks on the floor: the next from the right,
---           and from the last one to the first back from the left
---   SLIDE   a short push sideways while they cross-fade
---   STAR    the old stage fades; only the star moves
---   RINGS   the old stage fades and a ring opens round each hand
-Chrome.SLIDE_DIST = 56
+-- The next track: the stages scroll like the deck's list. The next track, one
+-- row down, comes up from below; track C, over the rows, from above. The star
+-- steps along the floor and down the deck with it.
 Chrome.STAGE_GAP = 16          -- between two stages scrolling past
-local SIDEWAYS = { SCROLL = true, SLIDE = true }
-local UPRIGHT = { LIST = 1, DROP = -1 }
 
--- How far the new stage and the old one are from home: x, y, old x, old y;
--- or nil when the stage stays put
+-- How far down the new stage and the old one are from home, or nil when the
+-- stage stays put
 function Chrome:trackShift()
     local e, f = self:fxAge("track")
-    local style = self.mockOpt.TRACKMOVE
-    if not (e and f.fade and (SIDEWAYS[style] or UPRIGHT[style])) then return nil end
-    local k = out(e * (style == "SLIDE" and 1.3 or 1.05))
-    if UPRIGHT[style] then
-        local down = f.y1 - f.y0
-        if down == 0 then down = f.step end
-        local d = (down >= 0 and 1 or -1) * UPRIGHT[style] * (self:geom().stageH + self.STAGE_GAP)
-        return 0, math_floor(d * (1 - k) + 0.5), 0, -math_floor(d * k + 0.5)
-    end
-    local d = (f.step >= 0 and 1 or -1) * (style == "SLIDE" and self.SLIDE_DIST or SW + self.STAGE_GAP)
-    return math_floor(d * (1 - k) + 0.5), 0, -math_floor(d * k + 0.5), 0
+    if not (e and f.fade) then return nil end
+    local down = f.y1 - f.y0
+    if down == 0 then down = f.step end
+    local d = (down >= 0 and 1 or -1) * (self:geom().stageH + self.STAGE_GAP)
+    local k = out(e * 1.05)
+    return math_floor(d * (1 - k) + 0.5), -math_floor(d * k + 0.5)
 end
 
 function Chrome:drawMovingStage()
-    local dx, dy
-    if self:motionOn() then dx, dy = self:trackShift() end
-    if not dx or (dx == 0 and dy == 0) then return self:drawCenterStage() end
+    local dy = self:motionOn() and self:trackShift() or 0
+    if dy == 0 then return self:drawCenterStage() end
     local clip = Display:pushClip(0, SY - 1, Config.SCREEN_W, self:geom().stageH + 2)
     love.graphics.push()
-    love.graphics.translate(dx, dy)
-    Display.translateX, Display.translateY = dx, dy
+    love.graphics.translate(0, dy)
+    Display.translateY = dy
     self:drawCenterStage()
-    Display.translateX, Display.translateY = 0, 0
+    Display.translateY = 0
     love.graphics.pop()
     Display:popClip(clip)
 end
@@ -669,24 +653,12 @@ local function drawTrackMove(self, e, f)
     local C, lg = Config.COLORS, love.graphics
     local TEXT = C.TEXT
     local W, H, top, stageH = Config.SCREEN_W, Config.SCREEN_H, SY - 1, self:geom().stageH + 2
-    local fade = 1 - smooth(e * 1.5)
-    local _, _, ox, oy = self:trackShift()
-    if ox then
+    local _, oy = self:trackShift()
+    if oy then
+        local fade = 1 - smooth(e * 1.5)
         self:drawOld(0, 0, W, top, fade)
         self:drawOld(0, top + stageH, W, H - top - stageH, fade)
-        local a = 1
-        if self.mockOpt.TRACKMOVE == "SLIDE" then
-            a = fade
-            -- the strip the old stage uncovers comes up out of the dark
-            self:setColor(C.BG, fade)
-            lg.rectangle("fill", ox > 0 and 0 or W + ox, top, math.abs(ox), stageH)
-        end
-        self:drawOld(math_max(0, ox), top + math_max(0, oy), W - math.abs(ox), stageH - math.abs(oy), a, ox, oy)
-    elseif f.fade then
-        self:drawOld(0, 0, W, H, fade)
-    end
-    if self.mockOpt.TRACKMOVE == "RINGS" then
-        for i = 1, 2 do ring(self, i == 1 and LX or RX, CY, 78 + 26 * out(e), f.col, (1 - e) * 0.8) end
+        self:drawOld(0, top + math_max(0, oy), W, stageH - math.abs(oy), 1, 0, oy)
     end
     local a = 1 - math_max(0, (e - 0.55) / 0.45)
     local y = f.y0 + (f.y1 - f.y0) * out(e * 1.36)

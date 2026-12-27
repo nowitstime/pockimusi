@@ -69,31 +69,17 @@ return {
         Menu.page = "ROOT"; H.play(0.02)
         H.eq(C.fx.menuPage and C.fx.menuPage.dir, -1, "back from the left")
     end },
-    { "TRACK MOVE: up and down follows the deck, sideways follows the floor", function()
+    { "tracks scroll like the deck's list: the next from below, track C from above", function()
         local M, C = boot()
         local n = #M.Looper.tracks
-        -- where the next stage comes from, per press: 1-4, then C, then 1 again
-        local from = {
-            LIST   = function(i) return 0, i == n - 1 and -1 or 1 end,
-            DROP   = function(i) return 0, i == n - 1 and 1 or -1 end,
-            SCROLL = function(i) return i == n and -1 or 1, 0 end,
-        }
-        from.SLIDE = from.SCROLL
-        local function sign(v) return v > 0 and 1 or v < 0 and -1 or 0 end
-        for _, style in ipairs(C.MOCK_OPTS.TRACKMOVE) do
-            C:setMockOpt("TRACKMOVE", style)
-            for i = 1, n do
-                H.play(0.05, { "SELECT" }); H.play(0.02)
-                local dx, dy, ox, oy = C:trackShift()
-                H.eq(dx ~= nil, from[style] ~= nil, style .. " moves the stage")
-                if dx then
-                    local x, y = from[style](i)
-                    H.eq(sign(dx), x, style .. " x " .. i); H.eq(sign(dy), y, style .. " y " .. i)
-                    H.truthy(ox * x <= 0 and oy * y <= 0, "the old one leaves the other way")
-                end
-                H.play(0.5)
-                H.eq(C:trackShift(), nil, "at rest")
-            end
+        for i = 1, n do                     -- 2, 3, 4, C, and 1 again
+            H.play(0.05, { "SELECT" }); H.play(0.02)
+            local new, old = C:trackShift()
+            local toC = i == n - 1
+            H.truthy(new and (toC and new < 0 or not toC and new > 0), "where it comes from " .. i)
+            H.truthy(toC and old >= 0 or not toC and old <= 0, "the old one leaves the other way")
+            H.play(0.5)
+            H.eq(C:trackShift(), nil, "at rest")
         end
     end },
     { "cleared notes leave, undone ones land, and neither lingers", function()
