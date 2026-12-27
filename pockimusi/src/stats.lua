@@ -54,6 +54,7 @@ local function fresh()
         firstDay = nil,        -- "2026-12-02"
         lastDay = nil,
         found = {},            -- FOUND star id -> 1 once this device has done it
+        foundSeen = {},        -- FOUND star id -> 1 once its star has been watched lighting
     }
 end
 
@@ -176,6 +177,20 @@ end
 
 function Stats:isFound(id)
     return ensure(self).found[id] ~= nil
+end
+
+-- The stars found since the FOUND page was last open, now counted as seen:
+-- a set of ids, or nil when there are none
+function Stats:takeNewFound()
+    local d, new = ensure(self), nil
+    for _, id in ipairs(self.FOUND_IDS) do
+        if d.found[id] and not d.foundSeen[id] then
+            new = new or {}
+            new[id], d.foundSeen[id] = true, 1
+            self.dirty = true
+        end
+    end
+    return new
 end
 
 -- A note you played (from Instruments:playNote / holdNote)

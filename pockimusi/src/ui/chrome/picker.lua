@@ -165,13 +165,7 @@ function Chrome:drawInstrumentShelf(track)
     local targetX = cx0 + (curPos - 1) * (cw + gap)
 
     local animKey = "INST:" .. curGroup .. ":" .. count
-    local anim = self.shelfAnim
-    if not anim or anim.key ~= animKey then
-        anim = { key = animKey, x = targetX }
-        self.shelfAnim = anim
-    end
-    anim.x = anim.x + (targetX - anim.x) * 0.4
-    if math.abs(targetX - anim.x) < 0.5 then anim.x = targetX end
+    local lineX = self:glide(animKey, targetX)
 
     for k, i in ipairs(shown) do
         local inst = catalog[i]
@@ -260,7 +254,7 @@ function Chrome:drawInstrumentShelf(track)
 
     -- Soft sliding accent underline beneath the active card
     self:setColor(pc, 0.95)
-    love.graphics.rectangle("fill", math_floor(anim.x + 14), cy + ch + 2, math_floor(cw - 28), 2, 1, 1)
+    love.graphics.rectangle("fill", math_floor(lineX + 14), cy + ch + 2, math_floor(cw - 28), 2, 1, 1)
 
     -- Bottom strip: L1/R1 browse hint, full colour-coded catalog map, position
     local by = Y + H - 17
@@ -325,7 +319,6 @@ function Chrome:drawPickerShelf()
         if track and not track.isLane then
             return self:drawInstrumentShelf(track)
         end
-        self.shelfAnim = nil
         return
     elseif mode == "TRACK" and not Song.page and not Modes.trackPage.pending and Modes.trackPage.picker then
         picker = Modes.trackPage.picker
@@ -336,7 +329,6 @@ function Chrome:drawPickerShelf()
         end
         col = Config.MODE_COLORS.TRACK
     else
-        self.shelfAnim = nil
         return
     end
     if not row or not row.items then return end
@@ -344,7 +336,8 @@ function Chrome:drawPickerShelf()
     local C = Config.COLORS
     local items, idx = row.items, clamp(row.index or 1, 1, #row.items)
     local cur = items[idx]
-    local a = clamp(picker.timer / 0.25, 0.0, 1.0)             -- fades out at the end
+    -- it slides away as its time runs out (moves.lua); without MOTION it fades
+    local a = self:motionOn() and 1.0 or clamp(picker.timer / 0.25, 0.0, 1.0)
     local X, Y, W, H = self:shelfBox()
 
     -- cover the deck, with the playhead's star that pokes out above it
@@ -413,16 +406,10 @@ function Chrome:drawPickerShelf()
 
     -- The highlight slides to the current chip (and jumps when the chips change)
     local animKey = row.key .. ":" .. (shown[1] or 0) .. ":" .. count
-    local anim = self.shelfAnim
-    if not anim or anim.key ~= animKey then
-        anim = { key = animKey, x = targetX }
-        self.shelfAnim = anim
-    end
-    anim.x = anim.x + (targetX - anim.x) * 0.4
-    if math.abs(targetX - anim.x) < 0.5 then anim.x = targetX end
+    local markX = self:glide(animKey, targetX)
 
     self:setColor(col, 0.18 * a)
-    love.graphics.rectangle("fill", anim.x, cy, cw, ch, 8, 8)
+    love.graphics.rectangle("fill", markX, cy, cw, ch, 8, 8)
     for k, i in ipairs(shown) do
         local it = items[i]
         local x = cx0 + (k - 1) * (cw + gap)

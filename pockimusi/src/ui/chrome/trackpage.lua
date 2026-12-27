@@ -330,11 +330,12 @@ function Chrome:drawTrackPageView(def, state, track, col)
         local off = (row.kind == "fx") and not row.on
 
         if isSel and self.mockRowGlow then
+            local gy = self:glide("trackRow", y)
             self:setColor(col, 0.16)
-            love.graphics.rectangle("fill", 192, y - 9, 256, 18, 5, 5)
-            self:mockGlowRect(192, y - 9, 256, 18, 5, TP_MOON_GLOW, 0.8)
+            love.graphics.rectangle("fill", 192, gy - 9, 256, 18, 5, 5)
+            self:mockGlowRect(192, gy - 9, 256, 18, 5, TP_MOON_GLOW, 0.8)
             self:setColor(col)
-            love.graphics.rectangle("fill", 192, y - 6, 3, 12, 1, 1)
+            love.graphics.rectangle("fill", 192, gy - 6, 3, 12, 1, 1)
         elseif isSel then
             self:setColor(col, 0.18)
             love.graphics.rectangle("fill", 192, y - 9, 256, 18, 5, 5)
@@ -348,7 +349,7 @@ function Chrome:drawTrackPageView(def, state, track, col)
             love.graphics.rectangle("fill", bx, y - 2, bw, 4, 2, 2)
             if not off then
                 self:setColor(col, isSel and 1.0 or 0.6)
-                love.graphics.rectangle("fill", bx, y - 2, math.max(3, bw * clamp(row.amount, 0, 1)), 4, 2, 2)
+                love.graphics.rectangle("fill", bx, y - 2, math.max(3, bw * clamp(self:glide(row.key or row.label, row.amount), 0, 1)), 4, 2, 2)
             end
         end
         y = y + 19

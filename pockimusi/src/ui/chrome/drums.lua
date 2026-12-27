@@ -69,9 +69,11 @@ function Chrome:drawDrumLanes(def, state, track, col)
         drumLaneLit[i] = lit
 
         if lit then
-            self:setColor(col, 0.16 + flash * 0.12)
+            -- the last of a flash fades out rather than cutting off
+            local k = (down or not self:motionOn()) and 1 or math.min(1, (flash - 0.05) / 0.2)
+            self:setColor(col, (0.16 + flash * 0.12) * k)
             love.graphics.rectangle("fill", 204, top, 232, 40, 4, 4)
-            self:setColor(col)
+            self:setColor(col, k)
             love.graphics.rectangle("line", 204, top, 232, 40, 4, 4)
         end
 

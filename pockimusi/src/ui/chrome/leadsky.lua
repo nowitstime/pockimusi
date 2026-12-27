@@ -153,8 +153,11 @@ local function easedRange(state, notes, hits, holds)
     end
     if not lo then lo, hi = state.skyLo or 0, state.skyHi or 12 end
     if hi - lo < 12 then local m = (lo + hi) * 0.5; lo, hi = m - 6, m + 6 end
-    state.skyLo = state.skyLo and (state.skyLo + (lo - state.skyLo) * 0.15) or lo
-    state.skyHi = state.skyHi and (state.skyHi + (hi - state.skyHi) * 0.15) or hi
+    -- 15% of the way each 60th of a second, whatever the frame rate
+    local dt = love.timer.getDelta and love.timer.getDelta() or 1 / 60
+    local k = 1 - 0.85 ^ (math_min(dt, 0.1) * 60)
+    state.skyLo = state.skyLo and (state.skyLo + (lo - state.skyLo) * k) or lo
+    state.skyHi = state.skyHi and (state.skyHi + (hi - state.skyHi) * k) or hi
     return state.skyLo, state.skyHi
 end
 
@@ -260,11 +263,11 @@ local function flyIn(self, col, notes, hits, window, x0, py, lenPx, edgeAt)
 end
 
 -- A held note: a star parked on the edge that slides with the pitch
-local function heldStars(self, col, holds, x, py, clock)
+local function heldStars(self, col, holds, x, py)
     local C = Config.COLORS
     for _, hd in ipairs(holds) do
         local y = py(hd.semis, 1)
-        local pulse = 0.5 + 0.5 * math_sin(clock * 5)
+        local pulse = self:beatWave(1)
         glow(self, col, x, y, 4 + pulse * 0.6, 0.5)
         self:setColor(col, 0.25 + 0.15 * pulse)
         love.graphics.circle("line", x, y, 5 + pulse * 0.8)
@@ -298,7 +301,7 @@ local function drawSky(self, col, ty, notes, hits, lo, hi, window, ctx)
         place = function(nt) return x0 + nt.ahead * pps, py(nt.semis) end,
         trail = function(nt) return math_min(nt.len, window * 0.25) * pps * 2.6 end,
     }, function() return x0 end)
-    heldStars(self, col, ctx.holds, x0, py, ctx.clock)
+    heldStars(self, col, ctx.holds, x0, py)
     noteLetter(self, ty, x0, ctx.holds, ctx)
 end
 
@@ -314,7 +317,7 @@ function Chrome:drawLeadSky(def, state, track, col, ty)
     local lo, hi = easedRange(state, notes, hits, holds)
     local last = state.skyHits and state.skyHits[#state.skyHits]
     local ctx = { lastHit = last, lastAge = last and ((state.skyClock or 0) - last.t) / (stepSec * 8) or nil,
-                  holds = holds, clock = state.skyClock or 0 }
+                  holds = holds }
     drawSky(self, col, ty, notes, hits, lo, hi, window, ctx)
 end
 

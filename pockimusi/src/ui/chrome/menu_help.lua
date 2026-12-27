@@ -16,6 +16,7 @@ local Config = require("src.config")
 local Menu   = require("src.menu")
 local Stats  = require("src.stats")
 
+local clamp = Config.clamp
 local math_floor = math.floor
 
 return function(Chrome)
@@ -147,12 +148,10 @@ function Chrome:foundMove(i, dir)
     return best
 end
 
-local function beatEnv()
-    local Looper = require("src.looper")
-    if not Looper.playing then return 0 end
-    local f = (Looper.tick % Looper.PPQN) / Looper.PPQN
-    return (1 - f) * (1 - f)
-end
+-- Stars found since the page was last open light up once: their lines draw to
+-- them from the stars already lit, then the star catches. How far each part
+-- is (0 = not begun, 1 = done and at rest); `new` is false for the rest.
+Chrome.FOUND_DRAW, Chrome.FOUND_LIGHT = 0.45, 0.8
 
 function Chrome:drawHelpFound()
     local C = Config.COLORS
@@ -164,18 +163,51 @@ function Chrome:drawHelpFound()
     end
     self:drawMenuFrame("FOUND", lit .. " OF " .. #stars .. " ON THIS DEVICE")
     local instCol = self:trackColor(Looper.activeTrack)
-    local env = beatEnv()
+    local env = self:beatEnv()
+    -- (asked for once per opening: the page wasn't drawn last frame)
+    local now = love.timer.getTime()
+    if now - (self.foundDrawnAt or -9) > 0.25 then
+        local new = Stats:takeNewFound()
+        self.fx.found = nil
+        if new and self:motionOn() then
+            self:startFx("found", 0.35 + self.FOUND_DRAW + self.FOUND_LIGHT, { new = new })
+        end
+    end
+    self.foundDrawnAt = now
+    local e, fx = self:fxAge("found")
+    local new = e and fx.new or nil
+    local t = e and (e * fx.dur - 0.35) or 0
+    local lineK = self.easeOut(t / self.FOUND_DRAW)
+    local lightK = clamp((t - self.FOUND_DRAW + 0.05) / self.FOUND_LIGHT, 0, 1)
     for _, l in ipairs(self.FOUND_LINKS) do
         local a, b = stars[l[1]], stars[l[2]]
         local both = Stats:isFound(a.id) and Stats:isFound(b.id)
-        self:setColor(C.SILVER, both and 0.42 or 0.12)
-        lg.setLineWidth(both and 1.2 or 1)
+        local fresh = both and new and (new[a.id] or new[b.id])
+        self:setColor(C.SILVER, (both and not fresh) and 0.42 or 0.12)
+        lg.setLineWidth((both and not fresh) and 1.2 or 1)
         lg.line(a.x, a.y, b.x, b.y)
+        if fresh and lineK > 0 then
+            if new[a.id] and not new[b.id] then a, b = b, a end       -- from the star already lit
+            local x, y = a.x + (b.x - a.x) * lineK, a.y + (b.y - a.y) * lineK
+            self:setColor(C.TEXT, 1 - 0.55 * lightK)
+            lg.setLineWidth(1.6)
+            lg.line(a.x, a.y, x, y)
+            if lineK < 1 then self:drawStarGlint(x, y, 6, C.TEXT, 1) end
+        end
     end
     lg.setLineWidth(1)
     for _, s in ipairs(stars) do
         local on = Stats:isFound(s.id)
+        local lighting = on and new and new[s.id]
+        if lighting and lightK <= 0 then on = false end
         if on then
+            if lighting and lightK < 1 then
+                self:setColor(C.TEXT, 0.3 * (1 - lightK))
+                lg.circle("fill", s.x, s.y, 9 + 14 * self.easeOut(lightK))
+                self:setColor(C.TEXT, 0.8 * (1 - lightK))
+                lg.circle("line", s.x, s.y, 9 + 26 * self.easeOut(lightK))
+                self:drawStarGlint(s.x, s.y, 7 + 16 * (1 - lightK), C.TEXT, 1)
+            end
             self:setColor(C.TEXT, 0.10)
             lg.circle("fill", s.x, s.y, 9)
             self:drawStarGlint(s.x, s.y, 7, C.TEXT, 1)

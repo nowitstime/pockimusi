@@ -673,16 +673,12 @@ function Chrome:drawLiveFxViewD(def, state, track, instCol, t)
         else love.graphics.print(tile.name, math_floor(tile.x - self.fontSmall:getWidth(tile.name) * 0.5), y + 6) end
         self:mockFxGlyph(tile.name, tile.x - 30, y + 24, 60, 16, on and instCol or C.SILVER, on and 0.9 or 0.35, on, t)
     end
-    local beatFrac = 0
-    if Looper.playing then
-        local ppq = Looper.PPQN or 480
-        beatFrac = (Looper.tick % ppq) / ppq
-    end
+    local env = self:beatEnv()
     self:setColor(C.BG)
     love.graphics.circle("fill", 320, 194, 14)
     self:setColor(C.SILVER, 0.5)
     love.graphics.circle("line", 320, 194, 14)
-    self:drawStarGlint(320, 194, 6 + (1 - beatFrac) * 4, instCol, Looper.playing and (1 - beatFrac * 0.7) or 0.5)
+    self:drawStarGlint(320, 194, 6 + env * 4, instCol, Looper.playing and (0.3 + env * 0.7) or 0.5)
     love.graphics.setFont(self.fontTiny)
     local note = "ALL TRACKS  -  HOLD TO PUNCH IN"
     self:setColor(C.MUTED)

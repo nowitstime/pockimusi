@@ -6,6 +6,7 @@ local Config = require("src.config")
 local Osd = require("src.osd")
 
 local math_floor = math.floor
+local clamp = Config.clamp
 local W, H = 236, 30            -- pill size
 local SEGMENTS = 16
 
@@ -43,7 +44,10 @@ return function(Chrome)
 
     function Chrome:drawOsd()
         local alpha = Osd:alpha()
-        if alpha <= 0 then return end
+        if alpha <= 0 then self.osdSince = nil; return end
+        local now = love.timer.getTime()
+        self.osdSince = self.osdSince or now
+        if self:motionOn() then alpha = alpha * clamp((now - self.osdSince) / 0.1 + 0.15, 0, 1) end
         local g = love.graphics
         local C = Config.COLORS
         local accent = Osd.kind == "brightness" and C.AMBER or C.CYAN

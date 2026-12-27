@@ -40,9 +40,10 @@ function Chrome:drawMixerView()
         mixSmall[i] = (fs:getWidth(label) <= 40)
 
         if sel then
+            local gx = self:glide("mixTrack", cx)
             self:setColor(col, 0.08)
-            love.graphics.rectangle("fill", cx - 22, 94, 44, 220, 5, 5)
-            self:mockGlowRect(cx - 22, 94, 44, 220, 5, moon, 0.8)
+            love.graphics.rectangle("fill", gx - 22, 94, 44, 220, 5, 5)
+            self:mockGlowRect(gx - 22, 94, 44, 220, 5, moon, 0.8)
         end
 
         for k = 0, 10 do

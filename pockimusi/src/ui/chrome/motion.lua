@@ -1,5 +1,5 @@
 -- ============================================================================
--- src/ui/chrome/motion.lua — Page Transitions, Press Ripples & Halo Twinkles
+-- src/ui/chrome/motion.lua — Sky Fades, the Menu Drawer, Press Ripples & Halo Twinkles
 -- (part of src/ui/chrome.lua: adds methods to the Chrome table)
 -- ============================================================================
 
@@ -18,9 +18,8 @@ return function(Chrome)
 local function motionOn(self) return self.mockOpt and self.mockOpt.MOTION == "ON" end
 
 -- ----------------------------------------------------------------------------
--- Motion: page transitions, press ripples, a rare twinkle
+-- Motion: the skies' fade, press ripples, a rare twinkle (the rest: moves.lua)
 -- ----------------------------------------------------------------------------
-Chrome.TRANS_TIME = 0.18
 Chrome.FADE_TIME = 0.35        -- colour sky <-> moonlit sky, playing <-> settings
 Chrome.RIPPLE_TIME = 0.32
 Chrome.MENU_PEEK = 0.28        -- fraction of the menu pulled up while SELECT + START are held
@@ -143,6 +142,7 @@ function Chrome:motionUpdate()
     local mode = Modes.current or "NORMAL"
     local Menu = package.loaded["src.menu"]
     updateMenuAnim(self, now, mode, Menu)
+    self:watchMoves()
 
     local menuOpen = Menu and Menu.open and true or false
     local effMode = self:stageMode(mode)
@@ -168,7 +168,8 @@ function Chrome:motionUpdate()
     if not motionOn(self) then self.ripples = nil; return end
     self.ripples = self.ripples or {}
     if menuOpen or mode == "MENU" or mode == "MENU_HOLD" then return end
-    local col = self:trackColor(Looper.activeTrack)
+    -- colour is for playing: a settings page's rings are silver, like the page
+    local col = self:isPlayMode(effMode) and self:trackColor(Looper.activeTrack) or Config.COLORS.SILVER
     for i = 1, #RIPPLE_BTNS do
         local b = RIPPLE_BTNS[i]
         if Input.pressed[b[1]] then
@@ -177,20 +178,9 @@ function Chrome:motionUpdate()
     end
 end
 
--- The rise-and-fade of a page that just opened: returns the y offset to draw
--- the stage at, and how much dark is still over it
-function Chrome:transitionState()
-    if not motionOn(self) or not self.transT0 then return 0, 0 end
-    if self:moonFade() then return 0, 0 end      -- the skies' fade is the transition
-    local e = (love.timer.getTime() - self.transT0) / self.TRANS_TIME
-    if e >= 1 then return 0, 0 end
-    local k = 1 - (1 - e) ^ 3                     -- ease out
-    return (self.transSettings and (1 - k) * 8 or 0), (1 - k) * 0.8
-end
-
 -- While a playing page and a settings page swap, how much moonlight is on
 -- the stage (0 = the colour sky, 1 = the moon stage); nil when not fading.
--- In COLOUR pages both skies are the same, so the old rise plays instead.
+-- In COLOUR pages both skies are the same, so there is nothing to fade.
 function Chrome:moonFade()
     if not (self.transFade and self.transT0) or not motionOn(self) then return nil end
     if (self.mockOpt.PAGES or "MOON") == "COLOUR" then return nil end

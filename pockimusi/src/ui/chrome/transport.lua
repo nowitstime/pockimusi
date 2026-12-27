@@ -55,8 +55,8 @@ function Chrome:drawTransportView(track, trackCol, col)
         if ok then arcStart = st break end
     end
     if arcStart then
-        local a1 = (-90 + arcStart * 30 - 12) * rad
-        local a2 = (-90 + (arcStart + 6) * 30 + 12) * rad
+        local a1 = self:glideAngle("scaleArc", (-90 + arcStart * 30 - 12) * rad, 0.24)
+        local a2 = a1 + 204 * rad
         self:setColor(col, 0.45)
         love.graphics.setLineWidth(2.5)
         love.graphics.arc("line", "open", cx, cy, 72, a1, a2)
@@ -70,6 +70,9 @@ function Chrome:drawTransportView(track, trackCol, col)
         local x, y = cx + math_cos(ang) * 86, cy + math_sin(ang) * 86
         local name = Theory.NOTE_NAMES[pc + 1]
         if pc == root then
+            -- the badge travels round the fifths to the new key
+            local g = self:glideAngle("keyBadge", ang, 0.24)
+            x, y = cx + math_cos(g) * 86, cy + math_sin(g) * 86
             self:drawCapsule(math_floor(x - 11), math_floor(y - 8), 22, 16, name, col, col, C.BG, self.fontTiny)
         else
             self:setColor(inScale[pc] and C.TEXT or C.DIM, inScale[pc] and 0.8 or 1.0)
@@ -82,6 +85,7 @@ function Chrome:drawTransportView(track, trackCol, col)
     local perBar = grid.stepsPerBar or 16
     local sw = 0.0
     if perBar == 8 or perBar == 16 then sw = math_max(0.0, ((track.swing or 0.5) - 0.5) * 2.0) end
+    sw = self:glide("swing", sw, 0.18)
     local stepDeg = 360 / perBar
     for k = 0, perBar - 1 do
         local odd = (k % 2 == 1)

@@ -74,7 +74,7 @@ Hidden unless `Config.LAB` is on. Shows the fingering the app sees.
 - [ ] Frame: richer cut corners, or rounded corners with a small ornament like the rest of the screen
 - [ ] Row spacing per instrument
 - [ ] ORNAMENT FULL: rework the corner embellishments
-- [ ] MOTION: rework and expand
+- [ ] MOTION: reworked and expanded 2026-12-27 (`src/ui/chrome/moves.lua`); to try on the RG35XX
 - [x] Boot screen on the RG35XX: works (2026-11-29); on by default
 - [ ] Boot time: build the sounds in the background behind the boot screen?
 - [ ] Choose which test switches to drop, and which (if any) stay under a look / appearance heading

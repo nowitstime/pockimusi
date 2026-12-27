@@ -94,6 +94,9 @@ function Chrome:drawCenterStage()
     local SH = G.stageH                -- the stage's height (CORNERS: no strip inside)
     local borderCol = (mode == "NORMAL") and Config.shade(instCol, 0.45) or (Config.MODE_COLORS[mode] or C.GRID)
     if Song.recording and playMode then borderCol = C.RED end
+    -- while the record line runs round (or back), the frame under it is plain
+    local recLine = playMode and self:recLine() or nil
+    if recLine then borderCol = Config.shade(instCol, 0.45) end
     if mockD then
         self:mockModeBackdrop(def, instCol, mode)
     else
@@ -107,9 +110,10 @@ function Chrome:drawCenterStage()
         love.graphics.rectangle("fill", 9, 51, 622, SH - 2, 6, 6)
     end
     self:setColor(borderCol)
-    love.graphics.setLineWidth((mode == "NORMAL" and not Song.recording) and 1 or 2)
+    love.graphics.setLineWidth((recLine or (mode == "NORMAL" and not Song.recording)) and 1 or 2)
     love.graphics.rectangle("line", 8, 50, 624, SH, 6, 6)
     love.graphics.setLineWidth(1)
+    if recLine then self:drawRecLine(recLine) end
     if self.drawStageOrnament and playMode then
         self:drawStageOrnament(8, 50, 624, SH, Config.shade(instCol, 0.75), false)
     end
@@ -188,7 +192,7 @@ function Chrome:drawCenterStage()
     elseif mode == "TRACK" then
         -- Style 2 compact group + instrument pill header (with L1 / R1 caps)
         self:drawInstrumentTabs(track, accent)
-    else
+    elseif not (playMode and self:drawCountIn()) then      -- the count-in takes the title's place
         local tw0 = self.fontMed:getWidth(titleStr)
         if self.drawCartouche then
             self:drawCartouche(320, 62, tw0, playMode and Config.shade(instCol, 0.8) or C.SILVER)
