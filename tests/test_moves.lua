@@ -69,18 +69,27 @@ return {
         Menu.page = "ROOT"; H.play(0.02)
         H.eq(C.fx.menuPage and C.fx.menuPage.dir, -1, "back from the left")
     end },
-    { "tracks scroll the way the star goes: on to the right, back to the first on the left", function()
+    { "TRACK MOVE: up and down follows the deck, sideways follows the floor", function()
         local M, C = boot()
+        local n = #M.Looper.tracks
+        -- where the next stage comes from, per press: 1-4, then C, then 1 again
+        local from = {
+            LIST   = function(i) return 0, i == n - 1 and -1 or 1 end,
+            DROP   = function(i) return 0, i == n - 1 and 1 or -1 end,
+            SCROLL = function(i) return i == n and -1 or 1, 0 end,
+        }
+        from.SLIDE = from.SCROLL
+        local function sign(v) return v > 0 and 1 or v < 0 and -1 or 0 end
         for _, style in ipairs(C.MOCK_OPTS.TRACKMOVE) do
             C:setMockOpt("TRACKMOVE", style)
-            local moves = style == "SCROLL" or style == "SLIDE"
-            for i = 1, #M.Looper.tracks do
-                H.tap("SELECT")
-                local dx, old = C:trackShift()
-                H.eq(dx ~= nil, moves, style .. " sideways")
-                if moves then
-                    local back = i == #M.Looper.tracks
-                    H.truthy(back and dx <= 0 and old >= 0 or not back and dx >= 0 and old <= 0, style .. " direction " .. i)
+            for i = 1, n do
+                H.play(0.05, { "SELECT" }); H.play(0.02)
+                local dx, dy, ox, oy = C:trackShift()
+                H.eq(dx ~= nil, from[style] ~= nil, style .. " moves the stage")
+                if dx then
+                    local x, y = from[style](i)
+                    H.eq(sign(dx), x, style .. " x " .. i); H.eq(sign(dy), y, style .. " y " .. i)
+                    H.truthy(ox * x <= 0 and oy * y <= 0, "the old one leaves the other way")
                 end
                 H.play(0.5)
                 H.eq(C:trackShift(), nil, "at rest")
