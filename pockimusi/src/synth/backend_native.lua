@@ -189,6 +189,8 @@ function BackendNative:_startMiniaudioShim(blockFrames, async)
     return false
 end
 
+local RETRY_OPEN_SEC, RETRY_OPEN_MAX = 3.0, 48.0    -- twice as long after each try
+
 -- Once a frame while the device opens in the background: when it is done,
 -- say how long it took; if it failed, fall back as a blocking start would
 function BackendNative:_checkOpening(facade)
@@ -208,13 +210,39 @@ function BackendNative:_checkOpening(facade)
     self._lastError = "pocki_host_start failed"
     if print then print("[Pockimusi] sound device didn't open (" .. ms .. " ms)") end
     if love and love.audio and self:_startQueueableShim(opening.blockFrames) then return end
-    if facade then
+    -- nothing plays: keep trying, instead of staying silent until a restart
+    self._retryWait = math.min(RETRY_OPEN_MAX, opening.retry and self._retryWait * 2 or RETRY_OPEN_SEC)
+    self._retryBlock, self._retryIn = opening.blockFrames, self._retryWait
+    if facade and not opening.retry then
         facade.bootWarning = "AUDIO V2 SHIM FAILED (" .. tostring(self._lastError or "unknown") .. ") - CHECK AUDIO SHIM IN MENU"
     end
 end
 
+-- No sound device opened: try again now and then (in the background)
+function BackendNative:_retryOpening(facade, dt)
+    self._retryIn = self._retryIn - (dt or 0)
+    if self._retryIn > 0 or self._threadStuck then return end
+    local block = self._retryBlock
+    self._retryBlock = nil
+    -- Nothing rendered meanwhile, so everything played since waits in the
+    -- queue: play it into the void (no device: this thread may render), then
+    -- start clean and send the mix and effects again
+    self._scratch = self._scratch or ffi.new("float[?]", block * 2)
+    self._lib.pocki_render(self._eng, self._scratch, block)
+    self:panic(facade)
+    self._lib.pocki_render(self._eng, self._scratch, block)
+    facade._syncCache = nil
+    if self:_startMiniaudioShim(block, true) then
+        if self._opening then self._opening.retry = true end
+        facade.bootWarning = nil
+    else
+        self._retryWait = math.min(RETRY_OPEN_MAX, self._retryWait * 2)
+        self._retryBlock, self._retryIn = block, self._retryWait
+    end
+end
+
 function BackendNative:shutdown()
-    self._opening = nil
+    self._opening, self._retryBlock = nil, nil
     if self._thread then
         local ctrl = love and love.thread and love.thread.getChannel("pocki_audio_ctrl")
         if ctrl then ctrl:push("stop") end
@@ -580,6 +608,7 @@ function BackendNative:update(facade, dt)
     facade:runScheduled()
 
     if self._opening then self:_checkOpening(facade) end
+    if self._retryBlock then self:_retryOpening(facade, dt) end
     -- Poll miniaudio device restart flag (handles headphone reroute / suspend recovery safely)
     if self._lib and self._shimActive == "miniaudio" and not self._opening then
         if self._lib.pocki_host_poll() == 1 and print then

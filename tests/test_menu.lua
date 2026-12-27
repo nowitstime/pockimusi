@@ -246,6 +246,29 @@ return {
         H.eq(M.Patterns.summary("D").broken, true, "D broken")
     end },
 
+    { "a slot summary isn't worked out again until the slot's file changes", function()
+        local M = H.loadMain()
+        H.play(0.1)
+        local P, Save = M.Patterns or require("src.patterns"), require("src.save")
+        M.Looper.bpm = 100
+        P.save("E")
+        local real, decodes = Save.decode, 0
+        Save.decode = function(...) decodes = decodes + 1; return real(...) end
+        local ok, err = pcall(function()
+            H.eq(P.summary("E").bpm, 100, "read")
+            H.eq(P.summary("E").bpm, 100, "again")
+            H.eq(decodes, 1, "decoded once")
+            M.Looper.bpm = 120
+            P.save("E")
+            H.eq(P.summary("E").bpm, 120, "the new file")
+            H.eq(decodes, 2, "decoded again")
+            P.save("F"); P.clear("E")
+            H.eq(P.summary("E").empty, true, "emptied")
+        end)
+        Save.decode = real
+        if not ok then error(err, 0) end
+    end },
+
     { "the slot summary reads tempo, key, instruments and notes", function()
         local M = boot()
         recordHit("B")
@@ -572,6 +595,16 @@ return {
         H.eq(#el, 1, "a settings page: its L1")
         H.eq(#er, 0, "a shoulder that does nothing is left out")
 
+        -- the Sound page: L1 / R1 change the instrument, except on track C
+        local tl, tr = C2:cornerItems("TRACK")
+        H.eq(tl[1].w, "< INSTRUMENT", "Sound page left: L1")
+        H.eq(tr[1].w, "INSTRUMENT >", "Sound page right: R1")
+        local was = L.activeTrack
+        L.activeTrack = L.LANE
+        local cl, cr = C2:cornerItems("TRACK")
+        H.eq(#cl + #cr, 0, "track C is always chords: no shoulders")
+        L.activeTrack = was
+
         -- every instrument's corners and the middle fit the top bar together
         local white = { 1, 1, 1, 1 }
         local orig = L.tracks[1].instrumentId
@@ -580,8 +613,8 @@ return {
             L.activeTrack = 1
             for _, mode in ipairs({ "NORMAL", "REC_LATCH", "REC_HOLD", "FX" }) do
                 local l, r, tint, rc = C2:cornerItems(mode)
-                local lw = C2:drawCornerCell(0, l, tint, rc, true)
-                local rw = C2:drawCornerCell(0, r, tint, false, true)
+                local lw = C2:cornerCellWidth(l)
+                local rw = C2:cornerCellWidth(r)
                 -- the tempo always fits; the chord pill too, resting or recording
                 -- (holding L2 on the widest labels it steps aside)
                 local tempo = C2:drawTopMiddle(0, false, true)

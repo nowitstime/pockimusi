@@ -55,8 +55,10 @@ local PanelCache = {
 -- The recorder
 -- ---------------------------------------------------------------------------
 -- What gets swapped out while a panel records. Drawing calls are only
--- written down; state calls are also made for real, because code after them
--- reads the state back (getFont, getScissor, transformPoint...).
+-- written down, and so are the colour, font and line width (hundreds a frame;
+-- READERS below answer for them). The other state calls are also made for
+-- real, because code after them reads the state back (getScissor,
+-- transformPoint...).
 local DRAW = { "rectangle", "circle", "ellipse", "arc", "polygon", "line", "points", "print", "printf", "draw" }
 local STATE = { "setColor", "setFont", "setLineWidth", "setLineStyle", "setLineJoin", "setPointSize",
                 "setBlendMode", "setColorMask", "setScissor", "intersectScissor",
@@ -95,6 +97,10 @@ local bx0, by0, bx1, by1 = huge, huge, -huge, -huge
 local mtx, mty, msx, msy = 0, 0, 1, 1
 local mstack, msp = {}, 0
 local lineW, rfont = 1, nil
+local rcR, rcG, rcB, rcA = 1, 1, 1, 1
+-- a state call was made for real (or push("all") / pop could have): the state
+-- after the panel has to be read back
+local touched = false
 local nCalls = 0
 
 local firstDiff = nil       -- where this frame's tape first differed
@@ -293,8 +299,12 @@ RECORDERS.print = function(text, x, y, r, sx, sy, ox, oy, kx, ky)
     local tt = type(text)
     if tt == "number" then text = tostring(text) elseif tt ~= "string" then tsafe = false return end
     if not rfont then tsafe = false return end
-    local _, nl = text:gsub("\n", "")
-    textBox(text, x, y, rfont:getWidth(text), nl + 1, r, sx, sy, ox, oy)
+    local lines = 1
+    if text:find("\n", 1, true) then
+        local _, nl = text:gsub("\n", "")
+        lines = nl + 1
+    end
+    textBox(text, x, y, rfont:getWidth(text), lines, r, sx, sy, ox, oy)
 end
 
 RECORDERS.printf = function(text, x, y, limit, align, r, sx, sy, ox, oy, kx, ky)
@@ -334,7 +344,7 @@ RECORDERS.setColor = function(r, gg, b, a)
     fC = true
     begin(ID.setColor, 4)
     put(r); put(gg); put(b); put(a)
-    REAL.setColor(r, gg, b, a)
+    rcR, rcG, rcB, rcA = r, gg, b, a or 1
 end
 
 RECORDERS.setFont = function(font)
@@ -342,7 +352,6 @@ RECORDERS.setFont = function(font)
     begin(ID.setFont, 1)
     put(font)
     rfont = font
-    REAL.setFont(font)
 end
 
 RECORDERS.setLineWidth = function(w)
@@ -350,7 +359,6 @@ RECORDERS.setLineWidth = function(w)
     begin(ID.setLineWidth, 1)
     put(w)
     lineW = w or 1
-    REAL.setLineWidth(w)
 end
 
 -- the setters that settle a part of the state (intersectScissor builds on
@@ -370,19 +378,19 @@ local function simpleState(name, nargs)
     local settle = SETTLES[name]
     if nargs == 1 then
         RECORDERS[name] = function(a)
-            settle()
+            settle(); touched = true
             begin(id, 1); put(a)
             REAL[name](a)
         end
     elseif nargs == 2 then
         RECORDERS[name] = function(a, b)
-            settle()
+            settle(); touched = true
             begin(id, 2); put(a); put(b)
             REAL[name](a, b)
         end
     else
         RECORDERS[name] = function(a, b, c, d)
-            settle()
+            settle(); touched = true
             begin(id, 4); put(a); put(b); put(c); put(d)
             REAL[name](a, b, c, d)
         end
@@ -403,11 +411,12 @@ RECORDERS.push = function(stack)
     mstack[k + 1], mstack[k + 2], mstack[k + 3], mstack[k + 4] = mtx, mty, msx, msy
     msp = msp + 1
     -- push("all"): a pop brings back state that may be the picked-up one
-    local j = fsp * 11
+    local j = fsp * 15
     fStack[j + 1] = (stack == "all")
     fStack[j + 2], fStack[j + 3], fStack[j + 4], fStack[j + 5] = fC, fF, fW, fS
     fStack[j + 6], fStack[j + 7], fStack[j + 8], fStack[j + 9] = fJ, fB, fX, fP
     fStack[j + 10], fStack[j + 11] = rfont, lineW
+    fStack[j + 12], fStack[j + 13], fStack[j + 14], fStack[j + 15] = rcR, rcG, rcB, rcA
     fsp = fsp + 1
     REAL.push(stack)
 end
@@ -419,13 +428,14 @@ RECORDERS.pop = function()
         local k = msp * 4
         mtx, mty, msx, msy = mstack[k + 1], mstack[k + 2], mstack[k + 3], mstack[k + 4]
         fsp = fsp - 1
-        local j = fsp * 11
+        local j = fsp * 15
         if fStack[j + 1] then
             -- what was picked up before the push is written down already;
             -- what the panel set inside it is gone again
             fC, fF, fW, fS = fC and fStack[j + 2], fF and fStack[j + 3], fW and fStack[j + 4], fS and fStack[j + 5]
             fJ, fB, fX, fP = fJ and fStack[j + 6], fB and fStack[j + 7], fX and fStack[j + 8], fP and fStack[j + 9]
             rfont, lineW = fStack[j + 10], fStack[j + 11]
+            rcR, rcG, rcB, rcA = fStack[j + 12], fStack[j + 13], fStack[j + 14], fStack[j + 15]
         end
     else
         tsafe = false
@@ -456,11 +466,23 @@ local function unsafe(name, alsoReal)
         begin(id, n)
         for i = 1, n do put((select(i, ...))) end
         tsafe = false
+        touched = true
         if alsoReal then return REAL[name](...) end
     end
 end
 for _, name in ipairs(UNSAFE_DRAW) do unsafe(name, false) end
 for _, name in ipairs(UNSAFE_STATE) do unsafe(name, true) end
+
+-- What a panel reads back of the state that is only written down
+local READERS = {
+    getColor = function() return rcR, rcG, rcB, rcA end,
+    getFont = function() return rfont end,
+    getLineWidth = function() return lineW end,
+}
+for name, f in pairs(READERS) do
+    NAMES[#NAMES + 1] = name
+    RECORDERS[name] = f
+end
 
 local function install(g)
     for i = 1, #NAMES do
@@ -770,7 +792,7 @@ local function build(self, g, slot, ox, oy, scx, scy, target, msaa, dpi, tw, th)
 end
 
 local function blit(g, slot)
-    local mode, alphaMode = g.getBlendMode()
+    local mode, alphaMode = slot.endState[9], slot.endState[10]
     g.push()
     g.origin()
     g.setScissor()
@@ -803,6 +825,8 @@ function PanelCache:run(name, fn, a1, a2, a3, a4, a5, a6, a7, a8)
     bx0, by0, bx1, by1 = huge, huge, -huge, -huge
     mtx, mty, msx, msy, msp = 0, 0, 1, 1, 0
     lineW, rfont, nCalls = slot.startState[6] or 1, slot.startState[5], 0
+    rcR, rcG, rcB, rcA = slot.startState[1], slot.startState[2], slot.startState[3], slot.startState[4]
+    touched = false
     -- what the picture also depends on: where it lands, and on what
     put(ox); put(oy); put(scx); put(scy); put(target or false)
     put(msaa); put(dpi); put(tw); put(th); put(self.gen)
@@ -830,7 +854,14 @@ function PanelCache:run(name, fn, a1, a2, a3, a4, a5, a6, a7, a8)
         slot.valid = false
         slot.diffAt = firstDiff or (tn + 1)
     end
-    saveState(g, slot.endState)
+    -- the state the drawing would have left
+    local s0, s1 = slot.startState, slot.endState
+    if touched then
+        saveState(g, s1)
+    else
+        for i = 7, 15 do s1[i] = s0[i] end
+    end
+    s1[1], s1[2], s1[3], s1[4], s1[5], s1[6] = rcR, rcG, rcB, rcA, rfont, lineW
 
     local keep = tsafe and nCalls >= self.MIN_CALLS and msp == 0
     if keep and not tdiff and slot.valid and slot.canvas then
@@ -843,11 +874,19 @@ function PanelCache:run(name, fn, a1, a2, a3, a4, a5, a6, a7, a8)
     else
         -- changed (or can't be kept): draw it now, as it always was
         slot.valid = slot.valid and not tdiff
-        loadState(g, slot.startState)
+        if touched then loadState(g, s0) end
         replay(g, tape, i0, tn, 0, 0, nil)
         slot.direct, slot.last = slot.direct + 1, tdiff and "D" or "X"
     end
-    loadState(g, slot.endState)
+    if touched then
+        loadState(g, s1)
+    else
+        -- only what the panel or the paste changed
+        g.setColor(rcR, rcG, rcB, rcA)
+        if rfont then g.setFont(rfont) end
+        if lineW ~= s0[6] then g.setLineWidth(lineW) end
+        if s0[11] then g.setScissor(s0[11], s0[12], s0[13], s0[14]) end
+    end
     tape = nil
     runLive()
     return res

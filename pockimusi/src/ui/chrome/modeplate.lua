@@ -536,7 +536,7 @@ function Chrome:drawMockTrackStage(def, state, track, instCol)
     local showDef = pending and Instruments:getDefinition(pending) or def
     local showCol = pending and self:instrumentColor(showDef, instCol) or instCol
     self:mockModeBackdrop(showDef, showCol, "TRACK", pending and showCol or nil)
-    self:mockInstrumentPill(track, instCol)
+    self:drawSoundTitle(track, instCol)
     if not pending then
         self:mockDpad(102, 188, nil, instCol, true)
         if not def.NO_FX then
@@ -556,58 +556,39 @@ function Chrome:drawMockTrackStage(def, state, track, instCol)
     self:drawFooterStrip(def)
 end
 
-function Chrome:mockInstrumentPill(track, col)
+-- The Sound page's title: the play page's plate with the instrument's name
+-- centred, the track on its left and the instrument's place in the catalogue
+-- on its right. L1 / R1 are in the top bar's corners (CORNERS), or else caps
+-- beside the plate.
+function Chrome:drawSoundTitle(track, col)
     local C = Config.COLORS
     local pending = Modes.trackPage.pending
     local inst = Instruments:getDefinition(pending or track.instrumentId)
     local pc = self:instrumentColor(inst, col)
-    if not track.isLane then
+    local fm, ft = self.fontMed, self.fontTiny
+    local mid, name = 67, inst.name
+    local tw = fm:getWidth(name)
+    self:drawCartouche(320, mid - 7, tw, pc)
+    love.graphics.setFont(fm)
+    self:setColor(C.TEXT)
+    love.graphics.print(name, math_floor(320 - tw * 0.5), math_floor(mid - self:lineHeight(fm) * 0.5))
+
+    local out = (tw + 34) * 0.5 + 72        -- past the plate's line and its star
+    local ty = math_floor(mid - self:lineHeight(ft) * 0.5)
+    local label = "TRACK " .. Looper:slotLabel(track.slot)
+    local lx, rx = 320 - out - ft:getWidth(label), 320 + out
+    love.graphics.setFont(ft)
+    self:setColor(C.SILVER)
+    love.graphics.print(label, math_floor(lx), ty)
+    if track.isLane then return end
+    local place = self:selectedTab(track) .. " OF " .. #Instruments.catalog
+    self:setColor(C.MUTED)
+    love.graphics.print(place, math_floor(rx), ty)
+    if not self:geom().floor then
         local lOn, rOn = Input.down.L1, Input.down.R1
         local capCol = pending and pc or C.SILVER
-        self:drawCapsule(206, 57, 28, 20, "L1", capCol, lOn and capCol or C.PANEL_HI, lOn and C.BG or capCol, self.fontTiny)
-        self:drawCapsule(406, 57, 28, 20, "R1", capCol, rOn and capCol or C.PANEL_HI, rOn and C.BG or capCol, self.fontTiny)
-    end
-    local px, py, pw, ph = 240, 56, 160, 22
-    self:setColor(pending and Config.shade(pc, 0.24) or pc, pending and 1.0 or 0.2)
-    love.graphics.rectangle("fill", px, py, pw, ph, ph * 0.5, ph * 0.5)
-    self:mockGlowRect(px, py, pw, ph, ph * 0.5, pc, pending and 0.95 or 0.85)
-    love.graphics.setFont(self.fontMed)
-    local name = inst.name
-    local f = (self.fontMed:getWidth(name) <= pw - 36) and self.fontMed or self.fontSmall
-    love.graphics.setFont(f)
-    self:setColor(C.TEXT)
-    love.graphics.print(name, math_floor(px + (pw - f:getWidth(name)) * 0.5), math_floor(py + (ph - self:lineHeight(f)) * 0.5))
-    if not track.isLane then
-        local catalog = Instruments.catalog
-        local n = #catalog
-        local idx = self:selectedTab(track)
-        local step, ggap = 6, 3
-        local total = (n - 1) * step
-        for i = 2, n do
-            if Instruments:groupOf(catalog[i]).id ~= Instruments:groupOf(catalog[i - 1]).id then
-                total = total + ggap
-            end
-        end
-        local x = 320 - total * 0.5
-        local dy = py + ph + 4
-        for i = 1, n do
-            if i > 1 and Instruments:groupOf(catalog[i]).id ~= Instruments:groupOf(catalog[i - 1]).id then
-                x = x + ggap
-            end
-            local item = catalog[i]
-            local dc = self:instrumentColor(item, C.DIM)
-            if i == idx then
-                self:drawDiamond(x, dy, 2.4, pc)
-            elseif pending and item.id == track.instrumentId then
-                self:setColor(dc, 0.9)
-                love.graphics.circle("line", x, dy, 2.0)
-                love.graphics.circle("fill", x, dy, 0.9)
-            else
-                self:setColor(dc, 0.55)
-                love.graphics.circle("fill", x, dy, 1.2)
-            end
-            x = x + step
-        end
+        self:drawCapsule(math_floor(lx) - 36, 57, 28, 20, "L1", capCol, lOn and capCol or C.PANEL_HI, lOn and C.BG or capCol, ft)
+        self:drawCapsule(math_floor(rx + ft:getWidth(place)) + 8, 57, 28, 20, "R1", capCol, rOn and capCol or C.PANEL_HI, rOn and C.BG or capCol, ft)
     end
 end
 

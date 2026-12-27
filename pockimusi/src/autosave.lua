@@ -143,7 +143,8 @@ function Autosave:saveNow()
 
     local seq = self.seq + 1
     local fileText = "{seq=" .. seq .. ",session=" .. text .. "}"   -- wraps the text: no second encode
-    local name = self.SLOTS[self.nextSlot]
+    local slot = self.nextSlot
+    local name = self.SLOTS[slot]
     -- the card write happens on the file writer's thread (src/filewriter.lua);
     -- a failure comes back later and shows the same warning
     local written, err = FileWriter:write(name, fileText, function(ok, werr)
@@ -153,6 +154,7 @@ function Autosave:saveNow()
         end
         log("couldn't write " .. name .. ": " .. tostring(werr))
         self.lastText = nil        -- so the next save writes it again
+        self.nextSlot = slot       -- into this file: the other one holds the last good save
         self.touched = true        -- retry automatically after INTERVAL even while idle
         if not self.failed then
             Looper:showToast("AUTOSAVE FAILED - SEE LOG", "warn")

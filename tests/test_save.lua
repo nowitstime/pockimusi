@@ -76,6 +76,21 @@ return {
         H.eq(S.encode(t1), S.encode(t2), "insertion order doesn't matter")
     end },
 
+    { "keys are written in order: numbers, then words, in small and big tables", function()
+        local S = save()
+        for _, size in ipairs({ 5, 200 }) do
+            local t, want = { "list" }, { '"list"', "[-4]=true", "[7.5]=true" }
+            t[-4], t[7.5] = true, true
+            local words = {}
+            for i = 1, size do words[i] = string.format("w%03d", i) end
+            for i = size, 1, -1 do t[words[i]] = i end
+            for i = 1, size do want[#want + 1] = words[i] .. "=" .. i end
+            table.remove(want, 2)                      -- (-4 sorts before the list part)
+            table.insert(want, 1, "[-4]=true")
+            H.eq(S.encode(t), "{" .. table.concat(want, ",") .. "}", size .. " words")
+        end
+    end },
+
     { "the text is readable", function()
         local S = save()
         local text = S.encode({ bpm = 115, tracks = { { instrumentId = "bass", events = { { tick = 960, action = "B" } } } } })

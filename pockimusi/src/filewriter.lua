@@ -9,6 +9,10 @@
 --
 -- Where there are no threads (the browser, the tests) it writes straight away,
 -- exactly as before. FileWriter.flush() waits for everything (on quit).
+--
+-- A write that fails (the card is full) is kept and tried again every
+-- RETRY_EVERY seconds until it works or newer text replaces it, so a pattern
+-- you have since left isn't lost.
 -- ============================================================================
 
 local FileWriter = {
@@ -17,6 +21,8 @@ local FileWriter = {
     callbacks = {},       -- id -> function(ok, err)
     outstanding = 0,
     nextId = 0,
+    RETRY_EVERY = 10.0,
+    retryAt = nil,        -- when to try the failed writes again
 }
 
 local function log(msg)
@@ -45,7 +51,14 @@ function FileWriter:_finish(msg)
     if type(msg) ~= "table" then return end
     self.outstanding = math.max(0, self.outstanding - 1)
     local p = self.pending[msg.name]
-    if p and p.id == msg.id then self.pending[msg.name] = nil end
+    if p and p.id == msg.id then
+        if msg.ok or p.removed then
+            self.pending[msg.name] = nil
+        else
+            p.failed = true
+            self.retryAt = self.retryAt or (love.timer.getTime() + self.RETRY_EVERY)
+        end
+    end
     local entry = self.callbacks[msg.id]
     self.callbacks[msg.id] = nil
     if not msg.ok then log("couldn't write " .. tostring(msg.name) .. ": " .. tostring(msg.err)) end
@@ -76,7 +89,7 @@ function FileWriter:_fallBack()
         byId[p.id] = rec
         byName[name] = rec
     end
-    self.pending, self.outstanding = {}, 0
+    self.pending, self.outstanding, self.retryAt = {}, 0, nil
     local cbs = self.callbacks
     self.callbacks = {}
     for id, entry in pairs(cbs) do
@@ -150,9 +163,23 @@ function FileWriter:read(name)
     return ok and text or nil
 end
 
+-- Send the failed writes to the thread again
+function FileWriter:_retryFailed()
+    self.retryAt = nil
+    for name, p in pairs(self.pending) do
+        if p.failed then
+            p.failed = nil
+            self.outstanding = self.outstanding + 1
+            self.jobs:push({ id = p.id, name = name, text = p.text })
+        end
+    end
+end
+
 -- Once a frame: hand back finished writes
 function FileWriter:update()
-    if not self.async or self.outstanding <= 0 then return end
+    if not self.async then return end
+    if self.retryAt and love.timer.getTime() >= self.retryAt then self:_retryFailed() end
+    if self.outstanding <= 0 then return end
     local msg = self.done:pop()
     while msg do
         self:_finish(msg)
@@ -166,6 +193,7 @@ end
 -- Wait (up to timeout seconds) until everything asked for is on the card
 function FileWriter:flush(timeout)
     if not self.async then return true end
+    if self.retryAt then self:_retryFailed() end
     local timer = love.timer
     local deadline = timer.getTime() + (timeout or 5.0)
     while self.outstanding > 0 do

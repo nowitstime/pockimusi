@@ -711,6 +711,37 @@ function Job:step(budgetSec)
     return self.state
 end
 
+-- Write the file in pieces, resting between them, so the music and the screen
+-- carry on (a long 24-bit export is over 15 MB). A file that couldn't be
+-- finished is removed: it would only keep a full card full.
+local WRITE_CHUNK = 256 * 1024
+local function writeWavFile(fs, relPath, parts, rest)
+    local function fail(err)
+        if fs.remove then pcall(fs.remove, relPath) end
+        return false, err
+    end
+    local file = fs.newFile and fs.newFile(relPath)
+    if not file then
+        local ok, err = fs.write(relPath, table.concat(parts))
+        if not ok then return fail(err) end
+        return true
+    end
+    local opened, openErr = file:open("w")
+    if not opened then return fail(openErr) end
+    for _, part in ipairs(parts) do
+        for from = 1, #part, WRITE_CHUNK do
+            local ok, err = file:write(part:sub(from, from + WRITE_CHUNK - 1))
+            if not ok then
+                file:close()
+                return fail(err)
+            end
+            rest()
+        end
+    end
+    if file:close() == false then return fail("couldn't close the file") end
+    return true
+end
+
 -- Start an offline loop export job.
 -- opts = {
 --   snapshot  = table (default: Session.snapshot()),
@@ -947,7 +978,6 @@ function WavExport.startLoopExport(opts)
 
         local header = WavExport.buildHeader(finalFrames, SR, bitDepth, 2)
         local pcmStr = ffi.string(pcmBuf, finalFrames * frameBytes)
-        local wavStr = header .. pcmStr
 
         -- Keep arena alive until after all FFI work is done
         local _keep = ctx.arena[0]
@@ -967,7 +997,7 @@ function WavExport.startLoopExport(opts)
                 local dir = relPath:match("^(.+)/[^/]+$")
                 if dir and #dir > 0 then pcall(fs.createDirectory, dir) end
             end
-            local okW, errW = fs.write(relPath, wavStr)
+            local okW, errW = writeWavFile(fs, relPath, { header, pcmStr }, maybeYield)
             if not okW then
                 job.state = "error"
                 job.phase = "ERROR"
@@ -981,14 +1011,14 @@ function WavExport.startLoopExport(opts)
 
         job.relPath     = relPath
         job.fullPath    = fullPath
-        job.bytes       = #wavStr
+        job.bytes       = #header + #pcmStr
         job.frames      = finalFrames
         job.durationSec = finalFrames / SR
         job.peak        = peakAbs
         job.peakDb      = (peakAbs > 1e-7) and (20.0 * log10(peakAbs)) or -120.0
         job.rmsL        = rmsL
         job.rmsR        = rmsR
-        if opts.keepBytes then job.wavBytes = wavStr end
+        if opts.keepBytes then job.wavBytes = header .. pcmStr end
         job.progress    = 1.0
         job.phase       = "DONE"
         job.state       = "done"

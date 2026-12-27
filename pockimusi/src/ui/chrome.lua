@@ -55,6 +55,7 @@ function Chrome:makeFonts(dpiScale)
     self.fontDpi = dpiScale or 1
     for role, r in pairs(Fonts.ROLES) do
         local f = Fonts:make(role, self.fontDpi)
+        Fonts:rememberWidths(f)
         self[role] = f
         self.sizeOf[f] = r.size
     end

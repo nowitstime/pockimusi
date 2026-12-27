@@ -33,6 +33,12 @@ local function mix(a, b, t)
     return { a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t, 1 }
 end
 
+-- setColor(mix(a, b, t), alpha) without making the table (it runs for every
+-- piece of every star's trail)
+local function setMixed(a, b, t, alpha)
+    love.graphics.setColor(a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t, alpha or 1)
+end
+
 local function inX(x) return x > TX + 2 and x < TX + TW - 2 end
 
 -- ---------------------------------------------------------------------------
@@ -163,7 +169,7 @@ local function panel(self, col, ty, deep)
     local bands = 13
     for i = 0, bands - 1 do
         local t = i / (bands - 1)
-        self:setColor(mix(C.BG, col, deep * (0.5 - math_abs(t - 0.5)) * 0.35))
+        setMixed(C.BG, col, deep * (0.5 - math_abs(t - 0.5)) * 0.35)
         love.graphics.rectangle("fill", TX + 1, ty + 1 + i * (TH - 2) / bands, TW - 2, (TH - 2) / bands + 1)
     end
     self:setColor(C.GRID)
@@ -188,7 +194,7 @@ local function trail(self, col, x, y, len, w, a)
         local t0, t1 = (j - 1) / seg, j / seg
         local x0, x1 = x + len * t0, math_min(x + len * t1, TX + TW - 3)
         if inX(x0) and x1 > x0 then
-            self:setColor(mix(C.TEXT, col, math_min(1, t0 * 2.5)), a * (1 - t1) ^ 1.15)
+            setMixed(C.TEXT, col, math_min(1, t0 * 2.5), a * (1 - t1) ^ 1.15)
             love.graphics.setLineWidth(math_max(0.5, w * (1 - t0 * 0.85)))
             love.graphics.line(x0, y, x1, y)
         end

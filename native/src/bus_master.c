@@ -18,49 +18,113 @@
 
 #include "pocki_internal.h"
 
-static void comb_block_init(float *buf, uint32_t len, uint32_t *idx_io, float *lp_io,
-                            const float *feed, float *out, uint32_t frames,
-                            float fb, float damp) {
-    uint32_t i = *idx_io;
-    float lpv = *lp_io;
-    const float one_m_damp = 1.0f - damp;
-    for (uint32_t n = 0; n < frames; n++) {
-        float y = buf[i];
-        lpv = pocki_flush_zero(y * one_m_damp + lpv * damp);
-        buf[i] = pocki_flush_zero(feed[n] + lpv * fb);
-        if (++i >= len) i = 0u;
-        out[n] = y;
-    }
-    *idx_io = i;
-    *lp_io  = lpv;
+/* The four damped combs of one channel, run side by side in one 4-lane vector
+ * (each comb's own feedback is serial, so one comb at a time leaves the CPU
+ * waiting on every sample). Lane k does the same operations in the same order
+ * as a scalar comb would, and out = ((y0 + y1) + y2) + y3, so the output is
+ * bit-identical to running them one after another. */
+typedef float   PockiV4  __attribute__((vector_size(16)));
+typedef int32_t PockiV4i __attribute__((vector_size(16)));
+
+static inline PockiV4 v4_load(const float *p) {
+    PockiV4 v;
+    __builtin_memcpy(&v, p, sizeof v);
+    return v;
+}
+static inline void v4_store(float *p, PockiV4 v) { __builtin_memcpy(p, &v, sizeof v); }
+
+/* pocki_flush_zero, per lane: |x| < 1e-15 becomes 0, NaN stays NaN */
+static inline PockiV4 v4_flush_zero(PockiV4 x) {
+    const PockiV4i absmask = { 0x7fffffff, 0x7fffffff, 0x7fffffff, 0x7fffffff };
+    const PockiV4  tiny    = { 1e-15f, 1e-15f, 1e-15f, 1e-15f };
+    PockiV4i small = (PockiV4)((PockiV4i)x & absmask) < tiny;
+    return (PockiV4)((PockiV4i)x & ~small);
 }
 
-static void comb_block_add(float *buf, uint32_t len, uint32_t *idx_io, float *lp_io,
-                           const float *feed, float *out, uint32_t frames,
-                           float fb, float damp) {
-    uint32_t i = *idx_io;
-    float lpv = *lp_io;
+#define V4_TRANSPOSE(a, b, c, d) do {                              \
+    PockiV4 ab_lo = __builtin_shufflevector(a, b, 0, 4, 1, 5);     \
+    PockiV4 ab_hi = __builtin_shufflevector(a, b, 2, 6, 3, 7);     \
+    PockiV4 cd_lo = __builtin_shufflevector(c, d, 0, 4, 1, 5);     \
+    PockiV4 cd_hi = __builtin_shufflevector(c, d, 2, 6, 3, 7);     \
+    a = __builtin_shufflevector(ab_lo, cd_lo, 0, 1, 4, 5);         \
+    b = __builtin_shufflevector(ab_lo, cd_lo, 2, 3, 6, 7);         \
+    c = __builtin_shufflevector(ab_hi, cd_hi, 0, 1, 4, 5);         \
+    d = __builtin_shufflevector(ab_hi, cd_hi, 2, 3, 6, 7);         \
+} while (0)
+
+static void comb_bank4(float *const buf[4], const uint32_t len[4],
+                       uint32_t *const idx_io[4], float *const lp_io[4],
+                       const float *feed, float *out, uint32_t frames,
+                       float fb, float damp) {
+    uint32_t i0 = *idx_io[0], i1 = *idx_io[1], i2 = *idx_io[2], i3 = *idx_io[3];
+    PockiV4 lpv = { *lp_io[0], *lp_io[1], *lp_io[2], *lp_io[3] };
     const float one_m_damp = 1.0f - damp;
-    for (uint32_t n = 0; n < frames; n++) {
-        float y = buf[i];
-        lpv = pocki_flush_zero(y * one_m_damp + lpv * damp);
-        buf[i] = pocki_flush_zero(feed[n] + lpv * fb);
-        if (++i >= len) i = 0u;
-        out[n] += y;
+    uint32_t n = 0;
+    while (n < frames) {
+        /* up to where the first of the four buffers wraps */
+        uint32_t run = frames - n;
+        if (len[0] - i0 < run) run = len[0] - i0;
+        if (len[1] - i1 < run) run = len[1] - i1;
+        if (len[2] - i2 < run) run = len[2] - i2;
+        if (len[3] - i3 < run) run = len[3] - i3;
+        float *b0 = buf[0] + i0, *b1 = buf[1] + i1, *b2 = buf[2] + i2, *b3 = buf[3] + i3;
+        uint32_t k = 0;
+        for (; k + 4u <= run; k += 4u) {
+            PockiV4 y0 = v4_load(b0 + k), y1 = v4_load(b1 + k);
+            PockiV4 y2 = v4_load(b2 + k), y3 = v4_load(b3 + k);
+            v4_store(out + n + k, ((y0 + y1) + y2) + y3);
+            V4_TRANSPOSE(y0, y1, y2, y3);       /* now y0 = sample 0 of each comb */
+            const float *f = feed + n + k;
+            lpv = v4_flush_zero(y0 * one_m_damp + lpv * damp);
+            y0  = v4_flush_zero(f[0] + lpv * fb);
+            lpv = v4_flush_zero(y1 * one_m_damp + lpv * damp);
+            y1  = v4_flush_zero(f[1] + lpv * fb);
+            lpv = v4_flush_zero(y2 * one_m_damp + lpv * damp);
+            y2  = v4_flush_zero(f[2] + lpv * fb);
+            lpv = v4_flush_zero(y3 * one_m_damp + lpv * damp);
+            y3  = v4_flush_zero(f[3] + lpv * fb);
+            V4_TRANSPOSE(y0, y1, y2, y3);
+            v4_store(b0 + k, y0);
+            v4_store(b1 + k, y1);
+            v4_store(b2 + k, y2);
+            v4_store(b3 + k, y3);
+        }
+        for (; k < run; k++) {
+            PockiV4 y = { b0[k], b1[k], b2[k], b3[k] };
+            out[n + k] = ((y[0] + y[1]) + y[2]) + y[3];
+            lpv = v4_flush_zero(y * one_m_damp + lpv * damp);
+            y   = v4_flush_zero(feed[n + k] + lpv * fb);
+            b0[k] = y[0]; b1[k] = y[1]; b2[k] = y[2]; b3[k] = y[3];
+        }
+        n += run;
+        if ((i0 += run) >= len[0]) i0 = 0u;
+        if ((i1 += run) >= len[1]) i1 = 0u;
+        if ((i2 += run) >= len[2]) i2 = 0u;
+        if ((i3 += run) >= len[3]) i3 = 0u;
     }
-    *idx_io = i;
-    *lp_io  = lpv;
+    *idx_io[0] = i0; *idx_io[1] = i1; *idx_io[2] = i2; *idx_io[3] = i3;
+    *lp_io[0] = lpv[0]; *lp_io[1] = lpv[1]; *lp_io[2] = lpv[2]; *lp_io[3] = lpv[3];
 }
 
-static void allpass_block(float *buf, uint32_t len, uint32_t *idx_io,
-                          float *io, uint32_t frames) {
+/* The delay is far longer than a span (<=64), so between wraps nothing read here
+ * was written here: split at the wrap and the inner loop vectorizes. */
+static void allpass_block(float *restrict buf, uint32_t len, uint32_t *idx_io,
+                          float *restrict io, uint32_t frames) {
     uint32_t i = *idx_io;
-    for (uint32_t n = 0; n < frames; n++) {
-        float in = io[n];
-        float d  = buf[i];
-        io[n]    = -in + d;
-        buf[i]   = pocki_flush_zero(in + d * 0.5f);
-        if (++i >= len) i = 0u;
+    for (uint32_t n = 0; n < frames; ) {
+        uint32_t run = frames - n;
+        if (len - i < run) run = len - i;
+        float *restrict b = buf + i;
+        float *restrict x = io + n;
+        for (uint32_t k = 0; k < run; k++) {
+            float in = x[k];
+            float d  = b[k];
+            x[k] = -in + d;
+            b[k] = pocki_flush_zero(in + d * 0.5f);
+        }
+        n += run;
+        i += run;
+        if (i >= len) i = 0u;
     }
     *idx_io = i;
 }
@@ -95,15 +159,19 @@ static float reverb_process_block(PockiReverb *r, const float *in_l, const float
     r->hp_xr = hp_xr; r->hp_yr = hp_yr;
     r->ipre  = ip;
 
-    comb_block_init(r->c0_l, REV_C0, &r->ic0_l, &r->lp0_l, feed_l, out_l, frames, fb, damp);
-    comb_block_add (r->c1_l, REV_C1, &r->ic1_l, &r->lp1_l, feed_l, out_l, frames, fb, damp);
-    comb_block_add (r->c2_l, REV_C2, &r->ic2_l, &r->lp2_l, feed_l, out_l, frames, fb, damp);
-    comb_block_add (r->c3_l, REV_C3, &r->ic3_l, &r->lp3_l, feed_l, out_l, frames, fb, damp);
-
-    comb_block_init(r->c0_r, REV_C0 + REV_SPREAD, &r->ic0_r, &r->lp0_r, feed_r, out_r, frames, fb, damp);
-    comb_block_add (r->c1_r, REV_C1 + REV_SPREAD, &r->ic1_r, &r->lp1_r, feed_r, out_r, frames, fb, damp);
-    comb_block_add (r->c2_r, REV_C2 + REV_SPREAD, &r->ic2_r, &r->lp2_r, feed_r, out_r, frames, fb, damp);
-    comb_block_add (r->c3_r, REV_C3 + REV_SPREAD, &r->ic3_r, &r->lp3_r, feed_r, out_r, frames, fb, damp);
+    {
+        float *const    buf_l[4] = { r->c0_l, r->c1_l, r->c2_l, r->c3_l };
+        float *const    buf_r[4] = { r->c0_r, r->c1_r, r->c2_r, r->c3_r };
+        uint32_t *const idx_l[4] = { &r->ic0_l, &r->ic1_l, &r->ic2_l, &r->ic3_l };
+        uint32_t *const idx_r[4] = { &r->ic0_r, &r->ic1_r, &r->ic2_r, &r->ic3_r };
+        float *const    lp_l[4]  = { &r->lp0_l, &r->lp1_l, &r->lp2_l, &r->lp3_l };
+        float *const    lp_r[4]  = { &r->lp0_r, &r->lp1_r, &r->lp2_r, &r->lp3_r };
+        static const uint32_t len_l[4] = { REV_C0, REV_C1, REV_C2, REV_C3 };
+        static const uint32_t len_r[4] = { REV_C0 + REV_SPREAD, REV_C1 + REV_SPREAD,
+                                           REV_C2 + REV_SPREAD, REV_C3 + REV_SPREAD };
+        comb_bank4(buf_l, len_l, idx_l, lp_l, feed_l, out_l, frames, fb, damp);
+        comb_bank4(buf_r, len_r, idx_r, lp_r, feed_r, out_r, frames, fb, damp);
+    }
 
     allpass_block(r->a0_l, REV_A0, &r->ia0_l, out_l, frames);
     allpass_block(r->a1_l, REV_A1, &r->ia1_l, out_l, frames);

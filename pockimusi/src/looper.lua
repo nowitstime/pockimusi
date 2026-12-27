@@ -695,6 +695,17 @@ function Looper:sampleAtOffsetTicks(dtTicks, baseOverride)
     return math_floor(base + math_max(0.0, dtTicks or 0.0) * self.frameSecPerTick * Config.SAMPLE_RATE + 0.5)
 end
 
+-- (their own functions so that update() makes no closures: LuaJIT stops
+-- compiling at one, even on the many frames that don't reach it)
+local function runHookAt(atSample, hook, tick)
+    return Synth:withTimestamp(atSample, function() return hook(tick) end)
+end
+local function clickAt(atSample, downbeat)
+    Synth:withTimestamp(atSample, function()
+        Synth:trigger("perc_wood", downbeat and 5 or 0, downbeat and 0.55 or 0.32, 0.8)
+    end)
+end
+
 function Looper:update(dt, handler)
     handler = handler or self.noteHandler
     if self.toastTimer > 0 then
@@ -790,9 +801,7 @@ function Looper:update(dt, handler)
         self.boundaryTick, self.boundaryHook = nil, nil
         local start
         if boundarySample > 0 then
-            start = Synth:withTimestamp(math_floor(boundarySample + 0.5), function()
-                return hook(b)
-            end) or 0
+            start = runHookAt(math_floor(boundarySample + 0.5), hook, b) or 0
         else
             start = hook(b) or 0
         end
@@ -863,9 +872,7 @@ function Looper:update(dt, handler)
         local downbeat = ((self.currentBeat - 1) % 4 == 0)
         local beatTick = (self.currentBeat - 1) * self.PPQN
         local beatSample = self:sampleAtTick(beatTick, self.prevTick, loop)
-        Synth:withTimestamp(beatSample, function()
-            Synth:trigger("perc_wood", downbeat and 5 or 0, downbeat and 0.55 or 0.32, 0.8)
-        end)
+        clickAt(beatSample, downbeat)
     end
 
     self:fireRange(self.prevTick, self.tick, handler)
@@ -911,31 +918,33 @@ function Looper:stepOffline(dt, baseSample, handler, targetTick, targetPass)
     self:fireRange(self.prevTick, self.tick, handler)
 end
 
+-- Did the playhead cross tick t in (prev, cur] (past the loop end when wrapped)?
+local function crossed(t, prev, cur, wrapped)
+    if wrapped then return t > prev or t <= cur end
+    return t > prev and t <= cur
+end
+
+-- Hand one note event to the instruments, with its exact sample time
+-- (atSample; nil when the engine takes none)
+local function dispatch(handler, kind, ev, track, atSample)
+    if atSample then
+        Synth:withTimestamp(atSample, function() handler(kind, ev, track) end)
+    else
+        handler(kind, ev, track)
+    end
+end
+
 -- Play every event the playhead crosses in (prev, cur] (wrapping past the
--- loop end when cur < prev)
+-- loop end when cur < prev). Runs over every note of every track each frame,
+-- so the loop itself makes no closures: LuaJIT can't compile a loop that does.
 function Looper:fireRange(prev, cur, handler)
     handler = handler or self.noteHandler
     if not handler then return end
     local loop = self:getLoopTicks()
     local tps = self:getTicksPerSecond()
     local wrapped = (cur < prev)
-    local function crossedAt(t)
-        if not wrapped then
-            return t > prev and t <= cur
-        end
-        return t > prev or t <= cur
-    end
     local graceTicks = self.FLAM_TIME * tps
     local useTs = Synth:supportsSampleTimestamps() and (self.frameBaseSample or 0) > 0
-
-    local function dispatch(kind, ev, track, evTick)
-        if useTs then
-            local atSample = self:sampleAtTick(evTick, prev, loop)
-            Synth:withTimestamp(atSample, function() handler(kind, ev, track) end)
-        else
-            handler(kind, ev, track)
-        end
-    end
 
     for tIdx = 1, 4 do
         local track = self.tracks[tIdx]
@@ -946,41 +955,47 @@ function Looper:fireRange(prev, cur, handler)
                 if ev.open then
                     -- Still held while recording: don't play it, but a pass of
                     -- the playhead still uses up its "already played live" mark
-                    if ev.skipOnce and crossedAt(t) then ev.skipOnce = nil end
+                    if ev.skipOnce and crossed(t, prev, cur, wrapped) then ev.skipOnce = nil end
                 else
 
                     -- The end of the last pass first: a note nearly a loop
                     -- long ends just before it starts again, and must not
                     -- end the moment it starts
-                    local offT = (t + math.min(ev.len, loop - 1)) % loop
-                    if ev.len > 0 and track.sounding[ev] and crossedAt(offT) then
-                        track.sounding[ev] = nil
-                        dispatch("off", ev, track, offT)
+                    if ev.len > 0 and track.sounding[ev] then
+                        local offT = (t + math_min(ev.len, loop - 1)) % loop
+                        if crossed(offT, prev, cur, wrapped) then
+                            track.sounding[ev] = nil
+                            dispatch(handler, "off", ev, track, useTs and self:sampleAtTick(offT, prev, loop))
+                        end
                     end
 
                     -- Flam grace note sounds just before the main hit
-                    local graceT = (t - graceTicks) % loop
-                    if ev.orn == "flam" and not ev.skipOnce and crossedAt(graceT) then
-                        dispatch("grace", ev, track, graceT)
+                    if ev.orn == "flam" and not ev.skipOnce then
+                        local graceT = (t - graceTicks) % loop
+                        if crossed(graceT, prev, cur, wrapped) then
+                            dispatch(handler, "grace", ev, track, useTs and self:sampleAtTick(graceT, prev, loop))
+                        end
                     end
 
-                    if crossedAt(t) then
+                    if crossed(t, prev, cur, wrapped) then
                         if ev.skipOnce then
                             ev.skipOnce = nil     -- the live press already played this pass
                         else
+                            local atSample = useTs and self:sampleAtTick(t, prev, loop)
                             -- Still sounding from before (stutter replays its
                             -- start before its end): end it first, or the
                             -- instrument loses that voice and it rings forever
                             if track.sounding[ev] then
                                 track.sounding[ev] = nil
-                                dispatch("off", ev, track, t)
+                                dispatch(handler, "off", ev, track, atSample)
                             end
                             if ev.len > 0 then track.sounding[ev] = true end
-                            dispatch("on", ev, track, t)
+                            dispatch(handler, "on", ev, track, atSample)
                             -- shorter than this frame: it ends in it too
                             if ev.len > 0 and ev.len <= (cur - t) % loop then
                                 track.sounding[ev] = nil
-                                dispatch("off", ev, track, (t + ev.len) % loop)
+                                dispatch(handler, "off", ev, track,
+                                    useTs and self:sampleAtTick((t + ev.len) % loop, prev, loop))
                             end
                         end
                     end

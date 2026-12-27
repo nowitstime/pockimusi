@@ -232,7 +232,7 @@ local function chmodReadOnlyExec(path)
     pcall(function() ffi.C.chmod(path, 365) end)
 end
 
-local function extractToInternalAndroid(fs, arcPath, name, tag)
+local function extractToInternalAndroid(fs, arcPath, name, tag, embeddedSize)
     if not (io and io.open) then return nil end
     local dirs = androidInternalDirs(fs)
     if #dirs == 0 then return nil end
@@ -249,8 +249,9 @@ local function extractToInternalAndroid(fs, arcPath, name, tag)
             tf:close()
             if curTag == tag then
                 local df = io.open(dstPath, "rb")
-                if df then
-                    df:close()
+                local size = df and df:seek("end")
+                if df then df:close() end
+                if size and (not embeddedSize or size == embeddedSize) then
                     chmodReadOnlyExec(dstPath)
                     needCopy = false
                 end
@@ -327,7 +328,7 @@ local function extractEmbeddedLib()
     -- external storage which is mounted noexec; dlopen requires internal app
     -- storage (getAppdataDirectory()). Extract there first before falling back.
     if target:sub(1, 8) == "android-" then
-        local internalDst = extractToInternalAndroid(fs, arcPath, name, tag)
+        local internalDst = extractToInternalAndroid(fs, arcPath, name, tag, info.size)
         if internalDst then return found(internalDst) end
     end
 
@@ -337,7 +338,9 @@ local function extractEmbeddedLib()
     local fullDst = fs.getSaveDirectory() .. "/" .. dstRel
 
     local needCopy = true
-    if fs.getInfo(dstRel) and fs.getInfo(tagRel) then
+    local dstInfo = fs.getInfo(dstRel)
+    -- the size too: after a power cut the tag can be right and the library cut short
+    if dstInfo and fs.getInfo(tagRel) and (not info.size or dstInfo.size == info.size) then
         local okTag, curTag = pcall(fs.read, tagRel)
         if okTag and curTag == tag then
             needCopy = false

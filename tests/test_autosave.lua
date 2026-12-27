@@ -175,4 +175,37 @@ return {
         recordHit("A"); H.play(11)
         H.truthy(H.files[A], "saved once there's room")
     end },
+
+    { "a save that fails later goes back into the same file, not over the last good one", function()
+        local M = boot()
+        local W = require("src.filewriter")
+        recordHit("B"); H.play(11)                      -- A: good
+        H.eq(seqOf(A), 1)
+        local failing
+        local orig = W.write
+        W.write = function(self, name, text, onDone)    -- the thread's answer comes later
+            if name == B then failing = onDone; return true end
+            return orig(self, name, text, onDone)
+        end
+        recordHit("A"); H.play(11)
+        H.truthy(failing, "B was being written")
+        failing(false, "disk full")
+        W.write = orig
+        H.play(11)
+        H.eq(seqOf(A), 1, "A still holds the last good save")
+        H.eq(seqOf(B), 3, "the retry went into B")
+    end },
+
+    { "when the loop on screen can't be saved, going to another pattern doesn't drop it", function()
+        local M, L = boot()
+        local P = require("src.patterns")
+        recordHit("B")
+        H.diskFull = true
+        local ok, err = P.goTo("C")
+        H.diskFull = false
+        H.falsy(ok, "stays")
+        H.eq(err, "SAVE FAILED - SEE LOG")
+        H.eq(#L.tracks[1].events, 1, "the loop is still there")
+        H.truthy(P.goTo("C"), "and it goes once there is room")
+    end },
 }
