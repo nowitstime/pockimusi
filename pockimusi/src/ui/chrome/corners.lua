@@ -155,8 +155,8 @@ function Chrome:cornerItems(mode)
     local songPage = Song and Song.page and playMode
     local instCol = songPage and C.SONG or self:trackColor(sl)
     local tint = self:getAccent(mode, instCol)
-    -- the menu has its own keys; the Track page's pill has L1 / R1 on it
-    if mode == "MENU" or (mode == "TRACK" and not (Song and Song.page)) then
+    -- the menu has its own keys
+    if mode == "MENU" then
         return CORNER_EMPTY, CORNER_EMPTY, tint, false
     end
     local l1, r1 = self:shoulderLabels(def, state, track, mode)
