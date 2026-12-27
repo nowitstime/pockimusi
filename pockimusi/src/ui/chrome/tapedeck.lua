@@ -105,7 +105,7 @@ function Chrome:drawRibbon(x, w, x0, x1, cy, col, lit, open, h)
     if open then
         local ex = x + w
         if ex > x1 then ex = x0 + (ex - x1) end
-        local pulse = 0.6 + 0.4 * math_sin(love.timer.getTime() * 10)
+        local pulse = 0.2 + 0.8 * self:beatWave(2)
         self:setColor(C.TEXT, pulse)
         love.graphics.circle("fill", ex, cy, 1.8)
     end
@@ -131,7 +131,7 @@ function Chrome:drawThread(x, w, x0, x1, cy, col, lit, open, s)
     local ex = x + w
     if ex > x1 then ex = x0 + (ex - x1) end
     if open then
-        local pulse = 0.6 + 0.4 * math_sin(love.timer.getTime() * 10)
+        local pulse = 0.2 + 0.8 * self:beatWave(2)
         self:setColor(C.TEXT, pulse)
         love.graphics.circle("fill", ex, cy, 1.6 * s)
     else
@@ -248,7 +248,7 @@ function Chrome:drawBentRibbon(ev, x, w, x0, x1, cy, col, lit, open, s, loopTick
     local ex = x + w
     if ex > x1 then ex = x0 + (ex - x1) end
     if open then
-        local pulse = 0.6 + 0.4 * math_sin(love.timer.getTime() * 10)
+        local pulse = 0.2 + 0.8 * self:beatWave(2)
         self:setColor(C.TEXT, pulse)
         love.graphics.circle("fill", ex, cy + cur, 1.8 * s)
     elseif thread then
@@ -498,12 +498,16 @@ local function drawDeckPlayhead(self)
         self:setColor(playCol, 0.14)
         love.graphics.rectangle("fill", px - wakeW * 0.45, g.top, wakeW * 0.45, g.bot - g.top)
     end
-    self:setColor(playCol)
+    -- it rests while the clock is paused
+    local on = self:glide("playhead", Looper.playing and 1 or 0, 0.25)
+    if not self:motionOn() then on = 1 end
+    self.playheadX = px
+    self:setColor(playCol, 0.4 + 0.6 * on)
     love.graphics.setLineWidth(1.5)
     love.graphics.line(px, y0, px, 471 + g.dy)
     love.graphics.setLineWidth(1)
-    self:drawStarGlint(px, y0, 6.0, playCol, 1.0)
-    self:drawStarGlint(px, 471 + g.dy, 5.0, playCol, 0.9)
+    self:drawStarGlint(px, y0, 3.5 + 2.5 * on, playCol, 1.0)
+    self:drawStarGlint(px, 471 + g.dy, 2.5 + 2.5 * on, playCol, 0.9)
     self:drawDiamond(px, y0, 2.5, C.TEXT)
 end
 
@@ -751,7 +755,9 @@ function Chrome:drawLaneStrip(lx, lw, hdr)
         local carry = nowPos < spans[1].from
         local namesOnly = Looper:getLaneBars() >= 16
         for i, sp in ipairs(spans) do
-            local x0, x1 = lx + sp.from * lw, lx + sp.to * lw
+          local to, glow, star = self:stampReveal(sp.from, sp.to)      -- a stamp runs along the strip
+          if to then
+            local x0, x1 = lx + sp.from * lw, lx + to * lw
             local w = x1 - x0
             local now = (nowPos >= sp.from and nowPos < sp.to) or (carry and i == #spans)
             self:setColor(col, now and 0.34 or 0.10)
@@ -765,6 +771,12 @@ function Chrome:drawLaneStrip(lx, lw, hdr)
                 self:setColor(now and C.TEXT or col)
                 love.graphics.print(label, math_floor(x0 + 3), ty)
             end
+            if glow > 0 then
+                self:setColor(col, 0.5 * glow)
+                love.graphics.rectangle("fill", x0 + 0.5, y + 2, math_max(1, w - 1), h - 4, 2, 2)
+            end
+            if star then self:drawStarGlint(x1, cy, 7, C.TEXT, 1) end
+          end
         end
     end
 

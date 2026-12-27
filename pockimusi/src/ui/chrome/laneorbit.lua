@@ -573,14 +573,28 @@ local function drawOrbit(self, def, state, track, col, grow)
         local playing = running and cur >= s.from and cur <= s.from + s.n - 1 and s.chord
         if s.chord then
             any = true
-            self:setColor(playing and Config.shade(col, 0.42) or Config.shade(col, 0.2))
-            fillBand(cx, cy, r1 + 1, r2 - 1, a1 + 0.012, a2 - 0.012)
+            -- a stamp runs round the ring, filling each chord behind its star
+            local to, glow, star = self:stampReveal((a1 - top) / (2 * math_pi), (a2 - top) / (2 * math_pi))
+            s.hidden = not to
+            local b2 = to and math_min(a2 - 0.012, top + 2 * math_pi * to)
+            if b2 and b2 > a1 + 0.02 then
+                self:setColor(playing and Config.shade(col, 0.42) or Config.shade(col, 0.2))
+                fillBand(cx, cy, r1 + 1, r2 - 1, a1 + 0.012, b2)
+                if glow > 0 then
+                    self:setColor(col, 0.55 * glow * glow)
+                    fillBand(cx, cy, r1 + 1, r2 - 1, a1 + 0.012, b2)
+                end
+            end
+            if star then
+                local rr = (r1 + r2) * 0.5
+                self:drawStarGlint(cx + math_cos(b2) * rr, cy + math_sin(b2) * rr, 11, C.TEXT, 1)
+            end
         end
         self:setColor(Config.shade(col, 0.7))
         lg.setLineWidth(1.4)
         lg.line(cx + math_cos(a1) * r1, cy + math_sin(a1) * r1, cx + math_cos(a1) * r2, cy + math_sin(a1) * r2)
         lg.setLineWidth(1)
-        if s.chord then
+        if s.chord and not s.hidden then
             arcName(s.name, a1, a2, 1, playing and C.TEXT or col)        -- in the middle of its arc
         end
     end

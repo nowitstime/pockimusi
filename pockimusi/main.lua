@@ -234,6 +234,7 @@ local function desiredIdleSleep(now)
     if (Looper.toastTimer or 0) > 0 then return 0 end
     if Chrome.ripples and #Chrome.ripples > 0 then return 0 end
     if Chrome.moonFade and Chrome:moonFade() ~= nil then return 0 end
+    if Chrome.motionBusy and Chrome:motionBusy() then return 0 end
     local slide = Chrome.menuSlide
     if slide and slide > 0.002 and slide < 0.999 then return 0 end
 

@@ -16,10 +16,7 @@ local math_max   = math.max
 return function(Chrome)
 
 function Chrome:beatPulse()
-    if not Looper.playing then return 0 end
-    local ppq = Looper.PPQN or 480
-    local f = ((Looper.tick or 0) % ppq) / ppq
-    return math.exp(-f * 6)
+    return self:beatEnv()
 end
 
 local function motionOn(self) return self.mockOpt and self.mockOpt.MOTION == "ON" end

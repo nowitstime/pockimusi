@@ -139,6 +139,7 @@ for _, part in ipairs({
     "moonstage",
     "ornament",
     "motion",
+    "moves",
     "boot",
     "picker",
     "starrack",
@@ -179,25 +180,12 @@ function Chrome:menuCovering()
 end
 
 -- True when an opaque Track/Transport shelf completely covers the tape deck
+-- (not while it slides: the deck shows above its edge)
 function Chrome:deckCovered()
-    local mode = self:stageMode(Modes.current or "NORMAL")
-    local Song = package.loaded["src.song"]
-    if mode == "TRANSPORT" then
-        local p = Modes.transportPicker
-        return p ~= nil and (p.timer or 0) >= 0.25
-    end
-    if mode ~= "TRACK" or (Song and Song.page) then return false end
-    local track = Looper.tracks[Looper.activeTrack]
-    if not track or track.isLane then return false end
-    if Modes.trackPage.pending then return true end
-    local p = Modes.trackPage.picker
-    if p then return (p.timer or 0) >= 0.25 end
-    local def, state = Instruments:getTrackInstrument(Looper.activeTrack)
-    local rows = Instruments:getSoundRows(def, state, track)
-    local cur = rows[Modes.trackPage.row]
-    if not cur then return false end
-    local k = cur.kind
-    return k == "fx" or k == "fx_type" or k == "custom_param" or k == "custom_base"
+    local kind, picker = self:shelfKind()
+    if not kind then return false end
+    if picker and (picker.timer or 0) < 0.25 then return false end
+    return self:shelfOffset() <= 0
 end
 
 function Chrome:drawScreen()
@@ -214,28 +202,12 @@ function Chrome:drawScreen()
         if self.drawBoot then self:drawBoot() end
         return self:drawOsd()
     end
-    -- a page that just opened rises and fades in (TEST: MOTION)
-    local rise, dark = 0, 0
-    if self.transitionState then rise, dark = self:transitionState() end
-    if rise ~= 0 then
-        love.graphics.push()
-        love.graphics.translate(0, rise)
-        Display.translateY = rise
-    end
     self:drawCenterStage()
-    if rise ~= 0 then
-        Display.translateY = 0
-        love.graphics.pop()
-    end
-    if dark > 0 then
-        self:setColor(Config.COLORS.BG, dark)
-        love.graphics.rectangle("fill", 8, 50, 624, self:geom().stageH)
-    end
     if self.drawMotionOverlay then self:drawMotionOverlay() end
     if not self:deckCovered() then self:drawTapeDeck() end
-    self:drawStarRackShelf()
-    self:drawPickerShelf()
+    self:drawShelves()
     if floor then PanelCache:run("floor", self.drawFloor, self) end
+    self:drawMoves()
     self:drawMenu()
     self:drawStats()
     if self.drawBoot then self:drawBoot() end

@@ -587,6 +587,13 @@ function Lane:closeWheel(state)
     state.preview = nil
 end
 
+-- For the screen: a progression was just stamped, from `from` (0..1 of the
+-- lane) to the end (src/ui/chrome/moves.lua runs a star along it)
+Lane.stamps, Lane.stampFrom = 0, 0
+function Lane:noteStamp(from)
+    self.stamps, self.stampFrom = self.stamps + 1, from
+end
+
 function Lane:stamp(state, track)
     local p = self:progression(state.picked) or ChordKit.PROGRESSIONS[1]
     local unit, label = self:unit(state)
@@ -603,6 +610,7 @@ function Lane:stamp(state, track)
         n = n + 1
     end
     state.flash.X = 1.0
+    self:noteStamp(start / laneT)
     state.spice, state.spiceKey = {}, nil
     if not running then
         Looper:seekLane(pos)
@@ -791,6 +799,7 @@ function Lane:stampList(state, track)
         last = st.pos + st.len
     end
     state.picked = name
+    self:noteStamp(start / laneT)
     state.preview = nil                          -- the lane plays what was written
     state.flash.B = 1.0
     state.spice, state.spiceKey = {}, nil

@@ -46,6 +46,7 @@ local Display = {
     fontScale = nil,                        -- the scale the fonts were last built for
     canvas = nil,                           -- PIXEL: the 640x480 drawing surface
     canvasFailed = false,                   -- PIXEL unavailable: stay CRISP
+    oldFrame = nil,                         -- the screen as it was, for a fade (holdOldFrame)
     snap = false,                           -- CRISP and scaled: text onto whole pixels
 }
 
@@ -210,8 +211,85 @@ function Display:getCanvas()
     return self.canvas
 end
 
--- Draw one frame: drawFn draws the 640x480 picture
+-- ---------------------------------------------------------------------------
+-- The last frame, for fades between pages (src/ui/chrome/moves.lua)
+-- ---------------------------------------------------------------------------
+-- A frame that may be faded away is drawn into a canvas the window's size,
+-- then pasted. Two are enough: the one being drawn and the one held.
+local frames = { cur = nil, last = nil, failed = false, w = 0, h = 0 }
+
+local function frameCanvas(self)
+    local g = love.graphics
+    if frames.failed or not (g.newCanvas and g.setCanvas) then return nil end
+    local w, h = g.getDimensions()
+    if frames.w ~= w or frames.h ~= h then
+        for _, c in ipairs({ frames.cur or false, frames.last or false, self.oldFrame or false }) do
+            if c and c.release then c:release() end
+        end
+        frames.cur, frames.last, self.oldFrame = nil, nil, nil
+        frames.w, frames.h = w, h
+    end
+    if not frames.cur then
+        -- smoothed like the window: the kept panels (panelcache.lua) are
+        -- built for its MSAA and would be built again for another
+        local win = love.window
+        local flags = win and win.getMode and select(3, win.getMode())
+        local msaa = type(flags) == "table" and flags.msaa or 0
+        local ok, c = pcall(g.newCanvas, w, h, { msaa = msaa })
+        if not ok or not c or c:getMSAA() ~= msaa then
+            if ok and c then c:release() end
+            frames.failed = true
+            return nil
+        end
+        frames.cur = c
+    end
+    return frames.cur
+end
+
+-- Hold the frame just shown as the old picture. False if it wasn't kept.
+function Display:holdOldFrame()
+    if not frames.last then return false end
+    frames.cur, self.oldFrame, frames.last = self.oldFrame, frames.last, nil
+    return true
+end
+
+-- The old picture over the whole screen, moved by (dx, dy) layout pixels
+function Display:drawOldFrame(alpha, dx, dy)
+    local g, s = love.graphics, self.scale
+    g.setColor(alpha, alpha, alpha, alpha)
+    g.setBlendMode("alpha", "premultiplied")
+    g.draw(self.oldFrame, (dx or 0) - self.offsetX / s, (dy or 0) - self.offsetY / s, 0, 1 / s, 1 / s)
+    g.setBlendMode("alpha")
+    g.setColor(1, 1, 1, 1)
+end
+
+-- Where a layout point is in the old picture
+function Display:oldFrameUV(x, y)
+    return (x * self.scale + self.offsetX) / frames.w, (y * self.scale + self.offsetY) / frames.h
+end
+
+-- Draw one frame, keeping it if a fade may need it
 function Display:draw(drawFn)
+    local keep = self.chrome and self.chrome.keepsFrame and self.chrome:keepsFrame()
+    local c = keep and frameCanvas(self) or nil
+    frames.last = nil
+    if not c then return self:drawPicture(drawFn) end
+    local g = love.graphics
+    self.target = c
+    g.setCanvas(c)
+    g.clear(0, 0, 0, 1)
+    self:drawPicture(drawFn)
+    self.target = nil
+    g.setCanvas()
+    g.setColor(1, 1, 1, 1)
+    g.setBlendMode("alpha", "premultiplied")
+    g.draw(c, 0, 0)
+    g.setBlendMode("alpha")
+    frames.last = c
+end
+
+-- drawFn draws the 640x480 picture
+function Display:drawPicture(drawFn)
     local bg = Config.COLORS.BG
     local W, H = Config.SCREEN_W, Config.SCREEN_H
     self:layout()
@@ -226,7 +304,7 @@ function Display:draw(drawFn)
         self.onCanvas = true
         drawFn()
         self.onCanvas = false
-        love.graphics.setCanvas()
+        love.graphics.setCanvas(self.target)
 
         love.graphics.clear(0, 0, 0, 1)
         love.graphics.setColor(1, 1, 1, 1)

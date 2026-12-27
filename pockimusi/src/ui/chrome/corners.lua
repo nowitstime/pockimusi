@@ -22,6 +22,7 @@ local Looper      = require("src.looper")
 local Instruments = require("src.instruments")
 local Modes       = require("src.modes")
 local Harmony     = require("src.harmony")
+local Display     = require("src.ui.display")
 
 local math_floor = math.floor
 local math_max   = math.max
@@ -297,8 +298,7 @@ function Chrome:drawBeatPulse(cx, cy, instCol, rec)
         self:drawDiamond(cx, cy, 2.2, C.DIM)
         return
     end
-    local env = 1 - (Looper.tick % Looper.PPQN) / Looper.PPQN
-    env = env * env
+    local env = self:beatEnv()
     local isBar = ((Looper.currentBeat - 1) % 4 == 0)
     if (self.mockOpt and self.mockOpt.STAR or "ONE") == "ONE" then
         if isBar then
@@ -454,6 +454,15 @@ function Chrome:drawTempoDoor(x, capW, door, mode)
             frac = clamp((Input.startHoldTime - grace) / (Modes.TRANSPORT_HOLD - grace), 0, 1)
         end
     end
+    -- let go early, the line drains back
+    local now = love.timer.getTime()
+    local drain
+    if frac then
+        self.doorFrac, self.doorT = frac, now
+    elseif self.doorFrac and self:motionOn() then
+        drain = self.doorFrac * (1 - self.easeOut((now - self.doorT) / self.MOVE_TIME))
+        if drain <= 0 then self.doorFrac, drain = nil, nil end
+    end
     local tempoW = self:drawTopMiddle(0, false, true)
     local x0, x1 = x - capW - 5, x + tempoW + 6
     if self:topLineOn() then
@@ -466,6 +475,10 @@ function Chrome:drawTempoDoor(x, capW, door, mode)
         end
     end
     if door == "OFF" then return end
+    if drain then
+        self:setColor(col)
+        love.graphics.rectangle("fill", x0 + 4, DOOR_LINE_Y, (x1 - x0 - 8) * drain, 1.5)
+    end
     if frac then
         self:setColor(col, 0.08)
         love.graphics.rectangle("fill", x0, 9, x1 - x0, 32, 6, 6)
@@ -670,6 +683,7 @@ function Chrome:drawFloorTracks(x, mid, dry)
             local text = mark and name or (num .. " " .. name)
             local w = 6 + 8 + 5 + fs:getWidth(text) + 6
             if not dry then
+                self.floorChipX = x + 10       -- the star's stop, for the next track's move
                 local h = 17
                 local y = math_floor(mid - h * 0.5)
                 self:setColor(Config.shade(col, 0.24))
@@ -723,7 +737,24 @@ end
 
 -- A toast beside the tracks: its icon, bold title, optional detail and cap
 -- glyph hint, and a line under it that drains while it stays
+-- With MOTION it comes up out of the floor and sinks back.
 function Chrome:drawFloorToast(x, right, mid, y, h, instCol)
+    local Toast = require("src.toast")
+    local left = Looper.toastTimer
+    local age = (Toast.duration or left) - left
+    local up = self:motionOn() and (age < self.MOVE_TIME or left < 0.15)
+    if not up then return self:drawFloorToastAt(x, right, mid, y, h, instCol) end
+    local sink = clamp(1 - left / 0.15, 0, 1)
+    local dy = math_floor((1 - self.easeOut(age / self.MOVE_TIME) + sink * sink) * h * 0.9 + 0.5)
+    local clip = Display:pushClip(x - 2, y + 1, right - x + 4, h - 2)
+    love.graphics.push()
+    love.graphics.translate(0, dy)
+    self:drawFloorToastAt(x, right, mid, y, h, instCol)
+    love.graphics.pop()
+    Display:popClip(clip)
+end
+
+function Chrome:drawFloorToastAt(x, right, mid, y, h, instCol)
     local C = Config.COLORS
     local Toast = require("src.toast")
     local kind, col, title, detail = self:readToast(Looper.toastText, instCol)

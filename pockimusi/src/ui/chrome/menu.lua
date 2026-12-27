@@ -11,6 +11,7 @@ local Menu     = require("src.menu")
 local Session  = require("src.session")
 local Patterns = require("src.patterns")
 local Fonts    = require("src.ui.fonts")
+local Display  = require("src.ui.display")
 local Song     = require("src.song")
 
 local clamp      = Config.clamp
@@ -118,7 +119,12 @@ local function footer(self, hints, msg, timer)
     love.graphics.line(X + 20, cy - 13, X + W - 20, cy - 13)
     if showMsg then
         local a = clamp((showTimer or 1.0) / 0.3, 0.0, 1.0)
-        self:menuText(showMsg, X + 22, cy, self.fontSmall, C.TEXT, a)
+        local rise = 0
+        if msg == nil and self:motionOn() then       -- a new message comes up into its line
+            local e = self.easeOut((Menu.MESSAGE_TIME - Menu.messageTimer) / self.MOVE_TIME)
+            a, rise = a * (0.2 + 0.8 * e), math_floor((1 - e) * 8 + 0.5)
+        end
+        self:menuText(showMsg, X + 22, cy + rise, self.fontSmall, C.TEXT, a)
     else
         self:menuText(hints, X + 22, cy, self.fontTiny, C.MUTED)
     end
@@ -203,8 +209,8 @@ local function drawMenuList(self, title, right, items, activeRow, sections)
     end
     local viewH = viewBot - viewTop
     local scroll = clamp(curY + rh * 0.5 - viewH * 0.5, 0, math.max(0, my - viewH))
-    local Display = require("src.ui.display")
     local clip = Display:pushClip(X, viewTop - 2 + (self._menuDy or 0), W, viewH + 4)
+    scroll = self:glide("menuScroll" .. title, scroll)
     local y = viewTop + 2 - math_floor(scroll)
     local lastSec
     for i, item in ipairs(items) do
@@ -223,11 +229,14 @@ local function drawMenuList(self, title, right, items, activeRow, sections)
         local rx, rw = X + 22, W - 44
         local pts = self.mockChamfer(rx + 0.5, y + 0.5, rw, rh, 5)
         if cur then
+            -- the highlight glides over the list, which may be scrolling too
+            local gy = self:glide("menuRow" .. title, y + scroll) - scroll
+            pts = self.mockChamfer(rx + 0.5, gy + 0.5, rw, rh, 5)
             self:setColor(instCol, 0.16)
             love.graphics.polygon("fill", pts)
             self:mockGlowPoly(pts, moon, 0.9)
             self:setColor(instCol)
-            love.graphics.rectangle("fill", rx + 6, y + 6, 3, rh - 12, 1, 1)
+            love.graphics.rectangle("fill", rx + 6, gy + 6, 3, rh - 12, 1, 1)
         else
             self:setColor(C.SILVER, 0.14)
             love.graphics.polygon("line", pts)
@@ -379,6 +388,7 @@ function Chrome:drawMenuSlots()
 
         local pts = self.mockChamfer(X + 22.5, y + 0.5, W - 44, rh, 5)
         if cur then
+            pts = self.mockChamfer(X + 22.5, self:glide("slotRow", y) + 0.5, W - 44, rh, 5)
             local ic = confirming and C.AMBER or self:trackColor(require("src.looper").activeTrack)
             self:setColor(ic, 0.16)
             love.graphics.polygon("fill", pts)
@@ -436,7 +446,6 @@ function Chrome:drawMenu()
     if Menu.open and slide <= 0.002 and self.menuState ~= "OPEN" then slide = 1 end
     if slide <= 0.002 and not Menu.open then return end
 
-    local Display = require("src.ui.display")
     local dy = math_floor((1 - slide) * SLIDE_DIST + 0.5)
     if dy < 1 then dy = 0 end
 
@@ -455,6 +464,36 @@ function Chrome:drawMenu()
     self._menuDy = dy
     self._menuHoldFrac = (not Menu.open and self.menuState == "HOLD") and (self.menuHoldFrac or 0) or 0
 
+    self:drawMenuPage()
+    -- a page of the menu that just opened: it slides in over the old one,
+    -- inside the frame
+    local e, f = self:fxAge("menuPage")
+    if e and dy == 0 then
+        local k = self.easeOut(e)
+        local x, y, w, h = X + 19, Y + 46, W - 38, H - 82
+        local dx = math_floor(f.dir * 28 * (1 - k) + 0.5)
+        local clip = Display:pushClip(x, y, w, h)
+        self:setColor(Config.COLORS.PANEL)
+        love.graphics.rectangle("fill", x, y, w, h)
+        love.graphics.push()
+        love.graphics.translate(dx, 0)
+        Display.translateX = dx
+        self:drawMenuPage()
+        Display.translateX = 0
+        love.graphics.pop()
+        self:drawOld(x, y, w, h, 1 - self.easeInOut(e * 1.6), -f.dir * 28 * k, 0)
+        Display:popClip(clip)
+    end
+
+    self._menuDy = 0
+    self._menuHoldFrac = 0
+    if dy > 0 then
+        love.graphics.pop()
+        Display:popClip(outerClip)
+    end
+end
+
+function Chrome:drawMenuPage()
     local showPage = (Menu.open or self.menuWasOpen) and Menu.page or "ROOT"
     if not Menu.open and not self.menuWasOpen then
         self:drawMenuRoot(true)
@@ -483,13 +522,6 @@ function Chrome:drawMenu()
         self:drawHelpFound()
     else
         self:drawMenuSlots()
-    end
-
-    self._menuDy = 0
-    self._menuHoldFrac = 0
-    if dy > 0 then
-        love.graphics.pop()
-        Display:popClip(outerClip)
     end
 end
 
