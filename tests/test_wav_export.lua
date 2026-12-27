@@ -457,4 +457,43 @@ return {
         H.tap("A")
         H.eq(Menu.exportJob.state, "cancelled", "A cancelled running export cleanly")
     end },
+
+    { "wav export: written in pieces across frames; a file that doesn't fit is removed", function()
+        local M = H.loadMain()
+        local WavExport = require("src.export.wav")
+        if not requireNativeOrSkip(WavExport, "wav in pieces") then return end
+        local room, writes = math.huge, 0
+        love.filesystem.newFile = function(name)
+            return {
+                open = function() H.files[name] = ""; return true end,
+                write = function(_, part)
+                    writes = writes + 1
+                    if #H.files[name] + #part > room then return false, "disk full" end
+                    H.files[name] = H.files[name] .. part
+                    return true
+                end,
+                close = function() return true end,
+            }
+        end
+        local whole = WavExport.exportLoopSync({ writeFile = false, keepBytes = true })
+        local job = WavExport.startLoopExport({ filename = "exports/x.wav" })
+        local steps = 0
+        while job.state == "running" do
+            local before = writes
+            H.time = H.time + 1
+            job:step(0)                                 -- no time left: rest after every piece
+            H.truthy(writes - before <= 1, "one piece per frame")
+            steps = steps + 1
+            H.truthy(steps < 1e5, "ends")
+        end
+        H.eq(job.state, "done", tostring(job.err))
+        H.truthy(writes > 2, "in pieces")
+        H.truthy(H.files["exports/x.wav"] == whole.wavBytes, "the same file")
+        H.eq(job.bytes, #whole.wavBytes, "size")
+
+        room = 300000
+        local failed = WavExport.exportLoopSync({ filename = "exports/y.wav" })
+        H.eq(failed.state, "error", "disk full")
+        H.eq(H.files["exports/y.wav"], nil, "no partial file left on the card")
+    end },
 }

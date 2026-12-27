@@ -31,7 +31,7 @@
   #define POCKI_PENDING_MAX 256
 #endif
 #ifndef POCKI_ECHO_MAX_SAMPLES
-  #define POCKI_ECHO_MAX_SAMPLES 44100 /* ~1.0s stereo delay per track */
+  #define POCKI_ECHO_MAX_SAMPLES 96256 /* 1/2 note at 60 BPM (2.0 s) up to 48 kHz, per track */
 #endif
 #ifndef POCKI_CHORUS_MAX_SAMPLES
   #define POCKI_CHORUS_MAX_SAMPLES 2048 /* power of 2: ~46.4 ms @ 44.1 kHz */

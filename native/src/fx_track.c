@@ -989,7 +989,8 @@ void pocki_fx_track_process(PockiEngine *eng, int t,
         (!do_echo   && ec->clean_rem        > 0u);
 
     if (!in_active && pre_pk < 1e-6f && pk < 1e-6f && !wipe_pending_end) {
-        uint32_t max_tail = do_echo ? (POCKI_ECHO_MAX_SAMPLES + 256u)
+        /* Echo: silent for a whole repeat (at least a second) */
+        uint32_t max_tail = do_echo ? ((uint32_t)pocki_maxf(44100.0f, pocki_maxf(ech_dl, ech_dr)) + 256u)
                           : ((do_chorus || do_flange || do_tape) ? (uint32_t)(sr * 0.15f)
                                                                  : (uint32_t)(sr * 0.05f));
         b->idle_samples += frames;

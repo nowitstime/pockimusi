@@ -261,6 +261,14 @@ function Song:deleteStep()
     if not st then return false end
     self.undoData = copy(self.data)
     table.remove(self.data.steps, self.cursor)
+    -- the song is paused: keep its place, or let go if its step went
+    if self.playing then
+        if self.cursor == self.stepIdx then
+            self:letGo()
+        elseif self.cursor < self.stepIdx then
+            self.stepIdx = self.stepIdx - 1
+        end
+    end
     self:moveCursor(0)
     self:save()
     Looper:showToast("STEP DELETED", "warn", require("src.toast").HINT_UNDO)

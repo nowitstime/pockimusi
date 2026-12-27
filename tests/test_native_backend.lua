@@ -1163,4 +1163,47 @@ return {
         b._opening = nil
         if not ok then error(err, 0) end
     end },
+
+    { "native backend: no sound device at boot: it keeps trying, and starts clean", function()
+        local BN = require("src.synth.backend_native")
+        local status, opens, log = -1, 0, {}
+        local lib = {
+            pocki_host_start_async = function() opens = opens + 1; log[#log + 1] = "open"; return 1 end,
+            pocki_host_start_status = function() return status end,
+            pocki_host_open_ms = function() return 1 end,
+            pocki_host_poll = function() return 0 end,
+            pocki_render = function() log[#log + 1] = "render" end,
+            pocki_reset = function() log[#log + 1] = "reset" end,
+        }
+        local b = setmetatable({ _lib = lib, _eng = {}, _shimActive = "none", _voices = {} }, { __index = BN })
+        b._telem = nil
+        local facade = { runScheduled = function() end, _syncCache = {} }
+        local realPrint, realAudio = print, love.audio
+        print, love.audio = function() end, nil
+        local ok, err = pcall(function()
+            b:_startMiniaudioShim(256, true)
+            b:_checkOpening(facade)
+            H.eq(b._shimActive, "none", "didn't open")
+            H.truthy(facade.bootWarning, "warned")
+            log = {}
+            for _ = 1, 60 do b:_retryOpening(facade, 1 / 60) end
+            H.eq(opens, 1, "not every frame")
+            for _ = 1, 130 do if b._retryBlock then b:_retryOpening(facade, 1 / 60) end end
+            H.eq(opens, 2, "tried again after 3 s")
+            H.eq(table.concat(log, " "), "render reset render open", "what was queued is dropped first")
+            H.eq(facade._syncCache, nil, "mix and effects are sent again")
+            b:_checkOpening(facade)
+            H.truthy(b._retryBlock, "failed again: keeps trying")
+            H.eq(facade.bootWarning, nil, "without another warning")
+            for _ = 1, 190 do if b._retryBlock then b:_retryOpening(facade, 1 / 60) end end
+            H.eq(opens, 2, "waiting longer each time")
+            for _ = 1, 190 do if b._retryBlock then b:_retryOpening(facade, 1 / 60) end end
+            status = 1
+            b:_checkOpening(facade)
+            H.eq(b._shimActive, "miniaudio", "sound")
+            H.falsy(b._retryBlock, "done trying")
+        end)
+        print, love.audio = realPrint, realAudio
+        if not ok then error(err, 0) end
+    end },
 }

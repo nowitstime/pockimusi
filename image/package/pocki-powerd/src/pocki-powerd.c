@@ -558,9 +558,12 @@ static void save_settings(void)
 {
 	char path[512], tmp[520];
 	FILE *f;
-	int i;
+	int i, ok;
 	if (!dirty)
 		return;
+	/* One try per change: with the card full or read-only, a retry straight
+	 * away would keep the main loop spinning. The next change tries again. */
+	dirty = 0;
 	settings_path(path, sizeof(path));
 	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
 	f = fopen(tmp, "w");
@@ -570,11 +573,12 @@ static void save_settings(void)
 	for (i = 0; i < n_usb_levels; i++)
 		fprintf(f, "volume_usb_%s=%d\n", usb_levels[i].id, usb_levels[i].vol);
 	fprintf(f, "brightness=%d\n", brightness);
-	fflush(f);
-	fsync(fileno(f));
-	fclose(f);
-	rename(tmp, path);
-	dirty = 0;
+	ok = fflush(f) == 0 && fsync(fileno(f)) == 0 && !ferror(f);
+	if (fclose(f) != 0)
+		ok = 0;
+	/* Only a complete file replaces the old settings */
+	if (!ok || rename(tmp, path) != 0)
+		unlink(tmp);
 }
 
 static pid_t find_proc(const char *name)
