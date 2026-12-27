@@ -202,7 +202,7 @@ function Chrome:drawScreen()
         if self.drawBoot then self:drawBoot() end
         return self:drawOsd()
     end
-    self:drawCenterStage()
+    self:drawMovingStage()
     if self.drawMotionOverlay then self:drawMotionOverlay() end
     if not self:deckCovered() then self:drawTapeDeck() end
     self:drawShelves()

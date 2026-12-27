@@ -41,6 +41,8 @@ Chrome.MOCK_OPTS = {
     BEND     = { "TICKS", "CARET", "DOT", "LINE" },
     LIFE     = { "OFF", "ON", "RING", "GLOW" },
     -- Testing submenu -> ONBOARDING
+    -- how the next track comes in (2026-12-27, chrome/moves.lua)
+    TRACKMOVE = { "SCROLL", "SLIDE", "STAR", "RINGS" },
     HINTS    = { "CLASSIC", "CAPSULE", "TAGGED", "SPLIT", "UNIFIED", "CALM" },
     LAYOUT   = { "CLASSIC", "CORNERS" },
     -- CORNERS tests (2026-12-03): a held key's cap fills; the tempo block as
@@ -68,7 +70,7 @@ Chrome.MOCK_OPTS = {
 
 Chrome.MOCK_OPT_ORDER = {
     "MOTION", "BOOT", "STATS", "CACHE",
-    "ORNAMENT", "PAGES", "DRUMS",
+    "ORNAMENT", "PAGES", "DRUMS", "TRACKMOVE",
     "LANES", "ROWS", "INK", "BEND", "LIFE",
     "HINTS", "LAYOUT", "FILL", "DOOR", "TOASTS", "TRACKC", "TOPBAR",
     "STAR", "LINE", "CLOCKHINT", "UNDOHINT",
@@ -77,7 +79,7 @@ Chrome.MOCK_OPT_ORDER = {
 
 Chrome.mockOpt = {
     MOTION = "ON", BOOT = "ON", STATS = "OFF", CACHE = "ON",
-    ORNAMENT = "FULL", PAGES = "MOON", DRUMS = "CORAL",
+    ORNAMENT = "FULL", PAGES = "MOON", DRUMS = "CORAL", TRACKMOVE = "SCROLL",
     LANES = "EVEN", ROWS = "BUTTON", INK = "STAR-RIBBON", BEND = "LINE", LIFE = "ON",
     -- CORNERS since 2026-12-03 (a display.txt from before then keeps no
     -- layout: src/prefs.lua)

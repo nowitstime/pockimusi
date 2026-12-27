@@ -69,6 +69,24 @@ return {
         Menu.page = "ROOT"; H.play(0.02)
         H.eq(C.fx.menuPage and C.fx.menuPage.dir, -1, "back from the left")
     end },
+    { "tracks scroll the way the star goes: on to the right, back to the first on the left", function()
+        local M, C = boot()
+        for _, style in ipairs(C.MOCK_OPTS.TRACKMOVE) do
+            C:setMockOpt("TRACKMOVE", style)
+            local moves = style == "SCROLL" or style == "SLIDE"
+            for i = 1, #M.Looper.tracks do
+                H.tap("SELECT")
+                local dx, old = C:trackShift()
+                H.eq(dx ~= nil, moves, style .. " sideways")
+                if moves then
+                    local back = i == #M.Looper.tracks
+                    H.truthy(back and dx <= 0 and old >= 0 or not back and dx >= 0 and old <= 0, style .. " direction " .. i)
+                end
+                H.play(0.5)
+                H.eq(C:trackShift(), nil, "at rest")
+            end
+        end
+    end },
     { "cleared notes leave, undone ones land, and neither lingers", function()
         local M, C = boot()
         local L = M.Looper

@@ -408,6 +408,9 @@ local function deckStarY(self, stop)
     return self:geom().laneY + self:geom().laneH * 0.5
 end
 
+-- Where a stop is along the floor: S (the song) comes first, then 1-4 and C
+local function stopRank(stop) return type(stop) == "number" and stop or 0 end
+
 function Chrome:watchMoves()
     frameNo = frameNo + 1
     local L = last
@@ -433,7 +436,7 @@ function Chrome:watchMoves()
             local held = Display:holdOldFrame()
             self.fx.page, self.fx.swap = nil, nil
             if play then
-                self:startFx("track", self.TRACK_TIME, { fade = held, x0 = L.chipX, y0 = deckStarY(self, L.stop), y1 = deckStarY(self, stop),
+                self:startFx("track", self.TRACK_TIME, { fade = held, step = stopRank(stop) - stopRank(L.stop), x0 = L.chipX, y0 = deckStarY(self, L.stop), y1 = deckStarY(self, stop),
                     col = (stop == "S") and Config.COLORS.SONG or self:trackColor(stop) })
             elseif held then self:startFx("page", self.MOVE_TIME) end
         elseif eff ~= L.eff and not (play and L.play) then
@@ -616,13 +619,63 @@ local function ring(self, x, y, r, col, a, wide)
     lg.setLineWidth(1)
 end
 
--- The next track: the old sky fades, a ring opens round each hand, and the
--- star steps along the floor and down the deck
+-- TEST: TRACK MOVE, how the next track comes in. The star's step along the
+-- floor and down the deck is in all of them.
+--   RINGS   the old stage fades and a ring opens round each hand
+--   STAR    the old stage fades; only the star moves
+--   SLIDE   a short push the way the star goes, while they cross-fade
+--   SCROLL  the stages scroll past like the tracks on the floor
+-- The sideways ones go the way the star goes: right for the next track, and
+-- back to the left from the last one to the first.
+Chrome.SLIDE_DIST, Chrome.SCROLL_DIST = 56, 640
+
+-- How far the new stage and the old one are from home, or nil
+function Chrome:trackShift()
+    local e, f = self:fxAge("track")
+    local style = self.mockOpt.TRACKMOVE
+    local dist = (style == "SCROLL" and self.SCROLL_DIST) or (style == "SLIDE" and self.SLIDE_DIST) or nil
+    if not (e and dist and f.fade) then return nil end
+    local dir = f.step >= 0 and 1 or -1
+    local k = (style == "SCROLL") and out(e * 1.05) or out(e * 1.3)
+    return math_floor(dir * dist * (1 - k) + 0.5), -math_floor(dir * dist * k + 0.5)
+end
+
+function Chrome:drawMovingStage()
+    local dx = self:motionOn() and self:trackShift() or 0
+    if dx == 0 then return self:drawCenterStage() end
+    local clip = Display:pushClip(0, SY - 1, Config.SCREEN_W, self:geom().stageH + 2)
+    love.graphics.push()
+    love.graphics.translate(dx, 0)
+    Display.translateX = dx
+    self:drawCenterStage()
+    Display.translateX = 0
+    love.graphics.pop()
+    Display:popClip(clip)
+end
+
 local function drawTrackMove(self, e, f)
     local C, lg = Config.COLORS, love.graphics
     local TEXT = C.TEXT
-    if f.fade then self:drawOld(0, 0, Config.SCREEN_W, Config.SCREEN_H, 1 - smooth(e * 1.5)) end
-    for i = 1, 2 do ring(self, i == 1 and LX or RX, CY, 78 + 26 * out(e), f.col, (1 - e) * 0.8) end
+    local W, H, top, stageH = Config.SCREEN_W, Config.SCREEN_H, SY - 1, self:geom().stageH + 2
+    local fade = 1 - smooth(e * 1.5)
+    local _, oldX = self:trackShift()
+    if oldX then
+        self:drawOld(0, 0, W, top, fade)
+        self:drawOld(0, top + stageH, W, H - top - stageH, fade)
+        if self.mockOpt.TRACKMOVE == "SCROLL" then
+            self:drawOld(math_max(0, oldX), top, W - math.abs(oldX), stageH, 1, oldX, 0)
+        else
+            -- the strip the old stage uncovers comes up out of the dark
+            self:setColor(C.BG, fade)
+            lg.rectangle("fill", oldX > 0 and 0 or W + oldX, top, math.abs(oldX), stageH)
+            self:drawOld(math_max(0, oldX), top, W - math.abs(oldX), stageH, fade, oldX, 0)
+        end
+    elseif f.fade then
+        self:drawOld(0, 0, W, H, fade)
+    end
+    if self.mockOpt.TRACKMOVE == "RINGS" then
+        for i = 1, 2 do ring(self, i == 1 and LX or RX, CY, 78 + 26 * out(e), f.col, (1 - e) * 0.8) end
+    end
     local a = 1 - math_max(0, (e - 0.55) / 0.45)
     local y = f.y0 + (f.y1 - f.y0) * out(e * 1.36)
     self:setColor(f.col, 0.8 * a)
