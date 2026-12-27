@@ -132,6 +132,44 @@ function Fonts:refCapTop(size)
     return top or nil
 end
 
+-- The screens measure the same few hundred words every frame (footer, corners,
+-- caps, labels), and each getWidth walks the text's glyphs in C++. A font's
+-- widths never change, so remember them. All fonts share one method table, so
+-- this is done once.
+local WIDTHS_MAX = 2000         -- words kept per font (moving readouts add new ones)
+local widths = setmetatable({}, { __mode = "k" })       -- font -> { [text] = width }
+local heights = setmetatable({}, { __mode = "k" })
+local wordsKept = setmetatable({}, { __mode = "k" })
+
+function Fonts:rememberWidths(font)
+    if type(font) ~= "userdata" then return end           -- (tests' stand-in fonts)
+    local mt = getmetatable(font)
+    if type(mt) ~= "table" or mt.__pgWidths or type(mt.getWidth) ~= "function" then return end
+    mt.__pgWidths = true
+    local rawWidth, rawHeight = mt.getWidth, mt.getHeight
+    mt.getWidth = function(f, text)
+        local t = widths[f]
+        if not t or wordsKept[f] >= WIDTHS_MAX then
+            t = {}
+            widths[f], wordsKept[f] = t, 0
+        end
+        local w = t[text]
+        if w then return w end
+        w = rawWidth(f, text)
+        t[text] = w
+        wordsKept[f] = wordsKept[f] + 1
+        return w
+    end
+    mt.getHeight = function(f)
+        local h = heights[f]
+        if not h then
+            h = rawHeight(f)
+            heights[f] = h
+        end
+        return h
+    end
+end
+
 -- One role's font for the current set, rasterised at `dpi` screen pixels per
 -- layout pixel. Falls back to the built-in font if a face won't load.
 function Fonts:make(role, dpi)

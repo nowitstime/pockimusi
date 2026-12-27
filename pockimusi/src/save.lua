@@ -32,7 +32,7 @@ for w in ("and break do else elseif end false for function goto if in local nil 
     RESERVED[w] = true
 end
 
-local function encodeString(s)
+local function quote(s)
     -- \\, \" and every control byte as \ddd: one simple rule the parser mirrors
     return '"' .. s:gsub('[%c"\\]', function(c)
         if c == '"' then return '\\"' end
@@ -41,7 +41,7 @@ local function encodeString(s)
     end) .. '"'
 end
 
-local function encodeNumber(n)
+local function numberText(n)
     if n ~= n or n == math.huge or n == -math.huge then
         error("save: can't store " .. tostring(n), 0)
     end
@@ -57,64 +57,101 @@ local function encodeNumber(n)
     return string_format("%.17g", n)
 end
 
+local function keyPart(k)
+    if type(k) == "number" then return "[" .. numberText(k) .. "]=" end
+    if k:match("^[%a_][%w_]*$") and not RESERVED[k] then return k .. "=" end
+    return "[" .. quote(k) .. "]="
+end
+
+-- Every note repeats the same keys, words and levels, so their texts are
+-- remembered (an autosave runs in the middle of playing: it has to be quick)
+local REMEMBER_MAX = 4000
+local function remembered(make)
+    local texts, n = {}, 0
+    return function(v)
+        local text = texts[v]
+        if text then return text end
+        text = make(v)
+        if n >= REMEMBER_MAX then texts, n = {}, 0 end
+        texts[v] = text
+        n = n + 1
+        return text
+    end
+end
+local encodeString, encodeNumber, encodeKey = remembered(quote), remembered(numberText), remembered(keyPart)
+
+-- t's keys in writing order (numbers, then words, each sorted), and how many;
+-- whether t is one plain list 1..n; whether it holds no tables
 local function sortedKeys(t)
-    local nums, strs = {}, {}
-    for k in pairs(t) do
+    local count, listed, flat = 0, 0, true
+    for k, v in pairs(t) do
         local kt = type(k)
         if kt == "number" then
             if k ~= k then error("save: NaN key", 0) end
-            nums[#nums + 1] = k
-        elseif kt == "string" then
-            strs[#strs + 1] = k
-        else
+        elseif kt ~= "string" then
             error("save: can't use a " .. kt .. " as a key", 0)
         end
+        count = count + 1
+        if type(v) == "table" then flat = false end
     end
-    table_sort(nums)
-    table_sort(strs)
-    for i = 1, #strs do nums[#nums + 1] = strs[i] end
-    return nums
+    -- The list part: 1, 2, 3 ... up to the first gap. Not #t: with holes, #t
+    -- may point past a gap and shift later items.
+    while t[listed + 1] ~= nil do listed = listed + 1 end
+    if listed == count then return nil, count, listed, flat end      -- the keys are 1..count
+
+    local keys, n = {}, 0
+    for k in pairs(t) do
+        -- slide it into place (a note has about ten keys)
+        local kNum = type(k) == "number"
+        local i = n
+        while i > 0 do
+            local o = keys[i]
+            local oNum = type(o) == "number"
+            local after
+            if kNum ~= oNum then after = kNum else after = k < o end
+            if not after then break end
+            keys[i + 1] = o
+            i = i - 1
+        end
+        keys[i + 1] = k
+        n = n + 1
+        if n > 64 then break end
+    end
+    if n < count then
+        -- a big mixed table: sort it the ordinary way
+        local strs = {}
+        keys, n = {}, 0
+        for k in pairs(t) do
+            if type(k) == "number" then n = n + 1; keys[n] = k else strs[#strs + 1] = k end
+        end
+        table_sort(keys)
+        table_sort(strs)
+        for i = 1, #strs do keys[n + i] = strs[i] end
+    end
+    return keys, count, listed, flat
 end
 
 local encodeValue
-
-local function isFlat(t)
-    for _, v in pairs(t) do
-        if type(v) == "table" then return false end
-    end
-    return true
-end
 
 local function encodeTable(t, depth, seen, out)
     if seen[t] then error("save: a table contains itself", 0) end
     if depth > Save.MAX_DEPTH then error("save: tables nested too deep", 0) end
     seen[t] = true
 
-    local keys = sortedKeys(t)
-    -- List part (1, 2, 3 ... up to the first gap) is written without keys.
-    -- Not #t: with holes, #t may point past a gap and shift later items.
-    local n = 0
-    while t[n + 1] ~= nil do n = n + 1 end
-    local flat = isFlat(t)
+    -- the list part is written without keys
+    local keys, count, n, flat = sortedKeys(t)
     local indent = flat and "" or ("\n" .. string.rep(" ", depth + 1))
     out[#out + 1] = "{"
-    local first = true
-    for _, k in ipairs(keys) do
-        local listItem = (type(k) == "number" and k >= 1 and k <= n and k == math.floor(k))
-        out[#out + 1] = first and indent or ("," .. indent)
-        first = false
-        if not listItem then
-            if type(k) == "string" and k:match("^[%a_][%w_]*$") and not RESERVED[k] then
-                out[#out + 1] = k .. "="
-            elseif type(k) == "string" then
-                out[#out + 1] = "[" .. encodeString(k) .. "]="
-            else
-                out[#out + 1] = "[" .. encodeNumber(k) .. "]="
-            end
+    local sep = "," .. indent
+    for i = 1, count do
+        local k = keys and keys[i] or i
+        out[#out + 1] = (i == 1) and indent or sep
+        if keys and not (type(k) == "number" and k >= 1 and k <= n and k == math.floor(k)) then
+            out[#out + 1] = encodeKey(k)
         end
         encodeValue(t[k], depth + 1, seen, out)
     end
-    if not flat and not first then out[#out + 1] = "\n" .. string.rep(" ", depth) end
+    if not flat and count > 0 then out[#out + 1] = "\n" .. string.rep(" ", depth) end
     out[#out + 1] = "}"
     seen[t] = nil
 end
@@ -152,6 +189,8 @@ end
 
 function Parser:skip()
     local s, p = self.s, self.pos
+    local b = string_byte(s, p)
+    if b and b > 45 then return end         -- already at a word, number or bracket
     while true do
         local _, e = s:find("^[ \t\r\n]+", p)
         if e then p = e + 1 end

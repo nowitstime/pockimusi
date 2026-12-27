@@ -293,4 +293,36 @@ return {
             H.truthy(scissor and scissor[1] == 10, "endState scissor restored after blit")
         end)
     end },
+
+    { "colour, font and line width read back as set, and are left as the drawing would leave them", function()
+        local PC = freshCache()
+        withFake(function(G)
+            local small, big = G.font, { getHeight = G.font.getHeight, getWidth = G.font.getWidth }
+            local seen
+            local function p()
+                local g = love.graphics
+                panel(0)
+                g.push("all")
+                g.setColor(0, 1, 0, 0.5); g.setFont(big); g.setLineWidth(4)
+                seen = { select(2, g.getColor()), g.getFont(), g.getLineWidth() }
+                g.pop()
+                seen.after = g.getColor()
+                g.setColor(0, 0, 1, 0.25); g.setFont(big); g.setLineWidth(3)
+            end
+            for frame = 1, 4 do
+                G.setColor(1, 1, 1, 1); G.setFont(small); G.setLineWidth(1)
+                PC:run("p", p)
+                local at = "frame " .. frame .. " (" .. PC.slots.p.last .. ")"
+                H.eq(seen[1], 1, at .. ": green inside")
+                H.eq(seen[2], big, at .. ": font inside")
+                H.eq(seen[3], 4, at .. ": width inside")
+                H.eq(seen.after, 1, at .. ": red again after the pop")
+                H.eq(G.color[3], 1, at .. ": blue left behind")
+                H.eq(G.color[4], 0.25, at .. ": and its alpha")
+                H.eq(G.font, big, at .. ": font left behind")
+                H.eq(G.lw, 3, at .. ": line width left behind")
+            end
+            H.eq(PC.slots.p.last, "C", "pasted by then")
+        end)
+    end },
 }
