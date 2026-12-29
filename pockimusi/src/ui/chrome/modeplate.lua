@@ -319,11 +319,13 @@ end
 -- Edge light, page glyphs, backdrops & emblems (PLATE + CLEAN)
 -- ----------------------------------------------------------------------------
 local EDGE_TINT = {
-    MENU      = { 0.86, 0.92, 1.00, 1.0 },
-    TRACK     = { 0.90, 0.92, 0.98, 1.0 },
-    TRANSPORT = { 1.00, 0.90, 0.74, 1.0 },   -- sun: warm
-    MIX       = { 0.80, 0.88, 1.00, 1.0 },   -- moon: cool
-    FX        = { 0.92, 0.84, 1.00, 1.0 },   -- comet: violet-white
+    -- every settings page edges in the menu's silver (2026-12-28: one tint
+    -- reads calmer than a colour per page); only Erase keeps its warning red
+    MENU      = MOON,
+    TRACK     = MOON,
+    TRANSPORT = MOON,
+    MIX       = MOON,
+    FX        = MOON,
     ERASE     = { 1.00, 0.44, 0.48, 1.0 },   -- eclipse: coral-red caution
     NEW       = { 1.00, 0.44, 0.48, 1.0 },   -- eclipse: coral-red caution
 }
