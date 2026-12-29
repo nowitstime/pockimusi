@@ -469,7 +469,7 @@ end
 
 function Chrome:drawStarRackShelf()
     local mode = self:stageMode(Modes.current or "NORMAL")
-    if mode ~= "TRACK" or Song.page or Modes.trackPage.pending then return end
+    if mode ~= "TRACK" or Song.page or Modes:browsingInstruments() then return end
     -- Yield cleanly to the silver List Picker whenever a list item is actively cycling
     if Modes.trackPage.picker then return end
 

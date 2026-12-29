@@ -234,7 +234,7 @@ function Chrome:shelfKind()
     local track = Looper.tracks[Looper.activeTrack]
     if not track then return nil end
     if track.isLane then return Modes.trackPage.picker and "pick" or nil, Modes.trackPage.picker end
-    if Modes.trackPage.pending then return "inst" end
+    if Modes:browsingInstruments() then return "inst" end
     if Modes.trackPage.picker then return "pick", Modes.trackPage.picker end
     local def, state = Instruments:getTrackInstrument(Looper.activeTrack)
     local cur = Instruments:getSoundRows(def, state, track)[Modes.trackPage.row]
@@ -442,7 +442,7 @@ function Chrome:watchMoves()
         elseif eff ~= L.eff and not (play and L.play) then
             if Display:holdOldFrame() then self:startFx("page", self.MOVE_TIME) end
             self.fx.track, self.fx.swap = nil, nil
-        elseif pending ~= L.pending and pending then
+        elseif pending ~= L.pending and (pending or shelf == "inst") then
             if Display:holdOldFrame() then self:startFx("card", 0.14) end
         end
         if redLine ~= L.redLine and play and L.play then self:startFx("rec", self.REC_TIME, { on = redLine }) end

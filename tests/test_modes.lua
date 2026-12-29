@@ -229,6 +229,37 @@ return {
         H.eq(#L.undoStack, 0, "nothing to undo")
     end },
 
+    { "Track page: the instrument shelf stays up on the current instrument until a row is used", function()
+        local _, L = boot()
+        local Chrome = require("src.ui.chrome")
+        H.hold("SELECT"); H.play(0.3)
+        H.falsy(Chrome:shelfKind() == "inst", "closed until L1 / R1")
+        local function backHome()
+            H.tap("R1"); H.tap("L1")
+            H.eq(page().pending, nil, "back on drums, no swap")
+            H.play(2.0)
+            H.eq(Chrome:shelfKind(), "inst", "the shelf stays up")
+        end
+        backHome()
+        H.tap("L1")
+        H.truthy(page().pending, "scrolling carries on past the current instrument")
+        H.eq(Chrome:shelfKind(), "inst", "still up")
+        H.tap("R1")
+        local row = page().row
+        H.tap("DOWN")
+        H.eq(page().row, row + 1, "DOWN moves the row at once")
+        H.falsy(Chrome:shelfKind() == "inst", "and closes the shelf")
+        backHome(); H.tap("RIGHT")
+        H.falsy(Chrome:shelfKind() == "inst", "changing the row's value closes it")
+        backHome(); H.tap("X")
+        H.falsy(Chrome:shelfKind() == "inst", "so does an effect")
+        backHome(); H.release("SELECT"); H.play(0.1)
+        H.eq(L.tracks[1].instrumentId, "drums", "still drums")
+        H.hold("SELECT"); H.play(0.3)
+        H.falsy(Chrome:shelfKind() == "inst", "closed when the page opens again")
+        H.release("SELECT"); H.play(0.1)
+    end },
+
     { "L2 + R2 + LEFT undoes an instrument swap", function()
         local _, L = boot()
         H.tap("L2"); H.tap("B"); H.tap("L2")

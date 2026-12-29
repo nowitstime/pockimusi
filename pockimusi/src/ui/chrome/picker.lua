@@ -314,13 +314,13 @@ function Chrome:drawPickerShelf()
         picker = Modes.transportPicker
         row = transportPickerRow(picker.key)
         col = Config.MODE_COLORS.TRANSPORT
-    elseif mode == "TRACK" and not Song.page and Modes.trackPage.pending then
+    elseif mode == "TRACK" and not Song.page and Modes:browsingInstruments() then
         local track = Looper.tracks[Looper.activeTrack]
         if track and not track.isLane then
             return self:drawInstrumentShelf(track)
         end
         return
-    elseif mode == "TRACK" and not Song.page and not Modes.trackPage.pending and Modes.trackPage.picker then
+    elseif mode == "TRACK" and not Song.page and Modes.trackPage.picker then
         picker = Modes.trackPage.picker
         local track = Looper.tracks[Looper.activeTrack]
         local def, state = Instruments:getTrackInstrument(Looper.activeTrack)

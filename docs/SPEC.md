@@ -133,7 +133,7 @@ The picker shows group tabs when the list has groups (the 40 drum sounds: kick, 
 
 The list shows six rows at a time and scrolls with the cursor (marks show when there is more above or below). ✅ Timing settings (grid, swing) stay on the Transport page.
 
-✅ **Safe instrument swap:** `L1 / R1` only previews the next instrument; it is applied when `SELECT` is released. While a swap is previewed a card with the new instrument's name takes the place of the rows, and the rows and effects wait. Applying stashes the old instrument, state and events on the undo stack, so **undo restores them** (one stack for takes and swaps, `L2 + R2 + LEFT`). Stepping back to the current instrument cancels. ✅ Same-class swaps (Bass ↔ Lead, both mono-melodic) keep events, because v2 events store degrees (§8).
+✅ **Safe instrument swap:** `L1 / R1` only previews the next instrument; it is applied when `SELECT` is released. While a swap is previewed a card with the new instrument's name takes the place of the rows, and the rows and effects wait. Applying stashes the old instrument, state and events on the undo stack, so **undo restores them** (one stack for takes and swaps, `L2 + R2 + LEFT`). Stepping back to the current instrument cancels the swap and brings the rows back; the instrument shelf over the tape deck stays up, marking it `NOW`, until a row or an effect is used. ✅ Same-class swaps (Bass ↔ Lead, both mono-melodic) keep events, because v2 events store degrees (§8).
 
 ### 3.5 Clock = timing (hold `START`) ✅
 
