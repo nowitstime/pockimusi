@@ -521,24 +521,70 @@ function Chrome:recLine()
     return f.on and out(e) or 1 - out(e)
 end
 
-local function recEnds(k, h)
-    local d = k * (SW + h)
-    local x1, y1, x2, y2
-    if d < SW then x1, y1 = SX + d, SY else x1, y1 = SX + SW, SY + d - SW end
-    if d < h then x2, y2 = SX, SY + d else x2, y2 = SX + d - h, SY + h end
+-- The two halves of the stage's frame, from the middle of its top left corner
+-- to the middle of the bottom right one: { x, y, x, y, ... }, with how far
+-- along each point is. The corners are round, like the frame's.
+local FRAME_R, CORNER_STEPS = 6, 8
+local frameHalves = { h = nil }
+
+local function halvesOf(h)
+    if frameHalves.h == h then return frameHalves end
+    local x0, y0, x1, y1, r = SX, SY, SX + SW, SY + h, FRAME_R
+    local function half(corners)
+        local pts, at = {}, { 0 }
+        for _, c in ipairs(corners) do           -- centre, from angle, to angle
+            local steps = math_floor(CORNER_STEPS * math.abs(c[4] - c[3]) / 90 + 0.5)
+            for i = 0, steps do
+                local a = math.rad(c[3] + (c[4] - c[3]) * i / steps)
+                pts[#pts + 1], pts[#pts + 2] = c[1] + math_cos(a) * r, c[2] + math_sin(a) * r
+            end
+        end
+        for i = 4, #pts, 2 do
+            at[i / 2] = at[i / 2 - 1] + math.sqrt((pts[i - 1] - pts[i - 3]) ^ 2 + (pts[i] - pts[i - 2]) ^ 2)
+        end
+        return { pts = pts, at = at }
+    end
+    frameHalves = { h = h,
+        half({ { x0 + r, y0 + r, 225, 270 }, { x1 - r, y0 + r, 270, 360 }, { x1 - r, y1 - r, 0, 45 } }),
+        half({ { x0 + r, y0 + r, 225, 180 }, { x0 + r, y1 - r, 180, 90 }, { x1 - r, y1 - r, 90, 45 } }),
+    }
+    return frameHalves
+end
+
+-- Where the line's star is on a half when `k` (0..1) of it is drawn, and the
+-- number of points passed
+local function recEnd(half, k)
+    local pts, at = half.pts, half.at
+    local d = k * at[#at]
+    local n = 1
+    while n < #at - 1 and at[n + 1] <= d do n = n + 1 end
+    local t = clamp((d - at[n]) / (at[n + 1] - at[n]), 0, 1)
+    local i = n * 2 - 1
+    return pts[i] + (pts[i + 2] - pts[i]) * t, pts[i + 1] + (pts[i + 3] - pts[i + 1]) * t, n
+end
+
+function Chrome:recLineEnds(k)
+    local halves = halvesOf(self:geom().stageH)
+    local x1, y1 = recEnd(halves[1], k)
+    local x2, y2 = recEnd(halves[2], k)
     return x1, y1, x2, y2
 end
 
 function Chrome:drawRecLine(k)
     if k <= 0 then return end
-    local h, lg = self:geom().stageH, love.graphics
-    local x1, y1, x2, y2 = recEnds(k, h)
+    local halves, lg = halvesOf(self:geom().stageH), love.graphics
     self:setColor(Config.COLORS.RED)
     lg.setLineWidth(2)
-    lg.line(SX, SY, x1, SY)
-    if y1 > SY then lg.line(SX + SW, SY, SX + SW, y1) end
-    lg.line(SX, SY, SX, y2)
-    if x2 > SX then lg.line(SX, SY + h, x2, SY + h) end
+    for s = 1, 2 do
+        local x, y, n = recEnd(halves[s], k)
+        local line = {}
+        for i = 1, n * 2 do line[i] = halves[s].pts[i] end
+        -- (the end can land on the last corner point: a line needs two)
+        if n == 1 or math.abs(x - line[n * 2 - 1]) + math.abs(y - line[n * 2]) > 0.01 then
+            line[#line + 1], line[#line + 2] = x, y
+        end
+        lg.line(line)
+    end
     lg.setLineWidth(1)
 end
 
@@ -729,7 +775,7 @@ function Chrome:drawMoves()
 
     local k = self:recLine()
     if k then
-        local x1, y1, x2, y2 = recEnds(k, stageH)
+        local x1, y1, x2, y2 = self:recLineEnds(k)
         self:drawStarGlint(x1, y1, 11, C.RED, 1); self:drawStarGlint(x1, y1, 6, C.TEXT, 1)
         self:drawStarGlint(x2, y2, 11, C.RED, 1); self:drawStarGlint(x2, y2, 6, C.TEXT, 1)
     end

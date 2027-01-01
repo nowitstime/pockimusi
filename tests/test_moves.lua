@@ -48,6 +48,21 @@ return {
         H.tap("L2")
         H.truthy(C.fx.rec and not C.fx.rec.on, "and it runs back")
     end },
+    { "the red line keeps to the frame's round corners all the way", function()
+        local _, C = boot()
+        local x0, y0, x1, y1, r = 8, 50, 632, 50 + C:geom().stageH, 6
+        local function onFrame(x, y)
+            local cx = math.max(x0 + r, math.min(x1 - r, x))
+            local cy = math.max(y0 + r, math.min(y1 - r, y))
+            return math.abs(math.sqrt((x - cx) ^ 2 + (y - cy) ^ 2) - r)
+        end
+        for i = 0, 400 do
+            local ax, ay, bx, by = C:recLineEnds(i / 400)
+            H.truthy(onFrame(ax, ay) < 0.1 and onFrame(bx, by) < 0.1, "on the frame at " .. i)
+        end
+        local ax, ay, bx, by = C:recLineEnds(1)
+        H.near(ax, bx, "the two ends meet", 0.01); H.near(ay, by, "the two ends meet", 0.01)
+    end },
     { "the next track, settings pages and the menu's pages each start their move", function()
         local M, C = boot()
         H.tap("SELECT")
