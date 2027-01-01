@@ -63,6 +63,24 @@ return {
         local ax, ay, bx, by = C:recLineEnds(1)
         H.near(ax, bx, "the two ends meet", 0.01); H.near(ay, by, "the two ends meet", 0.01)
     end },
+    { "the D-pad's tip flashes as a star, the face buttons send out a ring", function()
+        local _, C = boot()
+        H.play(0.02, { "UP" })
+        local t = C.tipFlash
+        H.near(t.x, 102, "UP's tip"); H.near(t.y, 133, "UP's tip")
+        H.eq(#C.ripples, 0, "no ring on the D-pad")
+        H.play(0.3)
+        H.eq(C.tipFlash, nil, "gone")
+        H.play(0.02, { "UP", "RIGHT" })
+        t = C.tipFlash
+        H.truthy(t.x > 120 and t.x < 140 and t.y > 150 and t.y < 170, "one star, on the diagonal's tip")
+        H.play(0.3)
+        H.play(0.02, { "B" })
+        H.truthy(#C.ripples == 1 and not C.tipFlash, "a ring on the button")
+        C:setMockOpt("MOTION", "OFF")
+        H.play(0.02, { "LEFT" })
+        H.eq(C.tipFlash, nil, "MOTION OFF")
+    end },
     { "the next track, settings pages and the menu's pages each start their move", function()
         local M, C = boot()
         H.tap("SELECT")
