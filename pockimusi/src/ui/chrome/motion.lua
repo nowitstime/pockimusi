@@ -22,6 +22,7 @@ local function motionOn(self) return self.mockOpt and self.mockOpt.MOTION == "ON
 -- ----------------------------------------------------------------------------
 Chrome.FADE_TIME = 0.35        -- colour sky <-> moonlit sky, playing <-> settings
 Chrome.RIPPLE_TIME = 0.32
+Chrome.TIP_TIME = 0.22         -- the star on the compass's tip as the D-pad is pressed
 Chrome.MENU_PEEK = 0.28        -- fraction of the menu pulled up while SELECT + START are held
 Chrome.MENU_OPEN_TIME = 0.18   -- seconds for the menu to glide the rest of the way up
 Chrome.MENU_CLOSE_TIME = 0.18  -- seconds for the menu to slide back down
@@ -131,10 +132,13 @@ local function updateMenuAnim(self, now, mode, Menu)
     end
 end
 
+-- The face buttons are round and send out a ring. The D-pad is a star, so its
+-- tip flashes as one: whole on the first frame and gone fast. (An effect that
+-- travels from a press looks late.)
 local RIPPLE_BTNS = {
     { "X", 538, 134, 24 }, { "Y", 484, 188, 24 }, { "A", 592, 188, 24 }, { "B", 538, 242, 24 },
-    { "UP", 102, 133, 8 }, { "DOWN", 102, 243, 8 }, { "LEFT", 47, 188, 8 }, { "RIGHT", 157, 188, 8 },
 }
+local DPAD_X, DPAD_Y = 102, 188
 
 -- Called once per frame before the stage: notes a page change and new presses
 function Chrome:motionUpdate()
@@ -165,7 +169,7 @@ function Chrome:motionUpdate()
         end
         self.stageKindNow = kind
     end
-    if not motionOn(self) then self.ripples = nil; return end
+    if not motionOn(self) then self.ripples, self.tipFlash = nil, nil; return end
     self.ripples = self.ripples or {}
     if menuOpen or mode == "MENU" or mode == "MENU_HOLD" then return end
     -- colour is for playing: a settings page's rings are silver, like the page
@@ -174,6 +178,15 @@ function Chrome:motionUpdate()
         local b = RIPPLE_BTNS[i]
         if Input.pressed[b[1]] then
             self.ripples[#self.ripples + 1] = { x = b[2], y = b[3], t0 = now, col = col, r = b[4] }
+        end
+    end
+    local p = Input.pressed
+    if p.UP or p.DOWN or p.LEFT or p.RIGHT then
+        -- one star: a diagonal's second key moves it to the diagonal's tip
+        local dir = Input:get8WayDirection()
+        if dir and dir ~= "NEUTRAL" then
+            local x, y = self:compassPoint(DPAD_X, DPAD_Y, dir)
+            self.tipFlash = { x = x, y = y, t0 = now, col = col }
         end
     end
 end
@@ -218,6 +231,17 @@ function Chrome:drawMotionOverlay()
             end
         end
         for i = #ripples, w + 1, -1 do ripples[i] = nil end
+    end
+    local tip = self.tipFlash
+    if tip then
+        local k = 1 - (now - tip.t0) / self.TIP_TIME
+        if k <= 0 then
+            self.tipFlash = nil
+        else
+            self:setColor(tip.col, 0.35 * k * k)
+            lg.circle("fill", tip.x, tip.y, 9)
+            self:drawStarGlint(tip.x, tip.y, 5 + 12 * k * k, Config.COLORS.TEXT, math.min(1, 1.6 * k))
+        end
     end
     -- a rare twinkle in the halo, beyond the controls (play pages while active/playing;
     -- suppressed when stopped and idle so idle frame throttling can truly rest)
