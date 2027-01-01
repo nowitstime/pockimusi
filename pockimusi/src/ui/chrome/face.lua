@@ -231,6 +231,147 @@ Chrome.FACE_ICONS = {
 -- The word under an icon, where it differs from the label
 Chrome.FACE_ICON_WORDS = { ["ARP UP"] = "UP", ["ARP DOWN"] = "DOWN", ["UP DOWN"] = "UP-DN" }
 
+-- Icons for the action buttons that had only words (2027-01-01)
+local g, pi, sin = love.graphics, math_pi, math.sin
+local function curve(x, y, f, x0, x1, n)
+    local pts = {}
+    for i = 0, n do local t = i / n; pts[#pts + 1] = x + x0 + (x1 - x0) * t; pts[#pts + 1] = y + f(t) end
+    return pts
+end
+-- Breaks
+Chrome.FACE_ICONS.PLAY  = function(s, x, y) g.polygon("fill", x - 5, y - 7, x + 7, y, x - 5, y + 7) end
+Chrome.FACE_ICONS.STUT  = function(s, x, y)
+    for i = 0, 2 do g.rectangle("fill", x - 9 + i * 6.5, y - 5, 3.5, 10, 1, 1) end
+    lw(1.4); g.line(x - 10, y + 7.5, x + 10, y + 7.5); lw(1)
+end
+Chrome.FACE_ICONS.REV   = function(s, x, y)
+    lw(2.2); g.line(x + 9, y, x - 4, y); lw(1)
+    g.polygon("fill", x - 10, y, x - 3, y - 5.5, x - 3, y + 5.5)
+end
+Chrome.FACE_ICONS.CHOKE = function(s, x, y)
+    g.polygon("fill", x - 9, y - 6, x + 2, y + 1, x + 2, y + 6, x - 9, y + 6)
+    lw(2.2); g.line(x + 6.5, y - 7, x + 6.5, y + 7); lw(1)
+end
+-- Slide
+Chrome.FACE_ICONS.DIVE = function(s, x, y)
+    lw(2.2); g.line(curve(x, y, function(t) return -5 + 10 * t * t end, -8, 8, 10)); lw(1)
+    g.circle("fill", x - 8, y - 5, 2.2); g.circle("fill", x + 8, y + 5, 2.2)
+end
+Chrome.FACE_ICONS.SETTLE = function(s, x, y)
+    lw(1.8); g.line(curve(x, y, function(t) return -6 * sin(t * pi * 3.5) * (1 - t) ^ 1.6 end, -10, 10, 24)); lw(1)
+    g.circle("fill", x + 10, y, 2.0)
+end
+-- Chords
+Chrome.FACE_ICONS.CUSTOM = Chrome.FACE_ICONS.WRITE
+Chrome.FACE_ICONS.MORE = function(s, x, y)
+    lw(1.6); g.rectangle("line", x - 4, y - 7, 11, 11, 1.5, 1.5); lw(1)
+    g.rectangle("fill", x - 8, y - 3, 11, 11, 1.5, 1.5)
+end
+Chrome.FACE_ICONS.CLEAR = function(s, x, y)
+    g.polygon("fill", x - 8, y + 2, x - 3, y - 3, x + 1, y + 1, x - 4, y + 6)
+    lw(1.5); g.polygon("line", x - 3, y - 3, x + 2, y - 8, x + 7, y - 4, x + 1, y + 1)
+    g.line(x - 4, y + 7, x + 9, y + 7); lw(1)
+end
+-- Clock
+Chrome.FACE_ICONS.GRID = function(s, x, y)
+    lw(1.6); g.line(x - 10, y + 5, x + 10, y + 5)
+    for i = 0, 3 do local px = x - 8 + i * 5.3; g.line(px, y + 5, px, y - (i % 2 == 0 and 6 or 1)) end
+    lw(1)
+end
+Chrome.FACE_ICONS.SWING = function(s, x, y)
+    g.rectangle("fill", x - 10, y + 2, 10, 3.5, 1, 1)
+    g.rectangle("fill", x + 3, y + 2, 6, 3.5, 1, 1)
+    lw(1.6); g.arc("line", "open", x, y + 2, 8, pi * 1.1, pi * 1.9, 10); lw(1)
+end
+local function metro(s, x, y)
+    lw(1.6); g.polygon("line", x - 7, y + 7, x + 7, y + 7, x + 3, y - 7, x - 3, y - 7)
+    lw(2); g.line(x, y + 4, x + 6, y - 6); lw(1)
+    g.circle("fill", x, y + 4, 1.8)
+end
+Chrome.FACE_ICONS.CLICK = metro; Chrome.FACE_ICONS["COUNT IN"] = metro; Chrome.FACE_ICONS["CLICK +COUNT"] = metro
+Chrome.FACE_ICON_WORDS["COUNT IN"] = "COUNT"
+Chrome.FACE_ICON_WORDS["CLICK +COUNT"] = "+COUNT"
+
+
+-- Sound page effects, by the effect's label: drawn at (x, y) in the colour set
+Chrome.FX_ICONS = {}
+local FXI = Chrome.FX_ICONS
+FXI.TONE = function(x, y)      -- low-pass: flat, then falls away
+    lw(2); g.line(curve(x, y, function(t) return t < 0.45 and -4 or -4 + 10 * ((t - 0.45) / 0.55) ^ 1.6 end, -10, 10, 16)); lw(1)
+end
+FXI["LOW CUT"] = function(x, y) -- high-pass: rises, then flat
+    lw(2); g.line(curve(x, y, function(t) return t > 0.55 and -4 or -4 + 10 * ((0.55 - t) / 0.55) ^ 1.6 end, -10, 10, 16)); lw(1)
+end
+FXI.RADIO = function(x, y)      -- band-pass hump
+    lw(2); g.line(curve(x, y, function(t) return 6 - 11 * math.exp(-((t - 0.5) / 0.16) ^ 2) end, -10, 10, 20)); lw(1)
+end
+FXI.DRIVE = function(x, y)      -- clipped wave
+    lw(2); g.line(x - 10, y + 1, x - 8, y - 5, x - 2, y - 5, x, y + 5, x + 6, y + 5, x + 8, y - 5, x + 10, y - 5); lw(1)
+end
+FXI.PUNCH = function(x, y)      -- squeezed from both sides
+    g.rectangle("fill", x - 10, y - 1.2, 20, 2.4, 1, 1)
+    g.polygon("fill", x - 4, y - 7, x + 4, y - 7, x, y - 3)
+    g.polygon("fill", x - 4, y + 7, x + 4, y + 7, x, y + 3)
+end
+FXI.CHORUS = function(x, y)     -- two voices, slightly apart
+    lw(1.8)
+    g.line(curve(x, y, function(t) return -4 * sin(t * pi * 3) - 1.5 end, -10, 10, 20))
+    g.line(curve(x, y, function(t) return -4 * sin(t * pi * 3 + 0.9) + 2.5 end, -10, 10, 20))
+    lw(1)
+end
+FXI.FLANGE = function(x, y)     -- comb that sweeps
+    lw(1.6)
+    for i = 0, 6 do
+        local px = x - 9 + i * 3
+        local h = 2 + 5 * (0.5 + 0.5 * sin(i / 6 * pi * 1.6))
+        g.line(px, y + 5, px, y + 5 - h * 1.4)
+    end
+    lw(1)
+end
+FXI.RING = function(x, y)       -- two linked rings
+    lw(1.8); g.circle("line", x - 3.5, y, 5.5); g.circle("line", x + 3.5, y, 5.5); lw(1)
+end
+FXI.ECHO = function(x, y)
+    g.circle("fill", x - 7, y, 3.6); g.circle("fill", x + 1, y, 2.6); g.circle("fill", x + 7.5, y, 1.7)
+end
+FXI.SPACE = function(x, y)
+    g.circle("fill", x - 7, y, 2.2)
+    lw(1.6)
+    for i = 1, 3 do g.arc("line", "open", x - 7, y, 4.5 * i, -pi * 0.3, pi * 0.3, 8) end
+    lw(1)
+end
+FXI.CRUSH = function(x, y)      -- stair-stepped wave
+    lw(2); g.line(x - 10, y + 2, x - 6, y + 2, x - 6, y - 4, x - 2, y - 4, x - 2, y - 1, x + 2, y - 1, x + 2, y + 5, x + 6, y + 5, x + 6, y + 1, x + 10, y + 1); lw(1)
+end
+FXI.TAPE = function(x, y)       -- cassette reels
+    lw(1.5); g.rectangle("line", x - 10, y - 6, 20, 12, 2, 2); lw(1)
+    g.circle("fill", x - 4.5, y - 0.5, 2.6); g.circle("fill", x + 4.5, y - 0.5, 2.6)
+    g.line(x - 4.5, y - 3, x + 4.5, y - 3)
+end
+FXI.PHASER = function(x, y)     -- a turning phase dial
+    lw(1.6); g.arc("line", "open", x, y, 6.5, -pi * 0.15, pi * 1.5, 14); lw(1)
+    g.polygon("fill", x + 6.5 + 3, y - 1.5, x + 6.5 - 3, y - 1.5, x + 6.5, y + 2.5)
+    lw(2); g.line(x, y, x + 3.5, y - 4); lw(1)
+    g.circle("fill", x, y, 1.8)
+end
+FXI.TREMOLO = function(x, y)    -- loudness that swells and dips
+    lw(1.8)
+    g.line(curve(x, y, function(t) return -6 * sin(t * pi * 6) * (0.35 + 0.65 * math.abs(sin(t * pi * 2))) end, -10, 10, 36))
+    lw(1)
+end
+FXI.GATE = function(x, y)       -- sound chopped into blocks
+    g.rectangle("fill", x - 10, y - 4, 7, 8, 1, 1)
+    g.rectangle("fill", x - 1, y - 4, 3, 8, 1, 1)
+    g.rectangle("fill", x + 4, y - 4, 6, 8, 1, 1)
+    lw(1.2); g.line(x - 10, y + 7, x + 10, y + 7); lw(1)
+end
+FXI.SHIMMER = function(x, y, c) -- reverb with a star on top
+    lw(1.6)
+    for i = 1, 2 do g.arc("line", "open", x - 8, y + 2, 4.5 * i + 2, -pi * 0.35, pi * 0.2, 8) end
+    lw(1)
+    Chrome:drawStarGlint(x + 5, y - 2, 5.5, c)
+end
+
 -- Which track each face button mutes (live FX and the Mix page)
 Chrome.MUTE_SLOTS = { B = 1, A = 2, Y = 3, X = 4 }
 
@@ -507,8 +648,17 @@ function Chrome:drawCircleFaceButtons(cx, cy, faceLabels, col, flashMap, activeM
             love.graphics.circle("line", p.x, p.y, r)
             love.graphics.setLineWidth(1)
 
-            nTiny = pushFaceText(faceTinyQ, nTiny, name, math_floor(p.x - ft:getWidth(name) * 0.5), p.y - 10, on and C.TEXT or C.MUTED, on and 1.0 or 0.65)
-            nTiny = pushFaceText(faceTinyQ, nTiny, pct, math_floor(p.x - ft:getWidth(pct) * 0.5), p.y + 2, on and col or C.DIM, on and 1.0 or 0.8)
+            -- icon + name; lit = on, with the amount as the fill; greyed = off
+            local fxIcon = self.FX_ICONS[name]
+            if fxIcon then
+                local ic = on and C.TEXT or C.MUTED
+                self:setColor(ic, on and 1.0 or 0.65)
+                fxIcon(p.x, p.y - 5, ic)
+                nTiny = pushFaceText(faceTinyQ, nTiny, name, math_floor(p.x - ft:getWidth(name) * 0.5), p.y + 5, ic, on and 1.0 or 0.65)
+            else
+                nTiny = pushFaceText(faceTinyQ, nTiny, name, math_floor(p.x - ft:getWidth(name) * 0.5), p.y - 10, on and C.TEXT or C.MUTED, on and 1.0 or 0.65)
+                nTiny = pushFaceText(faceTinyQ, nTiny, pct, math_floor(p.x - ft:getWidth(pct) * 0.5), p.y + 2, on and col or C.DIM, on and 1.0 or 0.8)
+            end
         else
             local fl = (flashMap and flashMap[btn]) or 0.0
             local isActive = (activeMap and activeMap[btn]) or (Input.down[btn] and not Input.down.R2)
